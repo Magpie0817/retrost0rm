@@ -25,6 +25,9 @@ The script will automatically download the IPSWs for you, although if you alread
 - Linux support will be added eventually
 - Baseband will be added eventually, probably supporting 4G/VoLTE via a shim or modification.
 
+## Wi-Fi
+WPA, WPA2 and WPA2/WPA3 mixed networks work. Networks that only allow WPA3 can't be joined, so switch your router to WPA2/WPA3 mixed mode for those.
+
 ## Usage
 Download using the green "Code" button in the repo to download the code zip and extract it.
 

@@ -697,6 +697,15 @@ static void ids_off(void) {
     outf("--- ids off -> %d\n", m != 0);
 }
 
+/* iOS 10's audio sessions don't work with iOS 6's mediaserverd. AudioToolbox then checks ten times a second whether the
+ * server is back, for ever. Nothing here needs a session, SpringBoard sets up the sound of calls. */
+static void no_audio_session(void) {
+    static const uint8_t old[8] = { 0xf6, 0x57, 0xbd, 0xa9, 0xf4, 0x4f, 0x01, 0xa9 }, ret[4] = { 0xc0, 0x03, 0x5f, 0xd6 };
+    uint8_t *ref = (uint8_t *)dlsym(RTLD_DEFAULT, "AudioServicesStartSystemSound");  /* 0x18468370c unslid */
+    uint8_t *f = ref ? ref - 0x18468370cULL + 0x18465793cULL : 0;
+    outf("--- no audio session -> %d\n", f && !memcmp(f, old, 8) ? poke(f, ret, 4) : -1);
+}
+
 static void radio_stability(void) {
     static const uint8_t bt1_old[] = { 0x00, 0xf1, 0x44, 0xf9 };
     static const uint8_t bt2_old[] = { 0x20, 0xf3, 0x44, 0xf9 };
@@ -752,6 +761,7 @@ __attribute__((constructor)) static void cc10_init(void) {
     ids_off();
     radio_stability();
     no_callkit();
+    no_audio_session();
     ipconfig_ios6();
 #endif
 }

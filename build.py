@@ -17,6 +17,7 @@ import firmware
 import hardware as board
 import image
 import kernel
+import phone_files
 import ramdisk
 import sources
 
@@ -104,25 +105,31 @@ def confirm_erase(archive):
     if answer.strip() != "ERASE":
         raise ValueError("cancelled")
 
-def install(cache, archive, offline=False, log=print):
+def save(cache, saves, offline=False, log=print):
+    ramdisk.save(cache, saves, offline=offline, log=log)
+    log("Done. The phone goes back to iOS 15, installing puts the files back.")
+
+def install(cache, archive, saves, offline=False, log=print):
     archive = Path(archive)
     if not archive.is_file():
         raise FileNotFoundError(f"IPSW not found: {archive}")
     if firmware.check_archive(archive) != "patched":
         raise ValueError("stock kernel IPSW; build the patched IPSW first")
+    if not any(saves.glob(f"*/{phone_files.TICKET}")):
+        log("No saved phone files yet. Siri and cellular need them, and only stock iOS 15 has them (see the README).")
     confirm_erase(archive)
     sources.ensure_runtime(cache, offline)
     ramdisk.prepare_kit(cache, offline, log)
     files = device.restore(cache, archive, log=log, offline=offline)
-    ramdisk.rebuild_var(cache, archive, offline=offline, log=log)
+    ramdisk.rebuild_var(cache, archive, saves, offline=offline, log=log)
     log("Done. Enter DFU and run boot.")
     return files
 
-def fix_var(cache, archive, offline=False, log=print):
+def fix_var(cache, archive, saves, offline=False, log=print):
     archive = Path(archive)
     if not archive.is_file():
         raise FileNotFoundError(f"IPSW not found: {archive}")
-    ramdisk.rebuild_var(cache, archive, offline=offline, log=log)
+    ramdisk.rebuild_var(cache, archive, saves, offline=offline, log=log)
     log("Done. Enter DFU and run boot.")
 
 def boot(cache, offline=False, log=print):
@@ -141,7 +148,7 @@ def fetch(cache, offline=False):
 
 def main(argv=None):
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=("fetch", "build", "check", "install", "fix-var", "boot"))
+    parser.add_argument("action", choices=("fetch", "build", "check", "save", "install", "fix-var", "boot"))
     parser.add_argument("archive", nargs="?", type=Path)
     parser.add_argument("--inputs", type=Path, default=Path("inputs"))
     parser.add_argument("--cache", type=Path)
@@ -153,7 +160,7 @@ def main(argv=None):
         parser.error("boot does not take an archive path")
     if args.cellular and args.action != "build":
         parser.error("--cellular is only for build")
-    if args.action in ("fetch", "build") and args.archive:
+    if args.action in ("fetch", "build", "save") and args.archive:
         parser.error("archive path is only for check, install, or fix-var")
     if args.action in ("install", "fix-var") and args.archive is None and args.out == DEFAULT_OUTPUT:
         if any(p.is_file() and p.suffix.lower() == ".ipsw" and p != DEFAULT_OUTPUT
@@ -161,6 +168,7 @@ def main(argv=None):
             parser.error("multiple IPSWs in out/; pass the archive path explicitly")
     archive = args.archive or args.out
     cache = (args.cache or args.inputs.resolve() / "ipsw").resolve()
+    saves = args.inputs.resolve() / "phone"
     os.umask(0o077)
     if args.action == "check":
         check(archive)
@@ -169,9 +177,11 @@ def main(argv=None):
     elif args.action == "build":
         build(cache, args.offline, args.out.absolute(), args.cellular)
     elif args.action == "install":
-        install(cache, archive.absolute(), args.offline)
+        install(cache, archive.absolute(), saves, args.offline)
     elif args.action == "fix-var":
-        fix_var(cache, archive.absolute(), args.offline)
+        fix_var(cache, archive.absolute(), saves, args.offline)
+    elif args.action == "save":
+        save(cache, saves, args.offline)
     else:
         boot(cache, args.offline)
 

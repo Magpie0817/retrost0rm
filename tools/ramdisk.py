@@ -1,3 +1,5 @@
+from contextlib import contextmanager
+from functools import partial
 import gzip
 import io
 import os
@@ -19,14 +21,15 @@ import unicodedata
 from zipfile import ZipFile
 
 try:
-    from . import device, dmgio
+    from . import device, dmgio, phone_files
 except ImportError:
-    import device, dmgio
+    import device, dmgio, phone_files
 
 KIT_URL = "https://github.com/LukeZGD/Legacy-iOS-Kit/archive/refs/heads/main.tar.gz"
 RD_BUILD = "19H422"
 SSH_PORT = 6414
 HFS_EPOCH = 2082844800
+IDENTIFIER = re.compile(r"\b(?:0x)?[0-9A-Fa-f]{12,}\b")
 
 KIT_PATCHES = (
     (
@@ -312,28 +315,210 @@ def extract_var_tar_gz(ipsw_path, out_path, log=None):
         log(f"Prepared /private/var ({count} entries, {Path(out_path).stat().st_size / 1e6:.1f} MB).")
     return count
 
-def _run_ssh(sshpass, remote_cmd, timeout=120, stdin_file=None):
+def _ssh(sshpass, command, timeout=120, stdin=subprocess.DEVNULL):
     cmd = [
         str(sshpass), "-p", "alpine", "/usr/bin/ssh", "-p", str(SSH_PORT),
         "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
         "-o", "LogLevel=ERROR", "-o", "ConnectTimeout=10", "root@127.0.0.1",
-        "export PATH=/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:$PATH; " + remote_cmd,
+        "export PATH=/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:$PATH; " + command,
     ]
-    res = subprocess.run(
-        cmd, stdin=stdin_file if stdin_file is not None else subprocess.DEVNULL,
-        capture_output=True, timeout=timeout,
-    )
-    return res.returncode, (res.stdout + res.stderr).decode("utf-8", "replace")
+    try:
+        result = subprocess.run(cmd, stdin=stdin, capture_output=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise ValueError("the phone stopped answering") from None
+    if not 0 <= result.returncode < 255:
+        raise ValueError("no connection to the phone: " + result.stderr.decode("utf-8", "replace").strip())
+    return result
 
-def rebuild_var(cache, ipsw_path, offline=False, log=None):
+def _text(result):
+    return (result.stdout + result.stderr).decode("utf-8", "replace").strip()
+
+def _clean(raw):
+    return IDENTIFIER.sub("<id>", device.ANSI.sub("", raw.decode("utf-8", "replace")))
+
+@contextmanager
+def session(kit, ecid, log):
+    """Start the kit's helper system on this phone, gives a function that runs commands in it."""
+    sshpass = kit / "bin" / "macos" / "sshpass"
+    if not sshpass.is_file():
+        raise ValueError(f"missing sshpass: {sshpass}")
+    # Only this phone may be connected, its files must never reach another one.
+    while device._normal_iphones(device._usb_devices()):
+        log("Unplug all other iPhones, iPads and iPods.")
+        time.sleep(5)
+    for stale in kit.glob("tmp*"):
+        shutil.rmtree(stale, ignore_errors=True)
+
+    cmd = ["bash", str(kit / "restore.sh"),
+           "--no-version-check", "--no-color", "--no-finder", "--old-menu", "--sshrd"]
+    env = dict(os.environ, TERM="xterm", device_rd_build=RD_BUILD, skeuse_dfu_only="1")
+    master, slave = pty.openpty()
+    try:
+        proc = subprocess.Popen(
+            cmd, cwd=str(kit), env=env, stdin=slave, stdout=slave, stderr=slave,
+            start_new_session=True, close_fds=True,
+        )
+    except BaseException:
+        os.close(master)
+        raise
+    finally:
+        os.close(slave)
+
+    ready, done, tail = threading.Event(), threading.Event(), []
+
+    def reader():
+        buf = b""
+        while not done.is_set():
+            r, _, _ = select.select([master], [], [], 0.25)
+            if r:
+                try:
+                    data = os.read(master, 65536)
+                except OSError:
+                    break
+                if not data:
+                    break
+                buf += data
+                parts = re.split(rb"[\r\n]+", buf)
+                buf = parts.pop()
+                for raw in parts:
+                    line = _clean(raw).strip()
+                    if not line:
+                        continue
+                    tail.append(line)
+                    if len(tail) > 40:
+                        del tail[:-40]
+                    log("[ramdisk] " + line)
+                    if re.search(r"Password: alpine \| Port: ?%d|SSH Ramdisk Menu" % SSH_PORT, line):
+                        ready.set()
+                    if "Press Enter" in line:
+                        try:
+                            os.write(master, b"\n")
+                        except OSError:
+                            pass
+                    elif "(Y/n)" in line or "(y/N)" in line:
+                        try:
+                            os.write(master, b"y\n")
+                        except OSError:
+                            pass
+                if buf:
+                    prompt = _clean(buf)
+                    if "Press Enter" in prompt:
+                        log("[ramdisk] " + prompt.strip())
+                        buf = b""
+                        try:
+                            os.write(master, b"\n")
+                        except OSError:
+                            pass
+                    elif "(Y/n)" in prompt or "(y/N)" in prompt:
+                        log("[ramdisk] " + prompt.strip())
+                        buf = b""
+                        try:
+                            os.write(master, b"y\n")
+                        except OSError:
+                            pass
+            elif proc.poll() is not None:
+                break
+
+    reading = threading.Thread(target=reader, daemon=True)
+    reading.start()
+    try:
+        started = time.monotonic()
+        while not ready.is_set():
+            if proc.poll() is not None:
+                raise ValueError("ramdisk exited early:\n" + "\n".join(tail[-8:]))
+            if time.monotonic() - started > 900:
+                raise ValueError("ramdisk timed out")
+            if device.dfu_ecids() - {ecid}:
+                raise ValueError("a different phone is in DFU mode; connect only one")
+            time.sleep(1)
+
+        log("Ramdisk up.")
+        run, problem = partial(_ssh, sshpass), None
+        for _ in range(40):
+            try:
+                # Only the helper system has this script. A jailbroken phone could answer as well.
+                if run("[ -x /usr/bin/mount_filesystems ]", timeout=15).returncode == 0:
+                    break
+                problem = "not the helper system"
+            except ValueError as error:
+                problem = error
+            time.sleep(2)
+        else:
+            raise ValueError(f"ramdisk SSH failed: {problem}")
+        yield run
+    finally:
+        try:
+            os.write(master, b"9\n")
+        except OSError:
+            pass
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            pass
+        done.set()
+        reading.join(timeout=2)
+        os.close(master)
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            if proc.poll() is not None:
+                break
+            try:
+                os.killpg(proc.pid, sig)
+            except (ProcessLookupError, PermissionError):
+                pass
+            try:
+                proc.send_signal(sig)
+            except (ProcessLookupError, PermissionError):
+                pass
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                pass
+        for stale in kit.glob("tmp*"):
+            shutil.rmtree(stale, ignore_errors=True)
+
+def _restart(run):
+    try:
+        run("for n in 2 6 1 7; do umount /mnt$n; done 2>/dev/null; sync; /sbin/reboot", timeout=30)
+    except (ValueError, OSError):
+        pass
+    time.sleep(3)
+
+def save(cache, saves, offline=False, log=None):
+    log = log or (lambda line: None)
+    cache, saves = Path(cache).resolve(), Path(saves)
+    log, log_path = device._tee_log(cache, "save", log)
+    log(f"Log: {log_path}")
+    kit = prepare_kit(cache, offline=offline, log=log)
+
+    log("The phone must run stock iOS 15, be activated and have no passcode. Its data is only read.")
+    log(device.dfu_instructions())
+    ecid = device.wait_for_dfu(log)["ecid"]
+    target = phone_files.folder(saves, ecid)
+    if target.exists():
+        raise FileExistsError(f"this phone is already saved in {saves}, nothing was changed. "
+                              "To leave DFU mode, hold Power + Volume Down until the Apple logo shows")
+    saves.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=saves) as scratch, session(kit, ecid, log) as run:
+        try:
+            log("Opening the phone's storage...")
+            opened = run(phone_files.OPEN)
+            log(IDENTIFIER.sub("<id>", _text(opened)))
+            if opened.returncode != 0:
+                raise ValueError("could not open the phone's storage. It needs stock iOS 15 without a passcode")
+            copy = Path(scratch) / "copy"
+            phone_files.fetch(run, copy, log)
+            copy.rename(target)
+            log(f"Saved in {saves}. Keep these files private, they only work on this phone.")
+        finally:
+            log("Restarting the phone. If it stays black, hold Power + Volume Down until the Apple logo shows.")
+            _restart(run)
+
+def rebuild_var(cache, ipsw_path, saves, offline=False, log=None):
     log = log or (lambda line: None)
     cache = Path(cache).resolve()
     log, log_path = device._tee_log(cache, "ramdisk", log)
     log(f"Log: {log_path}")
     kit = prepare_kit(cache, offline=offline, log=log)
-    sshpass = kit / "bin" / "macos" / "sshpass"
-    if not sshpass.is_file():
-        raise ValueError(f"missing sshpass: {sshpass}")
 
     log("Rebuilding /private/var as plain HFS+...")
     with tempfile.TemporaryDirectory(dir=cache) as scratch:
@@ -342,174 +527,50 @@ def rebuild_var(cache, ipsw_path, offline=False, log=None):
 
         log("Enter DFU for /private/var setup:")
         log(device.dfu_instructions())
-        device.wait_for_dfu(log)
+        ecid = device.wait_for_dfu(log)["ecid"]
+        files = phone_files.load(saves, ecid)
+        if not files:
+            log("No saved files for this phone. Siri and cellular need them, see the README.")
 
-        for stale in kit.glob("tmp*"):
-            shutil.rmtree(stale, ignore_errors=True)
-
-        cmd = ["bash", str(kit / "restore.sh"),
-               "--no-version-check", "--no-color", "--no-finder", "--old-menu", "--sshrd"]
-        env = dict(os.environ, TERM="xterm", device_rd_build=RD_BUILD, skeuse_dfu_only="1")
-        master, slave = pty.openpty()
-        try:
-            proc = subprocess.Popen(
-                cmd, cwd=str(kit), env=env, stdin=slave, stdout=slave, stderr=slave,
-                start_new_session=True, close_fds=True,
-            )
-        except BaseException:
-            os.close(master)
-            raise
-        finally:
-            os.close(slave)
-
-        ready, done, tail = threading.Event(), threading.Event(), []
-
-        def reader():
-            buf = b""
-            while not done.is_set():
-                r, _, _ = select.select([master], [], [], 0.25)
-                if r:
-                    try:
-                        data = os.read(master, 65536)
-                    except OSError:
-                        break
-                    if not data:
-                        break
-                    buf += data
-                    parts = re.split(rb"[\r\n]+", buf)
-                    buf = parts.pop()
-                    for raw in parts:
-                        line = device.ANSI.sub("", raw.decode("utf-8", "replace")).strip()
-                        if not line:
-                            continue
-                        tail.append(line)
-                        if len(tail) > 40:
-                            del tail[:-40]
-                        log("[ramdisk] " + line)
-                        if re.search(r"Password: alpine \| Port: ?%d|SSH Ramdisk Menu" % SSH_PORT, line):
-                            ready.set()
-                        if "Press Enter" in line:
-                            try:
-                                os.write(master, b"\n")
-                            except OSError:
-                                pass
-                        elif "(Y/n)" in line or "(y/N)" in line:
-                            try:
-                                os.write(master, b"y\n")
-                            except OSError:
-                                pass
-                    if buf:
-                        prompt = device.ANSI.sub("", buf.decode("utf-8", "replace"))
-                        if "Press Enter" in prompt:
-                            log("[ramdisk] " + prompt.strip())
-                            buf = b""
-                            try:
-                                os.write(master, b"\n")
-                            except OSError:
-                                pass
-                        elif "(Y/n)" in prompt or "(y/N)" in prompt:
-                            log("[ramdisk] " + prompt.strip())
-                            buf = b""
-                            try:
-                                os.write(master, b"y\n")
-                            except OSError:
-                                pass
-                elif proc.poll() is not None:
-                    break
-
-        threading.Thread(target=reader, daemon=True).start()
-        try:
-            started = time.monotonic()
-            while not ready.is_set():
-                if proc.poll() is not None:
-                    raise ValueError("ramdisk exited early:\n" + "\n".join(tail[-8:]))
-                if time.monotonic() - started > 900:
-                    raise ValueError("ramdisk timed out")
-                time.sleep(0.5)
-
-            log("Ramdisk up, formatting /private/var...")
-            last_out = ""
-            for _ in range(40):
-                try:
-                    rc, out = _run_ssh(sshpass, "echo SSH_OK", timeout=15)
-                    if rc == 0 and "SSH_OK" in out:
-                        break
-                    last_out = out.strip()
-                except subprocess.TimeoutExpired:
-                    last_out = "timed out"
-                time.sleep(2)
-            else:
-                raise ValueError(f"ramdisk SSH failed: {last_out}")
-
-            rc, out = _run_ssh(
-                sshpass,
+        with session(kit, ecid, log) as run:
+            log("Formatting /private/var...")
+            out = _text(run(
                 "umount /mnt1 /mnt2 2>/dev/null; "
                 "dd if=/dev/zero of=/dev/rdisk0s1s2 bs=1048576 count=8 2>&1; "
                 "mkdir -p /mnt1 /mnt2; "
                 "/sbin/newfs_hfs -s -J -v Data /dev/rdisk0s1s2 2>&1 && "
-                "/sbin/mount_hfs /dev/disk0s1s2 /mnt2 2>&1; mount | grep mnt2",
-                timeout=120,
-            )
-            log(out.strip())
+                "/sbin/mount_hfs /dev/disk0s1s2 /mnt2 2>&1; mount | grep mnt2"
+            ))
+            log(out)
             if "/mnt2" not in out or "protect" in out:
                 raise ValueError("failed to format plain HFS+ /private/var")
 
             log("Writing /private/var...")
             with var_tgz.open("rb") as stream:
-                rc, out = _run_ssh(
-                    sshpass,
+                out = _text(run(
                     "cd /mnt2 && gunzip -c | tar --numeric-owner -xpf - 2>&1; echo TAR_RC=$?",
-                    timeout=900, stdin_file=stream,
-                )
-            if out.strip():
-                log(out.strip()[-400:])
-            if "TAR_RC=0" not in out or rc != 0:
+                    timeout=900, stdin=stream,
+                ))
+            log(out[-400:])
+            if "TAR_RC=0" not in out:
                 raise ValueError("failed extracting /private/var")
 
-            rc, out = _run_ssh(
-                sshpass,
-                "mkdir -p /mnt2/wireless/baseband_data && "
-                "chown 25:25 /mnt2/wireless/baseband_data && "
-                "chmod 755 /mnt2/wireless/baseband_data; "
-                "nvram -d obliteration 2>/dev/null; nvram -d boot-command 2>/dev/null; "
-                "sync; umount /mnt2; echo UMOUNT=$?",
-                timeout=120,
-            )
-            log(out.strip())
-            if "UMOUNT=0" not in out:
-                raise ValueError("failed unmounting /mnt2")
+            try:
+                if files:
+                    phone_files.put_back(run, files)
+                    log("This phone's saved files are back in place.")
+            finally:
+                # Also after an error above, iOS 6 can boot without these files.
+                out = _text(run(
+                    "mkdir -p /mnt2/wireless/baseband_data && "
+                    "chown 25:25 /mnt2/wireless/baseband_data && "
+                    "chmod 755 /mnt2/wireless/baseband_data; "
+                    "nvram -d obliteration 2>/dev/null; nvram -d boot-command 2>/dev/null; "
+                    "sync; umount /mnt2; echo UMOUNT=$?"
+                ))
+                log(out)
+                if "UMOUNT=0" not in out:
+                    raise ValueError("failed unmounting /mnt2")
 
-            log("/private/var ready, rebooting...")
-            try:
-                _run_ssh(sshpass, "/sbin/reboot", timeout=10)
-            except (subprocess.TimeoutExpired, OSError):
-                pass
-            time.sleep(3)
-        finally:
-            try:
-                os.write(master, b"9\n")
-            except OSError:
-                pass
-            try:
-                proc.wait(timeout=2)
-            except subprocess.TimeoutExpired:
-                pass
-            done.set()
-            os.close(master)
-            for sig in (signal.SIGTERM, signal.SIGKILL):
-                if proc.poll() is not None:
-                    break
-                try:
-                    os.killpg(proc.pid, sig)
-                except (ProcessLookupError, PermissionError):
-                    pass
-                try:
-                    proc.send_signal(sig)
-                except (ProcessLookupError, PermissionError):
-                    pass
-                try:
-                    proc.wait(timeout=2)
-                except subprocess.TimeoutExpired:
-                    pass
-            for stale in kit.glob("tmp*"):
-                shutil.rmtree(stale, ignore_errors=True)
+                log("/private/var ready, rebooting...")
+                _restart(run)

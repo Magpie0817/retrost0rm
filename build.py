@@ -3,6 +3,7 @@ import argparse
 from contextlib import contextmanager
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -94,20 +95,41 @@ def check(path):
         print("D10AP/D101AP / 14D27 — stock unpatched kernel (cannot install/boot).")
     return kind
 
+def ask(question):
+    try:
+        return input(question).strip()
+    except EOFError:
+        return ""
+
 def confirm_erase(archive):
     print()
     print("WARNING: ERASES ALL DATA on the connected iPhone 7 (iPhone9,1 / iPhone9,3).")
     print(f"IPSW: {archive}")
-    try:
-        answer = input("Type ERASE to continue (Enter cancels): ")
-    except EOFError:
-        answer = ""
-    if answer.strip() != "ERASE":
+    if ask("Type ERASE to continue (Enter cancels): ") != "ERASE":
         raise ValueError("cancelled")
 
-def save(cache, saves, offline=False, log=print):
-    ramdisk.save(cache, saves, offline=offline, log=log)
-    log("Done. The phone goes back to iOS 15, installing puts the files back.")
+def file_chooser(saves, log):
+    """Gives a function that loads the saved files of the phone in DFU mode.
+
+    It asks before going on without them, and then only accepts this one phone."""
+    chosen = {}
+
+    def choose(ecid):
+        if not chosen:
+            files, gaps = phone_files.load(saves, ecid)
+            if gaps:
+                log(f"\nThis phone's files in {saves}:")
+                for part, use in phone_files.NEEDED.items():
+                    log(f"  {part}: " + (f"{gaps[part]}, {use} won't work without it" if part in gaps else "found"))
+                log("Only stock iOS 15 has them, see the README.")
+                if ask("Continue without? [y/N]: ").lower() not in ("y", "yes"):
+                    raise ValueError("cancelled, nothing on the phone was changed. "
+                                     "To restart it, hold Power + Volume Down for about 10 seconds")
+            chosen[ecid] = files
+        if ecid not in chosen:
+            raise ValueError("this is a different phone than before, nothing on it was changed")
+        return chosen[ecid]
+    return choose
 
 def install(cache, archive, saves, offline=False, log=print):
     archive = Path(archive)
@@ -115,13 +137,19 @@ def install(cache, archive, saves, offline=False, log=print):
         raise FileNotFoundError(f"IPSW not found: {archive}")
     if firmware.check_archive(archive) != "patched":
         raise ValueError("stock kernel IPSW; build the patched IPSW first")
-    if not any(saves.glob(f"*/{phone_files.TICKET}")):
+    if not any(path.is_dir() for path in saves.glob("*")):
         log("No saved phone files yet. Siri and cellular need them, and only stock iOS 15 has them (see the README).")
     confirm_erase(archive)
     sources.ensure_runtime(cache, offline)
     ramdisk.prepare_kit(cache, offline, log)
-    files = device.restore(cache, archive, log=log, offline=offline)
-    ramdisk.rebuild_var(cache, archive, saves, offline=offline, log=log)
+    choose = file_chooser(saves, log)
+    files = device.restore(cache, archive, log=log, offline=offline, check=choose)
+    try:
+        ramdisk.rebuild_var(cache, archive, choose, offline=offline, log=log)
+    except (Exception, KeyboardInterrupt):
+        log("\niOS 6 is installed, but its storage isn't ready yet. Install again, or only repeat this part with:\n"
+            f"  python3 build.py fix-var {shlex.quote(str(archive))}")
+        raise
     log("Done. Enter DFU and run boot.")
     return files
 
@@ -129,7 +157,8 @@ def fix_var(cache, archive, saves, offline=False, log=print):
     archive = Path(archive)
     if not archive.is_file():
         raise FileNotFoundError(f"IPSW not found: {archive}")
-    ramdisk.rebuild_var(cache, archive, saves, offline=offline, log=log)
+    confirm_erase(archive)
+    ramdisk.rebuild_var(cache, archive, file_chooser(saves, log), offline=offline, log=log)
     log("Done. Enter DFU and run boot.")
 
 def boot(cache, offline=False, log=print):
@@ -181,7 +210,7 @@ def main(argv=None):
     elif args.action == "fix-var":
         fix_var(cache, archive.absolute(), saves, args.offline)
     elif args.action == "save":
-        save(cache, saves, args.offline)
+        ramdisk.save(cache, saves, args.offline, print)
     else:
         boot(cache, args.offline)
 
@@ -189,7 +218,7 @@ if __name__ == "__main__":
     try:
         main()
     except (OSError, ValueError, RuntimeError, ImportError, tarfile.TarError,
-            BadZipFile, subprocess.CalledProcessError) as error:
+            BadZipFile, subprocess.SubprocessError) as error:
         sys.exit(f"error: {error}")
     except KeyboardInterrupt:
         sys.exit("\ninterrupted.")

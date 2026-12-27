@@ -46,7 +46,7 @@ Siri needs the phone's own activation certificate and cellular needs its modem t
 1. Set the phone up on stock iOS 15 with your SIM, check that cellular works, and turn the passcode off.
 2. Press **4** (or run `python3 build.py save`) and put the phone in DFU when prompted. Its data is only read, and it restarts into iOS 15 afterwards.
 
-The files are kept in `inputs/phone`, with one folder per phone, and an earlier save is never overwritten. Installing puts them back on the same phone. Keep them private and make a backup, they only work on the phone they came from.
+The files are kept in `inputs/phone`, with one folder per phone. If one of the two is missing, the rest is saved anyway, and a later save completes it. Installing puts them back on the same phone, and asks before it goes on without them. Keep them private and make a backup, they only work on the phone they came from.
 
 ## Cellular (experimental)
 This runs the iOS 10 CommCenter with Skeuse's shim, like Skeuse does on the iPhone SE. There it gives signal, carrier name, SMS and LTE/3G data. It is off by default.

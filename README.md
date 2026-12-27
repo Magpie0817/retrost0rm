@@ -21,7 +21,7 @@ Tested on an iPhone 7 A1660 (`iPhone9,1`), unless it says otherwise. ✅ works, 
 | ✅ App Store | Works without extra tweaks. |
 | 🧪 Signal and carrier name | Works on `iPhone9,1`. Not tested on `iPhone9,3`. |
 | 🧪 SMS and mobile data | Work with Skeuse on the iPhone SE. Not tested here yet. |
-| ❌ Calls | Being worked on. Many carriers have shut down 2G and 3G, so calls need VoLTE, and that is still off. |
+| 🧪 Calls (VoLTE) | The phone now registers with the carrier for calls and texts over LTE. No call has been tested yet, so sound may be missing. |
 | ❌ Siri | Being worked on. It stops because the phone's activation certificate is missing. Step 1 saves it, but Siri with it hasn't been tested yet. |
 | ❌ Bluetooth headphones | [Reported](https://github.com/epf78tv/retrora1n/issues/9) to disconnect right after connecting. |
 
@@ -156,7 +156,7 @@ python3 build.py fix-var                     # set up the phone's storage again,
 `python3 build.py fetch --tweaks` downloads the files for building beforehand, and `--offline` builds without a connection afterwards.
 
 ## Plans
-- Calls over VoLTE
+- Testing calls over VoLTE
 - Siri with the phone's own activation certificate
 - A dark mode that keeps the look of iOS 6
 - Turning cellular on without Terminal

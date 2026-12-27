@@ -18,15 +18,15 @@ PROGRAMS = {
 }
 EXTENSIONS = ("SkeuseCTShared", "SkeuseCTSignal", "SkeuseCTSMS")
 
-# The iOS 10 CommCenter only answers clients holding these grants.
+# The iOS 10 CommCenter only answers clients holding these grants. Dialing, answering and hanging up need "phone".
 FINE_GRAINED = "com.apple.CommCenter.fine-grained"
 CLIENTS = {
-    "System/Library/CoreServices/SpringBoard.app/SpringBoard": ["spi"],
+    "System/Library/CoreServices/SpringBoard.app/SpringBoard": ["spi", "phone"],
     "System/Library/PrivateFrameworks/ApplePushService.framework/apsd": ["spi"],
     "System/Library/PrivateFrameworks/AssistantServices.framework/assistantd": ["spi"],
     "System/Library/PrivateFrameworks/IMCore.framework/imagent.app/imagent": ["spi", "notify-all"],
     "Applications/MobileMail.app/MobileMail": ["spi"],
-    "Applications/MobilePhone.app/MobilePhone": ["spi"],
+    "Applications/MobilePhone.app/MobilePhone": ["spi", "phone", "voice", "notify-all"],
     "Applications/MobileSMS.app/MobileSMS": ["spi"],
     "Applications/Preferences.app/Preferences": ["spi"],
     "usr/libexec/UserEventAgent": ["spi"],
@@ -35,8 +35,9 @@ CLIENTS = {
     "usr/libexec/skeuse_data": ["dm"],
 }
 
-# Settings > Skeuse, skeuse_data passes these on to CommCenter.
-SETTINGS = "Applications/Preferences.app/Skeuse.plist"
+# Settings > General > Cellular > Cellular Data Network, skeuse_data passes these on to CommCenter.
+PREFERENCES = "Applications/Preferences.app"
+APN_PAGE = "Cellular Data Network"  # Settings opens the page file named like the row.
 FIELD = {"defaults": "com.skeuse.enhancements", "noAutoCorrect": True, "PostNotification": "com.skeuse.apn"}
 APN_SETTINGS = [
     {"cell": "PSGroupCell", "label": "Cellular Data"},
@@ -108,10 +109,16 @@ def add_cellular(stage, donor):
         for name, grants in CLIENTS.items():
             authorize(stage / name, grants, built)
 
-    settings = stage / SETTINGS
-    prefs = plistlib.loads(settings.read_bytes())
-    prefs["items"] += APN_SETTINGS
-    settings.write_bytes(plistlib.dumps(prefs, fmt=plistlib.FMT_BINARY))
+    settings = stage / PREFERENCES
+    network = plistlib.loads((settings / "Network.plist").read_bytes())
+    # Takes the place of iOS 6's own row, which only some carriers allow.
+    row = network["items"].index({"bundle": "EDGESettings", "isController": False})
+    network["items"][row:row + 1] = [
+        {"cell": "PSGroupCell"},
+        {"cell": "PSLinkCell", "id": "APN_SETTINGS", "label": APN_PAGE, "detail": "PSListController"},
+    ]
+    for name, page in {"Network": network, APN_PAGE: {"title": "Cellular Data", "items": APN_SETTINGS}}.items():
+        (settings / f"{name}.plist").write_bytes(plistlib.dumps(page, fmt=plistlib.FMT_BINARY))
 
     commcenter = stage / "usr/libexec/skeuse_commcenter10"
     relink_helper(donor / COMMCENTER, commcenter, "/" + SHIM, ONDEVICE / "macho64_relink.py")

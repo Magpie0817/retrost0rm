@@ -23,26 +23,37 @@ fallback() {
 getpid() {
     launchctl list "${1:-$label}" 2>/dev/null | sed -n 's/.*"PID" = \([0-9][0-9]*\);.*/\1/p'
 }
+phonepid() {
+    launchctl list | sed -n 's/^\([0-9][0-9]*\).*UIKitApplication:com\.apple\.mobilephone\[.*/\1/p'
+}
 # An early imagent can keep a dead CTMessageCenter even after our SMS
-# subscription reconnects. Give launchd one chance to rebuild that process
+# subscription reconnects, and an early Phone app never connects again, so
+# its call button does nothing. Give both one chance to start over
 # before real traffic arrives. Never stop a replacement or wait for coverage.
 load_service() {
     sms=/Library/MobileSubstrate/DynamicLibraries/SkeuseCTSMS
     early=
+    phone=
     watching=no
     if [ "$refreshed" = no ] && [ -s "$sms.dylib" ] && [ -s "$sms.plist" ]; then
         watching=yes
         early=$(getpid com.apple.imagent)
+        phone=$(phonepid)
     fi
     launchctl load "$job"
 }
 refresh_sms() {
     [ "$watching" = yes ] || return 0
-    # imagent can first appear during modem startup. Remember the first
+    # Both can first appear during modem startup. Remember the first
     # PID only, then revalidate after check-in before signalling it.
     if [ -z "$early" ]; then early=$(getpid com.apple.imagent); fi
+    if [ -z "$phone" ]; then phone=$(phonepid); fi
     "$waiter" --sms-ready || return 0
     watching=no
+    if [ -n "$phone" ] && [ "$(phonepid)" = "$phone" ] && [ "$(getpid)" = "$pid" ]; then
+        echo "CommCenter checked in, refreshing early Phone app"
+        kill -TERM "$phone"
+    fi
     case "$early" in
         ""|0|1|*[!0-9]*) return ;;
     esac

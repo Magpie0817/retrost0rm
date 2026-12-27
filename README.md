@@ -23,7 +23,7 @@ The script will automatically download the IPSWs for you, although if you alread
 
 ## Roadmap
 - Linux support will be added eventually
-- Cellular is experimental and not yet tested on a real iPhone 7 (see [Cellular](#cellular-experimental)). VoLTE isn't supported.
+- Cellular is experimental (see [Cellular](#cellular-experimental)). VoLTE isn't supported yet.
 
 ## Home button
 Pick the click strength (1, 2 or 3) in **Settings > General > Home Button**, like on iOS 10. It changes right away, and 2 is the default.
@@ -40,10 +40,10 @@ Double-click **retrora1n.command**:
 - Press **3** to boot after installation and every time the phone reboots.
 
 ## Cellular (experimental)
-This runs the iOS 10 CommCenter with Skeuse's shim, like Skeuse does on the iPhone SE. There it gives signal, carrier name, SMS and LTE/3G data. Calls are unverified, and nothing here has been tested on a real iPhone 7 yet. It is off by default.
+This runs the iOS 10 CommCenter with Skeuse's shim, like Skeuse does on the iPhone SE. There it gives signal, carrier name, SMS and LTE/3G data. It is off by default.
 
-- **iPhone9,3 (Intel modem):** the one to try.
-- **iPhone9,1 (Qualcomm modem):** not expected to work. Restoring installs Apple's latest modem firmware, and turdus_merula warns that iOS 10 can't use it on this model. `enable` refuses unless you set `FORCE=1`.
+- **iPhone9,1 (Qualcomm modem):** tested on an A1660. It registers on LTE with signal and carrier name, even with the modem firmware that restoring installs. SMS, data and calls are still being tested.
+- **iPhone9,3 (Intel modem):** not tested yet.
 
 The modem needs an activation ticket from your own phone, so save it **before** installing:
 
@@ -64,11 +64,11 @@ The modem needs an activation ticket from your own phone, so save it **before** 
    launchctl stop com.apple.cfprefsd.xpc.daemon
    /usr/libexec/skeuse-cellular enable
    ```
-6. Reboot and boot tethered again.
+6. Turn the phone off with the slider and boot tethered again. Forcing it off right after changing system files can damage them.
 
 For mobile data, run `skeuse-cellular data-enable` and boot again. Your carrier may charge for it. `skeuse-cellular disable` turns everything off at the next boot. The log is `/var/tmp/cc10.out`.
 
-Some carriers, mostly resellers, need their own APN. Set it in **Settings > Skeuse** under Cellular Data, with a username and password if your carrier gave you one. It applies within a few seconds once mobile data is enabled, and an empty APN goes back to your carrier's.
+Some carriers, mostly resellers, need their own APN. Set it in **Settings > General > Cellular > Cellular Data Network**, with a username and password if your carrier gave you one. It applies within a few seconds once mobile data is enabled, and an empty APN goes back to your carrier's.
 
 Keep the exported files private, they belong to your phone only.
 

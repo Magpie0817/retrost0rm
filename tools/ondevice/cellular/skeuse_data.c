@@ -8,8 +8,9 @@
  * the Free Software Foundation, either version 2 of the License, or
  * (at your option) any later version.
  */
-/* Standalone, opt-in iOS 6 Internet context client. No changes to APNs,
- * radio selection, cellular data preferences or roaming policy. */
+/* Standalone, opt-in iOS 6 Internet context client. It passes on the APNs
+ * from Settings, with no changes to radio selection, cellular data
+ * preferences or roaming policy. */
 #include "cellular_abi.h"
 #include "data_retry.h"
 
@@ -31,9 +32,17 @@ extern CFRunLoopRef CFRunLoopGetCurrent(void);
 extern void CFRunLoopAddSource(CFRunLoopRef, CFRunLoopSourceRef, CFStringRef);
 extern int CFRunLoopRunInMode(CFStringRef, double, Boolean);
 extern double CFAbsoluteTimeGetCurrent(void);
+extern Boolean CFPreferencesAppSynchronize(CFStringRef);
+extern unsigned long CFStringGetTypeID(void);
+extern Boolean CFStringGetCString(CFStringRef, char *, CFIndex, unsigned);
 extern int printf(const char *, ...);
 extern void (*signal(int, void (*)(int)))(int);
-enum { SIGTERM = 15, SIGINT = 2, kCFNumberIntType = 9 };
+extern unsigned notify_register_check(const char *, int *);
+extern unsigned notify_check(int, int *);
+extern unsigned bootstrap_port, mach_task_self_;
+extern int bootstrap_look_up(unsigned, const char *, unsigned *);
+extern int mach_port_deallocate(unsigned, unsigned);
+enum { SIGTERM = 15, SIGINT = 2, kCFNumberIntType = 9, kCFStringEncodingUTF8 = 0x08000100 };
 
 typedef CFTypeRef Store;
 extern Store SCDynamicStoreCreate(CFAllocatorRef, CFStringRef,
@@ -52,6 +61,8 @@ extern Obj xpc_connection_send_message_with_reply_sync(Obj, Obj);
 extern Obj xpc_dictionary_create(void *, void *, size_t);
 extern void xpc_dictionary_set_string(Obj, const char *, const char *);
 extern void xpc_dictionary_set_int64(Obj, const char *, int64_t);
+extern void xpc_dictionary_set_value(Obj, const char *, Obj);
+extern Obj xpc_array_create(const Obj *, size_t);
 extern const char *xpc_dictionary_get_string(Obj, const char *);
 extern Obj xpc_dictionary_get_value(Obj, const char *);
 extern int64_t xpc_dictionary_get_int64(Obj, const char *);
@@ -73,11 +84,7 @@ static Obj message(const char *request) {
     return m;
 }
 
-static Obj packet(const char *request) {
-    Obj m = message(request);
-    // This spelling and integer status are part of the CoreTelephony wire format.
-    xpc_dictionary_set_int64(m, "kPacketContextIdentifer", 0);
-
+static Obj send(Obj m) {
     Obj reply = xpc_connection_send_message_with_reply_sync(client, m);
     if (reply && (xpc_get_type(reply) != xpc_get_type(m) ||
                   xpc_dictionary_get_value(reply, "error"))) {
@@ -88,8 +95,24 @@ static Obj packet(const char *request) {
     return reply;
 }
 
+static Obj packet(const char *request) {
+    Obj m = message(request);
+    // This spelling and integer status are part of the CoreTelephony wire format.
+    xpc_dictionary_set_int64(m, "kPacketContextIdentifer", 0);
+    return send(m);
+}
+
+#define COMMCENTER "com.apple.commcenter.xpc"
+// HideUntilCheckIn keeps this endpoint hidden until CommCenter checks in.
+static int commCenterReady(void) {
+    unsigned port = 0;
+    if (bootstrap_look_up(bootstrap_port, COMMCENTER, &port) || !port) return 0;
+    mach_port_deallocate(mach_task_self_, port);
+    return 1;
+}
+
 static int connectCT(void) {
-    client = xpc_connection_create_mach_service("com.apple.commcenter.xpc", NULL, 0);
+    client = xpc_connection_create_mach_service(COMMCENTER, NULL, 0);
     if (!client) return 0;
     xpc_connection_set_event_handler(client, ^(Obj event) { (void)event; });
     xpc_connection_resume(client);
@@ -102,6 +125,56 @@ static int connectCT(void) {
     int match = name && !strcmp(name, "pdp_ip0");
     xpc_release(reply);
     return match;
+}
+
+#define SETTINGS CFSTR("com.skeuse.enhancements")
+static void addSetting(Obj entry, const char *field, CFStringRef key) {
+    char text[256];
+    CFTypeRef value = CFPreferencesCopyAppValue(key, SETTINGS);
+    if (!value) return;
+    if (CFGetTypeID(value) == CFStringGetTypeID() && CFStringGetLength(value) &&
+        CFStringGetCString(value, text, sizeof(text), kCFStringEncodingUTF8))
+        xpc_dictionary_set_string(entry, field, text);
+    CFRelease(value);
+}
+
+static Obj apnEntry(CFStringRef apn, CFStringRef username, CFStringRef password) {
+    Obj entry = xpc_dictionary_create(NULL, NULL, 0);
+    addSetting(entry, "apn", apn);
+    if (!xpc_dictionary_get_value(entry, "apn")) {
+        xpc_release(entry);
+        return NULL;
+    }
+    addSetting(entry, "username", username);
+    addSetting(entry, "password", password);
+    return entry;
+}
+
+// CommCenter keeps these like the APNs of a configuration profile, and
+// only restarts the connection if they changed. Without any, it goes back
+// to the carrier's own.
+static int sendAPNs(void) {
+    CFPreferencesAppSynchronize(SETTINGS);
+    Obj data = apnEntry(CFSTR("apn"), CFSTR("apnUsername"), CFSTR("apnPassword"));
+    Obj lte = apnEntry(CFSTR("lteAPN"), CFSTR("lteUsername"), CFSTR("ltePassword"));
+    Obj m = message(data || lte ? "kLoadManagedCellularProfile" : "kUnloadManagedCellularProfile");
+    Obj profile = xpc_dictionary_create(NULL, NULL, 0);
+    if (data) {
+        Obj list = xpc_array_create(&data, 1);
+        xpc_dictionary_set_value(profile, "APNs", list);
+        xpc_release(list);
+        xpc_release(data);
+    }
+    if (lte) {
+        xpc_dictionary_set_value(profile, "AttachAPN", lte);
+        xpc_release(lte);
+    }
+    xpc_dictionary_set_value(m, "kManagedCellularProfileDict", profile);
+    xpc_release(profile);
+    Obj reply = send(m);
+    if (!reply) return 0;
+    xpc_release(reply);
+    return 1;
 }
 
 static int getActive(int *active) {
@@ -199,9 +272,19 @@ int main(int argc, char **argv) {
     if (!source) return 6;
     CFRunLoopAddSource(CFRunLoopGetCurrent(), source, kCFRunLoopDefaultMode);
     CFRelease(source);
+    int token, newAPNs = 0;
+    if (notify_register_check("com.skeuse.apn", &token)) return 7;
     int owned = 0, rc = 0;
     DataRetry retry = {0};
     while (!stop) {
+        // The first check is always true, for changes made while we weren't running.
+        if (!newAPNs) notify_check(token, &newAPNs);
+        if (newAPNs && (client || commCenterReady())) {
+            if (!client && !connectCT()) return 3;
+            if (!sendAPNs()) { rc = 9; break; }
+            newAPNs = 0;
+            retry = (DataRetry){0};
+        }
         int want = wanted(store);
         if (!want) {
             if (owned) setActive(0);

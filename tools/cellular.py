@@ -32,7 +32,23 @@ CLIENTS = {
     "usr/libexec/UserEventAgent": ["spi"],
     "usr/libexec/locationd": ["spi"],
     "usr/libexec/networkd": ["spi"],
+    "usr/libexec/skeuse_data": ["dm"],
 }
+
+# Settings > Skeuse, skeuse_data passes these on to CommCenter.
+SETTINGS = "Applications/Preferences.app/Skeuse.plist"
+FIELD = {"defaults": "com.skeuse.enhancements", "noAutoCorrect": True, "PostNotification": "com.skeuse.apn"}
+APN_SETTINGS = [
+    {"cell": "PSGroupCell", "label": "Cellular Data"},
+    {"cell": "PSEditTextCell", "label": "APN", "key": "apn", **FIELD},
+    {"cell": "PSEditTextCell", "label": "Username", "key": "apnUsername", **FIELD},
+    {"cell": "PSSecureEditTextCell", "label": "Password", "key": "apnPassword", **FIELD},
+    {"cell": "PSGroupCell", "label": "LTE Setup (Optional)",
+     "footerText": "Leave an APN empty to use your carrier's."},
+    {"cell": "PSEditTextCell", "label": "APN", "key": "lteAPN", **FIELD},
+    {"cell": "PSEditTextCell", "label": "Username", "key": "lteUsername", **FIELD},
+    {"cell": "PSSecureEditTextCell", "label": "Password", "key": "ltePassword", **FIELD},
+]
 
 # SecTaskLoadEntitlements has a 4 KiB buffer, CommCenter's entitlements need more. Make it 6 KiB.
 ENTITLEMENT_BUFFER = (
@@ -46,7 +62,7 @@ ENTITLEMENT_BUFFER = (
 def entitlements(path):
     dump = subprocess.run(["codesign", "-d", "--entitlements", ":-", str(path)],
                           capture_output=True, check=True)
-    return plistlib.loads(dump.stdout)
+    return plistlib.loads(dump.stdout) if dump.stdout else {}
 
 def authorize(path, grants, scratch):
     wanted = entitlements(path)
@@ -91,6 +107,11 @@ def add_cellular(stage, donor):
                 install(built / (name + suffix), extensions / (name + suffix))
         for name, grants in CLIENTS.items():
             authorize(stage / name, grants, built)
+
+    settings = stage / SETTINGS
+    prefs = plistlib.loads(settings.read_bytes())
+    prefs["items"] += APN_SETTINGS
+    settings.write_bytes(plistlib.dumps(prefs, fmt=plistlib.FMT_BINARY))
 
     commcenter = stage / "usr/libexec/skeuse_commcenter10"
     relink_helper(donor / COMMCENTER, commcenter, "/" + SHIM, ONDEVICE / "macho64_relink.py")

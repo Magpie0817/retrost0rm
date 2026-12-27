@@ -62,6 +62,8 @@ The modem needs an activation ticket from your own phone, so save it **before** 
 
 For mobile data, run `skeuse-cellular data-enable` and boot again. Your carrier may charge for it. `skeuse-cellular disable` turns everything off at the next boot. The log is `/var/tmp/cc10.out`.
 
+Some carriers, mostly resellers, need their own APN. Set it in **Settings > Skeuse** under Cellular Data, with a username and password if your carrier gave you one. It applies within a few seconds once mobile data is enabled, and an empty APN goes back to your carrier's.
+
 Keep the exported files private, they belong to your phone only.
 
 ## Credits

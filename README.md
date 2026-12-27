@@ -26,7 +26,7 @@ The script will automatically download the IPSWs for you, although if you alread
 - Cellular is experimental and not yet tested on a real iPhone 7 (see [Cellular](#cellular-experimental)). VoLTE isn't supported.
 
 ## Home button
-Pick the click strength (1, 2 or 3) in **Settings > Skeuse > Home Button Click**. It changes right away. 2 is the default, like on iOS 10.
+Pick the click strength (1, 2 or 3) in **Settings > General > Home Button**, like on iOS 10. It changes right away, and 2 is the default.
 
 ## Usage
 Download using the green "Code" button in the repo to download the code zip and extract it.

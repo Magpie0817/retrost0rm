@@ -36,8 +36,17 @@ Download using the green "Code" button in the repo to download the code zip and 
 
 Double-click **retrora1n.command**:
 - Press **1** to build and verify the custom IPSW.
+- Press **4** while the phone is still on iOS 15 to [save its own files](#saving-the-phones-files). Siri and cellular need them.
 - Press **2** to install (put the phone in DFU when prompted).
 - Press **3** to boot after installation and every time the phone reboots.
+
+## Saving the phone's files
+Siri needs the phone's own activation certificate and cellular needs its modem ticket. The phone only has them after a real activation, and installing erases them. So save them first:
+
+1. Set the phone up on stock iOS 15 with your SIM, check that cellular works, and turn the passcode off.
+2. Press **4** (or run `python3 build.py save`) and put the phone in DFU when prompted. Its data is only read, and it restarts into iOS 15 afterwards.
+
+The files are kept in `inputs/phone`, with one folder per phone, and an earlier save is never overwritten. Installing puts them back on the same phone. Keep them private and make a backup, they only work on the phone they came from.
 
 ## Cellular (experimental)
 This runs the iOS 10 CommCenter with Skeuse's shim, like Skeuse does on the iPhone SE. There it gives signal, carrier name, SMS and LTE/3G data. It is off by default.
@@ -45,32 +54,15 @@ This runs the iOS 10 CommCenter with Skeuse's shim, like Skeuse does on the iPho
 - **iPhone9,1 (Qualcomm modem):** tested on an A1660. It registers on LTE with signal and carrier name, even with the modem firmware that restoring installs. SMS, data and calls are still being tested.
 - **iPhone9,3 (Intel modem):** not tested yet.
 
-The modem needs an activation ticket from your own phone, so save it **before** installing:
+The modem needs the activation ticket from your own phone, so [save its files](#saving-the-phones-files) **before** installing. Then:
 
-1. On stock iOS 15, activate the phone with your SIM and check that cellular works. Jailbreak with palera1n, install OpenSSH, and copy this file to your Mac as `exported.plist`:
-   `/private/var/wireless/Library/Preferences/com.apple.commcenter.device_specific_nobackup.plist`
-2. Build with `python3 build.py build --cellular`, then install, boot and finish Setup as usual.
-3. Run `iproxy 2222 22` (from libimobiledevice) in one Terminal window. In another, get a shell with `ssh -o HostKeyAlgorithms=+ssh-rsa -p 2222 root@localhost`. Copy the same file from iOS 6 to your Mac as `phone.plist`, and keep a backup. If it doesn't exist yet, make one with `plutil -create binary1 phone.plist`.
-4. Put the ticket into it on the Mac:
-   ```sh
-   plutil -replace kPostponementTicket -xml "$(plutil -extract kPostponementTicket xml1 -o - exported.plist)" phone.plist
-   plutil -replace kPostponementTicketLock -bool NO phone.plist
-   ```
-5. Copy `phone.plist` back to the same path on the phone. Then, on the phone:
-   ```sh
-   cd /private/var/wireless/Library/Preferences
-   chown _wireless:_wireless com.apple.commcenter.device_specific_nobackup.plist
-   chmod 600 com.apple.commcenter.device_specific_nobackup.plist
-   launchctl stop com.apple.cfprefsd.xpc.daemon
-   /usr/libexec/skeuse-cellular enable
-   ```
-6. Turn the phone off with the slider and boot tethered again. Forcing it off right after changing system files can damage them.
+1. Build with `python3 build.py build --cellular`, install, boot and finish Setup as usual. Installing puts the ticket back.
+2. Run `iproxy 2222 22` (from libimobiledevice) in one Terminal window. In another, get a shell with `ssh -o HostKeyAlgorithms=+ssh-rsa -p 2222 root@localhost` and run `/usr/libexec/skeuse-cellular enable`.
+3. Turn the phone off with the slider and boot tethered again. Forcing it off right after changing system files can damage them.
 
 For mobile data, run `skeuse-cellular data-enable` and boot again. Your carrier may charge for it. `skeuse-cellular disable` turns everything off at the next boot. The log is `/var/tmp/cc10.out`.
 
 Some carriers, mostly resellers, need their own APN. Set it in **Settings > General > Cellular > Cellular Data Network**, with a username and password if your carrier gave you one. It applies within a few seconds once mobile data is enabled, and an empty APN goes back to your carrier's.
-
-Keep the exported files private, they belong to your phone only.
 
 ## Credits
 Thanks to everyone who made this project possible!

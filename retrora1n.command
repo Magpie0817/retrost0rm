@@ -63,12 +63,13 @@ while true; do
     echo "  1) Build and verify the IPSW"
     echo "  2) Install"
     echo "  3) Just Boot"
-    echo "  4) Quit"
-    if ! read -r -p "Choose 1-4 [4]: " choice; then
+    echo "  4) Save this phone's files (on stock iOS 15, before installing)"
+    echo "  5) Quit"
+    if ! read -r -p "Choose 1-5 [5]: " choice; then
         echo
         exit "$last"
     fi
-    case "${choice:-4}" in
+    case "${choice:-5}" in
       1)
         select_archive || continue
         if [ -e "$OUT" ] || [ -L "$OUT" ]; then
@@ -122,11 +123,19 @@ while true; do
         fi
         pause
         ;;
-      4|q|Q)
+      4)
+        python3 -B build.py save
+        last=$?
+        if [ "$last" -ne 0 ]; then
+            echo "Save failed." >&2
+        fi
+        pause
+        ;;
+      5|q|Q)
         exit "$last"
         ;;
       *)
-        echo "Enter 1-4."
+        echo "Enter 1-5."
         ;;
     esac
 done

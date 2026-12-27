@@ -208,6 +208,10 @@ def dfu_info(devices=None):
         raise ValueError("unsupported device (need iPhone 7 iPhone9,1 or iPhone9,3)")
     return {"pwned": dev["pwned"], "ecid": dev["ecid"], "product": BOARDS[dev["bdid"]]}
 
+def dfu_ecids():
+    return {int(ecid, 16) for d in _usb_devices() if d.get("idVendor") == DFU_VID
+            for ecid in re.findall(r"\bECID:([0-9A-Fa-f]+)\b", str(d.get("USB Serial Number", "")))}
+
 def wait_for_dfu(log=None, poll=1.0, timeout=None):
     deadline = None if timeout is None else time.monotonic() + timeout
     announced = False

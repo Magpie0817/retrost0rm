@@ -230,10 +230,12 @@ def configure(inputs, stock, donor, release, ipsw):
     graphics(donor, stage, inputs)
     runtime(stage, donor, ipsw)
     profiles(stage, donor)
-    print("Patching launchctl and locationd...", flush=True)
+    print("Patching launchctl, locationd and wifid...", flush=True)
     launchctl = stage / "bin/launchctl"
     print(" ", d10_fixes.patch_launchctl_file(launchctl, stage / "bin/launchctl.orig"))
     patch_locationd(stage)
+    wifid = stage / "usr/sbin/wifid"
+    wifid.write_bytes(d10_fixes.patch_wifid(wifid.read_bytes()))
 
     for path in stage.rglob("*"):
         name = str(path.relative_to(stage))

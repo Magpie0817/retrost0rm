@@ -58,10 +58,12 @@ The phone has to run iOS 15 for this step. If it already has iOS 6, [go back to 
 3. Check that the carrier name and signal show up, and that a call or mobile data works.
 4. If the phone has a passcode, turn it off in **Settings > Touch ID & Passcode**.
 5. Press **4** in the menu and put the phone in [DFU mode](#dfu-mode).
-6. The script lists what it found. The *activation certificate* and the *modem ticket* have to say **found**. The phone's data is only read, and it restarts into iOS 15 afterwards.
+6. The script lists what it found. The *activation certificate* and the *modem ticket* have to say **found**, the other lines are extras. The phone's data is only read, and it restarts into iOS 15 afterwards.
 7. Copy the folder `inputs/phone` to a safe place, for example a USB stick. Each phone has its own folder in there.
 
-Installing puts the files back by itself, but only on the phone they came from.
+If one of the two is missing, the script saves the rest and says so. Start iOS 15, wait a few minutes and save again, that completes it.
+
+Installing puts the files back by itself, but only on the phone they came from. If there are none for your phone, the script asks before it erases anything.
 
 ## 2. Build
 Press **1**. The script asks two questions and then builds iOS 6. The first time, it also downloads Apple's firmware (iOS 6.1.4 for the iPhone 5 and iOS 10.2.1 for the iPhone 7, about 3.5 GB) and the tools it needs. The questions:
@@ -78,7 +80,7 @@ To build again with other answers, delete the file in the `out` folder first.
 ## 3. Install
 Press **2** and type `ERASE` to confirm.
 
-The script asks for [DFU mode](#dfu-mode) **twice**: once to install iOS 6, and once more to prepare the storage and put your saved files back. Installing often needs several tries on this chip. That is normal, just enter DFU mode again when the script asks for it.
+The script asks for [DFU mode](#dfu-mode) **twice**: once to install iOS 6, and once more to prepare the storage and put your saved files back. Installing often needs several tries on this chip. That is normal, just enter DFU mode again when the script asks for it. If it stops after iOS 6 is installed, it shows the command that repeats only the second part.
 
 ## 4. Boot
 Press **3** and put the phone in [DFU mode](#dfu-mode) again. If the first try fails, the script asks you to repeat it. After a while iOS 6 appears.
@@ -130,7 +132,7 @@ This needs a build with cellular from step 2, and the files from step 1. Finish 
 ## Problems
 - **The phone doesn't enter DFU mode:** use another cable or another port, and connect it directly instead of through a hub or display. Timing matters, so just try again.
 - **It hangs while installing or booting:** a part of the process fails often on this chip. The script notices it and asks for DFU mode again. Several tries are normal.
-- **"no activation certificate" or "no modem ticket":** the phone wasn't fully activated. Start iOS 15, check that the SIM works, wait a few minutes and save again.
+- **The activation certificate or the modem ticket is missing when you save:** the phone wasn't fully activated, or it has a passcode. Start iOS 15, check that the SIM works, wait a few minutes and save again.
 - **"could not open the phone's storage":** the phone needs iOS 15 without a passcode.
 - **An app or tweak crashes the home screen:** remove it in Cydia. Install tweaks one at a time, so you know which one it was.
 - **Something else:** the logs in `inputs/ipsw/logs` say more. Before you show them to anyone, remove serial numbers, other long numbers and your Mac's user name. Please don't report problems with this fork to the original project or to Skeuse.
@@ -150,7 +152,7 @@ python3 build.py build --tweaks --cellular   # step 2: both options can be left 
 python3 build.py check                       # check a finished build
 python3 build.py install                     # step 3
 python3 build.py boot                        # step 4
-python3 build.py fix-var                     # set up the phone's storage again, ERASES all data on it without asking
+python3 build.py fix-var                     # set up the phone's storage again, erases all data on it
 ```
 
 `python3 build.py fetch --tweaks` downloads the files for building beforehand, and `--offline` builds without a connection afterwards.

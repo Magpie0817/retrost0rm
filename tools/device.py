@@ -149,10 +149,17 @@ def _usb_devices():
         raise ValueError("macOS required")
     devices = {}
     for classname in ("IOUSBHostDevice", "IOUSBDevice"):
-        result = subprocess.run(
-            ["/usr/sbin/ioreg", "-a", "-r", "-c", classname, "-d", "1"],
-            capture_output=True, timeout=10,
-        )
+        for _ in range(3):
+            try:
+                result = subprocess.run(
+                    ["/usr/sbin/ioreg", "-a", "-r", "-c", classname, "-d", "1"],
+                    capture_output=True, timeout=10,
+                )
+                break
+            except subprocess.TimeoutExpired:
+                pass
+        else:
+            raise ValueError("macOS doesn't list the connected USB devices, restart the Mac and try again")
         if result.returncode != 0 or not result.stdout.strip():
             continue
         try:
@@ -346,7 +353,8 @@ def _tee_log(cache, prefix, log):
 
     return emit, path
 
-def restore(cache, archive, log=None, offline=False, attempts=4):
+def restore(cache, archive, log=None, offline=False, attempts=4, check=None):
+    """check gets the phone's ECID before anything is erased, it can stop the restore with an error."""
     log = log or (lambda line: None)
     cache = Path(cache).resolve()
     turdus = prepare_turdus(cache, offline)
@@ -360,6 +368,8 @@ def restore(cache, archive, log=None, offline=False, attempts=4):
         pongo.write_bytes(build_pongo(turdus / "bin" / "turdusra1n"))
         for attempt in range(1, attempts + 1):
             info = wait_for_dfu(log)
+            if check:
+                check(info["ecid"])
             if not info["pwned"]:
                 log("Entering pwned DFU...")
                 try:

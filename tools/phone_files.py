@@ -1,8 +1,10 @@
 import io
 from pathlib import Path
 import plistlib
+import shutil
 import tarfile
 import tempfile
+import time
 
 # iOS only has these after a real activation, and they only work on the phone they came from.
 CERTIFICATE = "mobile/Library/FairPlay/iTunes_Control/iTunes/IC-Info.sisv"
@@ -11,12 +13,17 @@ PARTS = {
     "activation certificate": CERTIFICATE,
     "modem ticket": TICKET,
     "FairPlay folder": "mobile/Library/FairPlay",
+    "FairPlay files in Media": "mobile/Media/iTunes_Control/iTunes/IC-Info.*",
     "activation record": "containers/Data/System/*/Library/activation_records/*",
     "activation settings": "containers/Data/System/*/Library/internal/data_ark.plist",
     "lockdown settings": "root/Library/Lockdown/data_ark.plist",
     "lockdown keys": "root/Library/Lockdown/device_*_key.pem",
 }
+# What iOS 6 can't do without them.
+NEEDED = {"activation certificate": "Siri", "modem ticket": "cellular"}
 NOT_FOUND = 44
+AGAIN = ("Start iOS 15, make sure it has no passcode and the SIM card works, "
+         "and wait a few minutes before you save again")
 
 # Same steps as the kit's mount_filesystems, but the system and data volumes are opened read-only.
 OPEN = """
@@ -41,11 +48,28 @@ def folder(saves, ecid):
 
 def ticket(save):
     path = save / TICKET
-    return plistlib.loads(path.read_bytes()).get("kPostponementTicket") if path.is_file() else None
+    if not path.is_file():
+        return None
+    data = path.read_bytes()
+    try:
+        return plistlib.loads(data).get("kPostponementTicket")
+    except Exception:  # which one depends on the damage
+        raise ValueError("damaged modem ticket") from None
 
 def certificate(save):
     path = save / CERTIFICATE
     return path.read_bytes() if path.is_file() else None
+
+def missing(save):
+    """The needed parts that are not in this save, and why."""
+    gaps = {}
+    for part, read in (("activation certificate", certificate), ("modem ticket", ticket)):
+        try:
+            if not read(save):
+                gaps[part] = "not found"
+        except ValueError:
+            gaps[part] = "damaged"
+    return gaps
 
 def unpack(data, target):
     count = 0
@@ -68,28 +92,40 @@ def fetch(run, target, log):
     for part, path in PARTS.items():
         result = run(f'cd /mnt2 && set -- {path}; [ -e "$1" ] || exit {NOT_FOUND}; tar -cf - "$@"')
         if result.returncode == NOT_FOUND:
-            log(f"  {part}: not found")
+            state = "not found"
         elif result.returncode:
             reason = result.stderr.decode("utf-8", "replace").partition("\n")[0].rpartition(": ")[2]
-            log(f"  {part}: could not be read ({reason})")
+            state = f"could not be read ({reason})"
         else:
-            log(f"  {part}: found ({unpack(result.stdout, target)})")
-    missing = [part for part, found in (("activation certificate", certificate(target)),
-                                        ("modem ticket", ticket(target))) if not found]
-    if missing:
-        raise ValueError(f"no {' and no '.join(missing)} on the phone, nothing was saved. "
-                         "Activate it on iOS 15 with your SIM, check that cellular works, then save again")
+            count = unpack(result.stdout, target)
+            state = missing(target).get(part, f"found ({count})")
+        log(f"  {part}: {state}")
+
+def keep(copy, target, log):
+    """Move a new copy to its final place and return what it lacks. An earlier save fills the gaps and is never lost."""
+    gaps = missing(copy)
+    if gaps.keys() == NEEDED.keys():
+        raise ValueError(f"could not get the {' and the '.join(gaps)}, nothing was saved. {AGAIN}")
+    if target.exists():
+        for part in gaps.keys() - missing(target).keys():
+            path = copy / PARTS[part]
+            path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(target / PARTS[part], path)
+            log(f"  {part}: taken from this phone's earlier save")
+        target.rename(target.with_name(target.name + time.strftime("-until-%Y%m%d-%H%M%S")))
+    copy.rename(target)
+    return missing(target)
 
 def load(saves, ecid):
-    """What iOS 6 needs from this phone's save, as path, owner, mode and contents. None if there is no save."""
+    """What iOS 6 needs from this phone's save, as path, owner, mode and contents. Also returns what is missing."""
     save = folder(saves, ecid)
-    if not save.is_dir():
-        return None
-    if not (certificate(save) and ticket(save)):
-        raise ValueError(f"this phone's save in {saves} is incomplete, move it away to continue without it")
-    settings = {"kPostponementTicket": ticket(save), "kPostponementTicketLock": False}
-    return ((CERTIFICATE, 501, 0o644, certificate(save)),
-            (TICKET, 25, 0o600, plistlib.dumps(settings, fmt=plistlib.FMT_BINARY)))
+    gaps, files = missing(save), []
+    if "activation certificate" not in gaps:
+        files.append((CERTIFICATE, 501, 0o644, certificate(save)))
+    if "modem ticket" not in gaps:
+        settings = {"kPostponementTicket": ticket(save), "kPostponementTicketLock": False}
+        files.append((TICKET, 25, 0o600, plistlib.dumps(settings, fmt=plistlib.FMT_BINARY)))
+    return files, gaps
 
 def put_back(run, files):
     for path, owner, mode, data in files:
@@ -105,5 +141,4 @@ def put_back(run, files):
         if (result.returncode or run(f"cat /mnt2/{new}").stdout != data
                 or run(f"mv /mnt2/{new} /mnt2/{path}").returncode):
             run(f"rm -f /mnt2/{new}")
-            raise ValueError("iOS 6 is installed, but this phone's saved files could not be put back. "
-                             "Run 'python3 build.py fix-var' to try again")
+            raise ValueError("this phone's saved files could not be put back")

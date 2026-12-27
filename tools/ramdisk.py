@@ -30,6 +30,7 @@ RD_BUILD = "19H422"
 SSH_PORT = 6414
 HFS_EPOCH = 2082844800
 IDENTIFIER = re.compile(r"\b(?:0x)?[0-9A-Fa-f]{12,}\b")
+RESTART = "hold Power + Volume Down until the Apple logo shows"
 
 KIT_PATCHES = (
     (
@@ -364,7 +365,7 @@ def session(kit, ecid, log):
     finally:
         os.close(slave)
 
-    ready, done, tail = threading.Event(), threading.Event(), []
+    ready, done, tail, leave = threading.Event(), threading.Event(), [], []
 
     def reader():
         buf = b""
@@ -390,6 +391,7 @@ def session(kit, ecid, log):
                     log("[ramdisk] " + line)
                     if re.search(r"Password: alpine \| Port: ?%d|SSH Ramdisk Menu" % SSH_PORT, line):
                         ready.set()
+                    leave.extend(re.findall(r"\b\d+(?=\) Exit\b)", line))
                     if "Press Enter" in line:
                         try:
                             os.write(master, b"\n")
@@ -447,10 +449,11 @@ def session(kit, ecid, log):
             raise ValueError(f"ramdisk SSH failed: {problem}")
         yield run
     finally:
-        try:
-            os.write(master, b"9\n")
-        except OSError:
-            pass
+        if leave:  # the other numbers in the kit's menu can erase the phone
+            try:
+                os.write(master, f"{leave[-1]}\n".encode())
+            except OSError:
+                pass
         try:
             proc.wait(timeout=2)
         except subprocess.TimeoutExpired:
@@ -494,26 +497,35 @@ def save(cache, saves, offline=False, log=None):
     log(device.dfu_instructions())
     ecid = device.wait_for_dfu(log)["ecid"]
     target = phone_files.folder(saves, ecid)
-    if target.exists():
-        raise FileExistsError(f"this phone is already saved in {saves}, nothing was changed. "
-                              "To leave DFU mode, hold Power + Volume Down until the Apple logo shows")
+    if target.exists() and not phone_files.missing(target):
+        raise FileExistsError(f"this phone is already saved in {saves}, nothing was changed. To leave DFU mode, {RESTART}")
     saves.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=saves) as scratch, session(kit, ecid, log) as run:
-        try:
-            log("Opening the phone's storage...")
-            opened = run(phone_files.OPEN)
-            log(IDENTIFIER.sub("<id>", _text(opened)))
-            if opened.returncode != 0:
-                raise ValueError("could not open the phone's storage. It needs stock iOS 15 without a passcode")
-            copy = Path(scratch) / "copy"
-            phone_files.fetch(run, copy, log)
-            copy.rename(target)
-            log(f"Saved in {saves}. Keep these files private, they only work on this phone.")
-        finally:
-            log("Restarting the phone. If it stays black, hold Power + Volume Down until the Apple logo shows.")
-            _restart(run)
+    run = None
+    try:
+        with tempfile.TemporaryDirectory(dir=saves) as scratch, session(kit, ecid, log) as run:
+            try:
+                log("Opening the phone's storage...")
+                opened = run(phone_files.OPEN)
+                log(IDENTIFIER.sub("<id>", _text(opened)))
+                if opened.returncode != 0:
+                    raise ValueError("could not open the phone's storage. It needs stock iOS 15 without a passcode")
+                copy = Path(scratch) / "copy"
+                phone_files.fetch(run, copy, log)
+                gaps = phone_files.keep(copy, target, log)
+                log(f"Saved in {saves}. Keep these files private, they only work on this phone.")
+            finally:
+                log(f"Restarting the phone. If it stays black, {RESTART}.")
+                _restart(run)
+    finally:
+        if not run:
+            log(f"Nothing on the phone was changed. To restart it, {RESTART}.")
+    for part in gaps:
+        log(f"WARNING: {phone_files.NEEDED[part]} won't work on iOS 6 without the {part}. {phone_files.AGAIN}.")
+    if not gaps:
+        log("Done. The phone goes back to iOS 15, installing puts the files back.")
 
-def rebuild_var(cache, ipsw_path, saves, offline=False, log=None):
+def rebuild_var(cache, ipsw_path, choose, offline=False, log=None):
+    """choose gets the phone's ECID before anything is erased and returns the files to put back."""
     log = log or (lambda line: None)
     cache = Path(cache).resolve()
     log, log_path = device._tee_log(cache, "ramdisk", log)
@@ -528,13 +540,12 @@ def rebuild_var(cache, ipsw_path, saves, offline=False, log=None):
         log("Enter DFU for /private/var setup:")
         log(device.dfu_instructions())
         ecid = device.wait_for_dfu(log)["ecid"]
-        files = phone_files.load(saves, ecid)
-        if not files:
-            log("No saved files for this phone. Siri and cellular need them, see the README.")
+        files = choose(ecid)
 
         with session(kit, ecid, log) as run:
             log("Formatting /private/var...")
             out = _text(run(
+                "[ -x /usr/bin/mount_filesystems ] || exit 1; "  # never format another phone
                 "umount /mnt1 /mnt2 2>/dev/null; "
                 "dd if=/dev/zero of=/dev/rdisk0s1s2 bs=1048576 count=8 2>&1; "
                 "mkdir -p /mnt1 /mnt2; "

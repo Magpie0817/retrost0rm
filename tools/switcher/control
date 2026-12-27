@@ -1,0 +1,8 @@
+Package: com.retrora1n.switcherbrightness
+Name: Switcher Brightness
+Version: 1.0
+Architecture: iphoneos-arm
+Depends: firmware (>= 6.0), firmware (<< 7.0), mobilesubstrate
+Maintainer: retrora1n
+Section: Tweaks
+Description: Brightness slider in the app switcher, in the place of the volume slider

@@ -2,7 +2,7 @@
 
 **iOS 6.1.4 on the iPhone 7.** This guide takes you from a stock iPhone 7 to a working iOS 6, step by step. The script downloads Apple's original firmware and Skeuse's ready-made files, puts iOS 6 together on your own Mac, installs it and starts it.
 
-This is a fork of [epf78tv/retrora1n](https://github.com/epf78tv/retrora1n), which brought [Skeuse](https://github.com/KiwiOnGit/Skeuse) from the iPhone SE to the iPhone 7. The fork adds Skeuse's cellular support (by KiwiOnGit and erhoof), WPA2/WPA3 mixed Wi-Fi, a repaired Home button click with a setting for it, saving the phone's activation files, and tweaks for today's services.
+This is a fork of [epf78tv/retrora1n](https://github.com/epf78tv/retrora1n), which brought [Skeuse](https://github.com/KiwiOnGit/Skeuse) from the iPhone SE to the iPhone 7. The fork adds Skeuse's cellular support (by KiwiOnGit and erhoof), WPA2/WPA3 mixed Wi-Fi, a repaired Home button click with a setting for it, saving the phone's activation files, tweaks for today's services, and a brightness slider in the app switcher.
 
 > [!WARNING]
 > **Work in progress.** This is a first version of the guide, and [some parts](#what-works) don't work or haven't been tested yet. Steps 1 and 3 have never run on a real phone in their current form, and no build with the tweaks has been installed on one yet. Unless you want to help with testing, wait for the first release.
@@ -66,9 +66,10 @@ If one of the two is missing, the script saves the rest and says so. Start iOS 1
 Installing puts the files back by itself, but only on the phone they came from. If there are none for your phone, the script asks before it erases anything.
 
 ## 2. Build
-Press **1**. The script asks two questions and then builds iOS 6. The first time, it also downloads Apple's firmware (iOS 6.1.4 for the iPhone 5 and iOS 10.2.1 for the iPhone 7, about 3.5 GB) and the tools it needs. The questions:
+Press **1**. The script asks three questions and then builds iOS 6. The first time, it also downloads Apple's firmware (iOS 6.1.4 for the iPhone 5 and iOS 10.2.1 for the iPhone 7, about 3.5 GB) and the tools it needs. The questions:
 
 - **Tweaks for today's services?** Installs a few [Cydia tweaks](#tweaks), so they work from the first start.
+- **Brightness slider?** Replaces the volume slider in the [app switcher](#tweaks). The volume buttons work as before.
 - **Cellular?** Only say yes if you saved your files in step 1. It stays off until you [turn it on](#6-cellular-experimental).
 
 If you have the firmware files already, put them into the folder `inputs/ipsw` inside the project folder before you build. Create it if it isn't there yet:
@@ -100,8 +101,9 @@ If you said yes while building, these are installed already. You can update and 
 - **GoogleFix:** Google in Safari.
 - **iCloudMailFix:** iCloud Mail and Notes. You have to add the mail account by hand, see **Settings > iCloud Mail Fix > Instructions**.
 - **Retranslate, PinterestFix, FixMyFriends:** for the Google Translate, Pinterest and Find My Friends apps.
+- **Switcher Brightness** (has its own question): a brightness slider in the app switcher. Double-click the Home button and swipe right twice.
 
-To add them later, use the Cydia sources `https://repo.victorlobe.me/` and `https://cydia.preloading.dev/`. Don't add tweaks that repair the App Store, Maps, Weather, Stocks or secure connections. That is built in already, and a second fix can break it.
+To add the others later, use the Cydia sources `https://repo.victorlobe.me/` and `https://cydia.preloading.dev/`. Don't add tweaks that repair the App Store, Maps, Weather, Stocks or secure connections. That is built in already, and a second fix can break it.
 
 ## 6. Cellular (experimental)
 This needs a build with cellular from step 2, and the files from step 1. Finish the iOS 6 setup first.
@@ -147,12 +149,12 @@ Please share this page, and not your finished build. The file in `out` contains 
 The menu runs `build.py`, which you can also use directly:
 
 ```sh
-python3 build.py save                        # step 1: save the phone's activation files (iOS 15)
-python3 build.py build --tweaks --cellular   # step 2: both options can be left out
-python3 build.py check                       # check a finished build
-python3 build.py install                     # step 3
-python3 build.py boot                        # step 4
-python3 build.py fix-var                     # set up the phone's storage again, erases all data on it
+python3 build.py save      # step 1: save the phone's activation files (iOS 15)
+python3 build.py build     # step 2, with --tweaks, --brightness and --cellular as you like
+python3 build.py check     # check a finished build
+python3 build.py install   # step 3
+python3 build.py boot      # step 4
+python3 build.py fix-var   # set up the phone's storage again, erases all data on it
 ```
 
 `python3 build.py fetch --tweaks` downloads the files for building beforehand, and `--offline` builds without a connection afterwards.
@@ -162,7 +164,6 @@ python3 build.py fix-var                     # set up the phone's storage again,
 - Siri with the phone's own activation certificate
 - A dark mode that keeps the look of iOS 6
 - Turning cellular on without Terminal
-- A brightness slider in the multitasking bar
 - Linux
 
 ## Credits

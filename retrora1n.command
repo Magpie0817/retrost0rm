@@ -69,6 +69,11 @@ ask_options() {
     case "$answer" in
       ""|[yY]*) OPTIONS="--tweaks" ;;
     esac
+    echo "The app switcher (double-click Home, swipe right twice) has a volume slider."
+    read -r -p "Replace it with a brightness slider? [y/N]: " answer || return 1
+    case "$answer" in
+      [yY]*) OPTIONS="$OPTIONS --brightness" ;;
+    esac
     echo "Cellular is experimental and needs the files this phone had on iOS 15 (option 4)."
     read -r -p "Include it? It stays off until you turn it on. [y/N]: " answer || return 1
     case "$answer" in

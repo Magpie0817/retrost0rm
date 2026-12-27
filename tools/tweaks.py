@@ -1,9 +1,12 @@
 import hashlib
 import io
 import os
+from pathlib import Path
 import re
 import stat
+import subprocess
 import tarfile
+import tempfile
 
 from firmware import Download
 
@@ -62,6 +65,13 @@ def fetch(cache, offline):
             continue
         packages[package.id] = unpack(path.read_bytes())
     return packages
+
+def brightness_slider():
+    script = Path(__file__).with_name("switcher") / "build.sh"
+    with tempfile.TemporaryDirectory() as folder:
+        subprocess.run(["bash", str(script)], cwd=folder, check=True)
+        deb = (Path(folder) / "SwitcherBrightness.deb").read_bytes()
+    return {"com.retrora1n.switcherbrightness": unpack(deb)}
 
 # Adds the packages like dpkg does. Their scripts can't run on the Mac: the one of Veteris sets the
 # modes below and picks the iOS 6 icons, which it comes with already. The one of iCloudMailFix
@@ -122,6 +132,8 @@ def install(stage, owners, packages):
         entry = entry.replace("\nVersion:", "\nStatus: install ok installed\nVersion:", 1)
         with (stage / DPKG / "status").open("ab") as status:
             status.write(f"{entry}\n\n".encode())
-        missing.remove(name)
+        missing.discard(name)
         print(f"  {name}", flush=True)
-    put(SOURCES, f"deb {VICTORLOBE} ./\ndeb {PRELOADING} ./\n".encode())
+
+def add_sources(stage):
+    (stage / SOURCES).write_text(f"deb {VICTORLOBE} ./\ndeb {PRELOADING} ./\n")

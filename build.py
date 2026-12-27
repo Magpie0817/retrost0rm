@@ -42,9 +42,9 @@ def mounted(dmg, *, owners):
         if not mount.is_mount():
             mount.rmdir()
 
-def volumes(inputs, stock, donor, output, release, ipsw, cellular, packages):
+def volumes(inputs, stock, donor, output, release, ipsw, cellular, packages, brightness):
     with mounted(stock, owners=True) as original, mounted(donor, owners=False) as hardware:
-        board.configure(inputs, original, hardware, release, ipsw, cellular, packages)
+        board.configure(inputs, original, hardware, release, ipsw, cellular, packages, brightness)
         subprocess.run([
             sys.executable, "-B", TOOLS / "build_flash_image.py",
             "--stock-mount", original, "--staging", inputs / "stage_d10",
@@ -52,7 +52,7 @@ def volumes(inputs, stock, donor, output, release, ipsw, cellular, packages):
             "--out", output,
         ], check=True)
 
-def build(cache, offline, output, cellular=False, with_tweaks=False):
+def build(cache, offline, output, cellular=False, with_tweaks=False, brightness=False):
     if sys.platform != "darwin" or sys.version_info < (3, 10):
         raise ValueError("macOS with Python 3.10+ required")
     for tool in ("xcrun", "codesign", "hdiutil"):
@@ -77,7 +77,7 @@ def build(cache, offline, output, cellular=False, with_tweaks=False):
                 raise ValueError("unexpected iOS 6 rootfs image")
         donor = work / "donor.dmg"
         sources.unpack(ipsw, member, donor)
-        volumes(work, stock, donor, work / "volumes", release, ipsw, cellular, packages)
+        volumes(work, stock, donor, work / "volumes", release, ipsw, cellular, packages, brightness)
         system = work / "system.dmg"
         image.build_os_dmg(work, system, work / "volumes")
         print("Patching D10 kernelcache...", flush=True)
@@ -189,6 +189,8 @@ def main(argv=None):
     parser.add_argument("--out", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--cellular", action="store_true", help="build with experimental cellular support")
     parser.add_argument("--tweaks", action="store_true", help="preinstall tweaks for today's services")
+    parser.add_argument("--brightness", action="store_true",
+                        help="brightness instead of volume slider in the app switcher")
     args = parser.parse_args(argv)
     if args.action == "boot" and args.archive:
         parser.error("boot does not take an archive path")
@@ -196,6 +198,8 @@ def main(argv=None):
         parser.error("--cellular is only for build")
     if args.tweaks and args.action not in ("fetch", "build"):
         parser.error("--tweaks is only for fetch and build")
+    if args.brightness and args.action != "build":
+        parser.error("--brightness is only for build")
     if args.action in ("fetch", "build", "save") and args.archive:
         parser.error("archive path is only for check, install, or fix-var")
     if args.action in ("install", "fix-var") and args.archive is None and args.out == DEFAULT_OUTPUT:
@@ -211,7 +215,7 @@ def main(argv=None):
     elif args.action == "fetch":
         fetch(cache, args.offline, args.tweaks)
     elif args.action == "build":
-        build(cache, args.offline, args.out.absolute(), args.cellular, args.tweaks)
+        build(cache, args.offline, args.out.absolute(), args.cellular, args.tweaks, args.brightness)
     elif args.action == "install":
         install(cache, archive.absolute(), saves, args.offline)
     elif args.action == "fix-var":

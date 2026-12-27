@@ -20,6 +20,7 @@ import kernel
 import phone_files
 import ramdisk
 import sources
+import tweaks
 
 STOCK_HASH = "b1f0a0b7f96ec5639db532409bbd481a6afff32b23d6c2c9de818ced99debbb4"
 DEFAULT_OUTPUT = Path("out/D10-unsigned.ipsw")
@@ -40,9 +41,9 @@ def mounted(dmg, *, owners):
         if not mount.is_mount():
             mount.rmdir()
 
-def volumes(inputs, stock, donor, output, release, ipsw, cellular):
+def volumes(inputs, stock, donor, output, release, ipsw, cellular, packages):
     with mounted(stock, owners=True) as original, mounted(donor, owners=False) as hardware:
-        board.configure(inputs, original, hardware, release, ipsw, cellular)
+        board.configure(inputs, original, hardware, release, ipsw, cellular, packages)
         subprocess.run([
             sys.executable, "-B", TOOLS / "build_flash_image.py",
             "--stock-mount", original, "--staging", inputs / "stage_d10",
@@ -50,7 +51,7 @@ def volumes(inputs, stock, donor, output, release, ipsw, cellular):
             "--out", output,
         ], check=True)
 
-def build(cache, offline, output, cellular=False):
+def build(cache, offline, output, cellular=False, with_tweaks=False):
     if sys.platform != "darwin" or sys.version_info < (3, 10):
         raise ValueError("macOS with Python 3.10+ required")
     for tool in ("xcrun", "codesign", "hdiutil"):
@@ -63,6 +64,7 @@ def build(cache, offline, output, cellular=False):
     output.parent.mkdir(parents=True, exist_ok=True)
     if shutil.disk_usage(output.parent).free < 20 * 1024**3:
         raise ValueError("need at least 20 GiB free")
+    packages = tweaks.fetch(cache, offline) if with_tweaks else None
     ipsw, member = firmware.D10.obtain(cache, offline)
     with tempfile.TemporaryDirectory(dir=output.parent) as folder:
         work = Path(folder)
@@ -74,7 +76,7 @@ def build(cache, offline, output, cellular=False):
                 raise ValueError("unexpected iOS 6 rootfs image")
         donor = work / "donor.dmg"
         sources.unpack(ipsw, member, donor)
-        volumes(work, stock, donor, work / "volumes", release, ipsw, cellular)
+        volumes(work, stock, donor, work / "volumes", release, ipsw, cellular, packages)
         system = work / "system.dmg"
         image.build_os_dmg(work, system, work / "volumes")
         print("Patching D10 kernelcache...", flush=True)
@@ -136,7 +138,7 @@ def boot(cache, offline=False, log=print):
     sources.ensure_runtime(cache, offline)
     return device.boot(cache, log=log, offline=offline)
 
-def fetch(cache, offline=False):
+def fetch(cache, offline=False, with_tweaks=False):
     for source in (firmware.IOS6, firmware.D10):
         source.obtain(cache, offline)
     with tempfile.TemporaryDirectory() as folder:
@@ -144,6 +146,8 @@ def fetch(cache, offline=False):
     sources.ensure_runtime(cache, offline)
     device.prepare_turdus(cache, offline)
     ramdisk.prepare_kit(cache, offline, print)
+    if with_tweaks:
+        tweaks.fetch(cache, offline)
     print("Cache ready.")
 
 def main(argv=None):
@@ -155,11 +159,14 @@ def main(argv=None):
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--out", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--cellular", action="store_true", help="build with experimental cellular support")
+    parser.add_argument("--tweaks", action="store_true", help="preinstall tweaks for today's services")
     args = parser.parse_args(argv)
     if args.action == "boot" and args.archive:
         parser.error("boot does not take an archive path")
     if args.cellular and args.action != "build":
         parser.error("--cellular is only for build")
+    if args.tweaks and args.action not in ("fetch", "build"):
+        parser.error("--tweaks is only for fetch and build")
     if args.action in ("fetch", "build", "save") and args.archive:
         parser.error("archive path is only for check, install, or fix-var")
     if args.action in ("install", "fix-var") and args.archive is None and args.out == DEFAULT_OUTPUT:
@@ -173,9 +180,9 @@ def main(argv=None):
     if args.action == "check":
         check(archive)
     elif args.action == "fetch":
-        fetch(cache, args.offline)
+        fetch(cache, args.offline, args.tweaks)
     elif args.action == "build":
-        build(cache, args.offline, args.out.absolute(), args.cellular)
+        build(cache, args.offline, args.out.absolute(), args.cellular, args.tweaks)
     elif args.action == "install":
         install(cache, archive.absolute(), saves, args.offline)
     elif args.action == "fix-var":

@@ -56,6 +56,21 @@ select_archive() {
     return 1
 }
 
+ask_tweaks() {
+    local answer
+    TWEAKS=""
+    echo "These Cydia tweaks make iOS 6 work with today's services:"
+    echo "  - Veteris: store with old app versions, get YouTube there"
+    echo "  - TubeReplacer, Retranslate, PinterestFix, FixMyFriends:"
+    echo "    fix the YouTube, Google Translate, Pinterest and Find My Friends apps"
+    echo "  - GoogleFix: fixes Google in Safari"
+    echo "  - iCloudMailFix: fixes iCloud Mail and Notes, setup steps in Settings"
+    read -r -p "Install them, so they work from the first boot? [Y/n]: " answer || return 1
+    case "$answer" in
+      ""|[yY]*) TWEAKS="--tweaks" ;;
+    esac
+}
+
 while true; do
     echo
     echo "retrora1n installer"
@@ -77,8 +92,9 @@ while true; do
             python3 -B build.py check "$OUT"
             last=$?
         else
+            ask_tweaks || continue
             echo "Building IPSW (first run downloads firmware and tools)..."
-            python3 -B build.py build
+            python3 -B build.py build $TWEAKS
             last=$?
             if [ "$last" -eq 0 ]; then
                 python3 -B build.py check "$OUT"
@@ -96,7 +112,8 @@ while true; do
         select_archive || continue
         if [ "$OUT" = "$DEFAULT_OUT" ] && [ ! -e "$OUT" ] && [ ! -L "$OUT" ]; then
             echo "No IPSW yet, building first..."
-            python3 -B build.py build
+            ask_tweaks || continue
+            python3 -B build.py build $TWEAKS
             last=$?
             if [ "$last" -ne 0 ]; then
                 echo "Build failed." >&2

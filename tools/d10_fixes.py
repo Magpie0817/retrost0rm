@@ -6,6 +6,12 @@ LAUNCHCTL_OFFSET = 0x5654
 LAUNCHCTL_STOCK = bytes.fromhex("f0b503afadf5826d44f6f040")
 LAUNCHCTL_PATCHED = bytes.fromhex("00207047")
 
+# wifid refuses networks that offer a login type it doesn't know, like WPA2/WPA3 mixed ones.
+# Keep only WPA2's own types (1 enterprise, 2 password) when it reads what a network offers.
+WIFID_OFFSET = 0x53E28
+WIFID_STOCK = bytes.fromhex("05eb86060132043be4787463bdf84c600136adf84c60")
+WIFID_PATCHED = bytes.fromhex("e4780132043b022c05d82e8e01362e8605eb86063463")
+
 NOP = bytes.fromhex("1f2003d5")
 ARM64_XPC_PATCHES = (
     (0x18074C9E4, bytes.fromhex("01040054"), NOP),
@@ -43,6 +49,27 @@ def _code_directory(data):
             return sig + boff
     return None
 
+def _hashed_page(data, offset):
+    """Find the page around offset and its hash slot: (start, end, slot, hash size, hash)."""
+    cd = _code_directory(data)
+    if cd is None:
+        return None
+    hash_off = struct.unpack_from(">I", data, cd + 16)[0]
+    ncode, code_limit = struct.unpack_from(">II", data, cd + 28)
+    hsize, htype, _platform, page_shift = data[cd + 36], data[cd + 37], data[cd + 38], data[cd + 39]
+    if htype not in (1, 2) or page_shift > 16:
+        return None
+    page = offset >> page_shift
+    slot = cd + hash_off + page * hsize
+    if page >= ncode or code_limit > len(data) or slot + hsize > len(data):
+        return None
+    return (page << page_shift, min((page + 1) << page_shift, code_limit), slot, hsize,
+            hashlib.sha1 if htype == 1 else hashlib.sha256)
+
+def _update_page_hash(data, page):
+    start, end, slot, hsize, digest = page
+    data[slot:slot + hsize] = digest(bytes(data[start:end])).digest()[:hsize]
+
 def patch_launchctl(data):
     data = bytearray(data)
     end = LAUNCHCTL_OFFSET + len(LAUNCHCTL_STOCK)
@@ -53,26 +80,12 @@ def patch_launchctl(data):
         return None, "launchctl is already patched"
     if current != LAUNCHCTL_STOCK:
         return None, "launchctl is not the expected iOS 6.1.4 build; left unchanged"
-    cd = _code_directory(data)
-    if cd is None:
-        return None, "launchctl has no code directory; left unchanged"
-    hash_off = struct.unpack_from(">I", data, cd + 16)[0]
-    ncode, code_limit = struct.unpack_from(">II", data, cd + 28)
-    hsize, htype, _platform, page_shift = data[cd + 36], data[cd + 37], data[cd + 38], data[cd + 39]
-    if htype not in (1, 2) or page_shift > 16:
-        return None, "launchctl code directory is unexpected; left unchanged"
-    psize = 1 << page_shift
-    page = LAUNCHCTL_OFFSET // psize
-    if page >= ncode or code_limit > len(data):
+    page = _hashed_page(data, LAUNCHCTL_OFFSET)
+    if page is None:
         return None, "launchctl code directory is unexpected; left unchanged"
 
     data[LAUNCHCTL_OFFSET:LAUNCHCTL_OFFSET + len(LAUNCHCTL_PATCHED)] = LAUNCHCTL_PATCHED
-    digest = (hashlib.sha1 if htype == 1 else hashlib.sha256)(
-        bytes(data[page * psize:min((page + 1) * psize, code_limit)])).digest()
-    slot = cd + hash_off + page * hsize
-    if slot + hsize > len(data):
-        return None, "launchctl code directory is unexpected; left unchanged"
-    data[slot:slot + hsize] = digest[:hsize]
+    _update_page_hash(data, page)
     return bytes(data), "launchctl patched to read LaunchDaemons from disk"
 
 def patch_launchctl_file(path, backup=None):
@@ -90,6 +103,16 @@ def patch_launchctl_file(path, backup=None):
     path.write_bytes(patched)
     path.chmod(0o555)
     return message
+
+def patch_wifid(data):
+    data = bytearray(data)
+    end = WIFID_OFFSET + len(WIFID_STOCK)
+    page = _hashed_page(data, WIFID_OFFSET)
+    if page is None or data[WIFID_OFFSET:end] != WIFID_STOCK:
+        raise ValueError("wifid is not the expected iOS 6.1.4 build")
+    data[WIFID_OFFSET:end] = WIFID_PATCHED
+    _update_page_hash(data, page)
+    return bytes(data)
 
 def _be32(data, offset):
     return struct.unpack_from(">I", data, offset)[0]

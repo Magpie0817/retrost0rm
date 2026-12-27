@@ -28,6 +28,9 @@ The script will automatically download the IPSWs for you, although if you alread
 ## Home button
 Pick the click strength (1, 2 or 3) in **Settings > General > Home Button**, like on iOS 10. It changes right away, and 2 is the default.
 
+## Wi-Fi
+WPA, WPA2 and WPA2/WPA3 mixed networks work. Networks that only allow WPA3 can't be joined, so switch your router to WPA2/WPA3 mixed mode for those.
+
 ## Usage
 Download using the green "Code" button in the repo to download the code zip and extract it.
 

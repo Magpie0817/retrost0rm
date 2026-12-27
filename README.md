@@ -39,6 +39,21 @@ Double-click **retrora1n.command**:
 - Press **2** to install (put the phone in DFU when prompted).
 - Press **3** to boot after installation and every time the phone reboots.
 
+## Tweaks
+Before building, the script asks if it should preinstall tweaks that make iOS 6 work with today's services, so they work from the first boot. Without the script, use `python3 build.py build --tweaks`. An IPSW you already built isn't changed, delete it from `out` to build a new one.
+
+- **Veteris:** a store with old app versions.
+- **TubeReplacer:** fixes the YouTube app, with sign-in.
+- **Retranslate:** fixes the Google Translate app.
+- **PinterestFix:** fixes the Pinterest app.
+- **FixMyFriends:** fixes the Find My Friends app.
+- **GoogleFix:** fixes Google in Safari.
+- **iCloudMailFix:** fixes iCloud Mail and Notes. The mail account has to be added by hand, the steps are in **Settings > iCloud Mail Fix > Instructions**.
+
+The apps themselves aren't included. Get YouTube and other old versions from Veteris.
+
+You can update and remove the tweaks in Cydia, their sources are added too. If one can't be downloaded, the build goes on without it and you can install it in Cydia later.
+
 ## Cellular (experimental)
 This runs the iOS 10 CommCenter with Skeuse's shim, like Skeuse does on the iPhone SE. There it gives signal, carrier name, SMS and LTE/3G data. It is off by default.
 
@@ -92,6 +107,11 @@ Thanks to everyone who made this project possible!
 ### Skeuse Extras
 - Victor Lobe (Veteris)
 - Karen “akemi” (AppSync Unified)
+
+### Tweaks
+- Victor Lobe (Veteris, iCloudMailFix, GoogleFix, FixMyFriends, PinterestFix)
+- Preloading (TubeReplacer, Retranslate)
+- SpaceSaver2000-1 (Retranslate)
 
 ## AI usage disclosure:
 Project is made with AI, although it is very stable, i verified and tested extensively.

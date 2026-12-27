@@ -232,7 +232,7 @@ def patch_locationd(stage):
     path.chmod(0o755)
     return True
 
-def configure(inputs, stock, donor, release, ipsw, cellular=False):
+def configure(inputs, stock, donor, release, ipsw, cellular=False, packages=None):
     import staging
 
     stage = inputs / "stage_d10"
@@ -252,6 +252,10 @@ def configure(inputs, stock, donor, release, ipsw, cellular=False):
         from cellular import add_cellular
         print("Adding cellular support...", flush=True)
         add_cellular(stage, donor)
+    if packages is not None:
+        import tweaks
+        print("Installing tweaks...", flush=True)
+        tweaks.install(stage, owners, packages)
 
     for path in stage.rglob("*"):
         name = str(path.relative_to(stage))

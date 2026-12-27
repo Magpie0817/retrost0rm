@@ -24,17 +24,7 @@ files="SkeuseCTShared.dylib SkeuseCTShared.plist SkeuseCTSignal.dylib SkeuseCTSi
 fail() { echo "$*" >&2; exit 1; }
 exists() { [ -e "$1" ] || [ -L "$1" ]; }
 linked() { [ -L "$dst/$1" ] && [ "$(readlink "$dst/$1")" = "$src/$1" ]; }
-installed() {
-    case "$1" in
-        *.dylib) [ ! -L "$dst/$1" ] && [ -f "$dst/$1" ] && cmp -s "$src/$1" "$dst/$1" ;;
-        *) linked "$1" ;;
-    esac
-}
-unlink_extensions() {
-    for file in $files; do
-        if linked "$file" || installed "$file"; then rm "$dst/$file"; fi
-    done
-}
+installed() { [ ! -L "$dst/$1" ] && [ -f "$dst/$1" ] && cmp -s "$src/$1" "$dst/$1"; }
 
 case "${1:-}" in
     enable|disable|status|data-enable|data-disable|data-status) ;;
@@ -86,10 +76,6 @@ case "$1:$state" in
 esac
 
 if [ "$1" = enable ]; then
-    # Restoring always installs Apple's latest signed modem firmware.
-    if [ "$(sysctl -n hw.machine)" = iPhone9,1 ] && [ "${FORCE:-}" != 1 ]; then
-        fail "iPhone9,1 gets modem firmware that iOS 10 can't use (see README). Set FORCE=1 to try anyway."
-    fi
     for tool in skeuse_ccwait skeuse_cc_launch skeuse_commcenter10 skeuse_ccstart.sh; do
         [ -x "/usr/libexec/$tool" ] || fail "Missing $tool"
     done
@@ -102,33 +88,25 @@ if [ "$1" = enable ]; then
         fi
     done
     mkdir -p "$dst"
-    # SpringBoard can read the linked plists but mapping __TEXT through
-    # a link to the data volume failed with EPERM on iOS 6.1.4.
+    # Copies, not links: mapping __TEXT through a link to the data volume
+    # failed with EPERM on iOS 6.1.4, and after a forced restart the journal
+    # can write a deleted link's contents over the file that took its place.
     stage=$(mktemp -d "$dst/.skeuse.XXXXXX")
     added=
-    migrated=
     rollback() {
         if [ "$state" = disabled ]; then
             if [ -f "$saved" ] && ! exists "$lite"; then mv "$saved" "$lite"; fi
             rm -f "$jobs/.skeuse-ccstart.tmp"
         fi
         for file in $added; do rm -f "$dst/$file"; done
-        for file in $migrated; do ln -sf "$src/$file" "$dst/$file"; done
         rm -rf "$stage"
         rmdir "$lock"
     }
     trap rollback EXIT
     for file in $files; do
         installed "$file" && continue
-        case "$file" in
-            *.dylib) cp -p "$src/$file" "$stage/$file" ;;
-            *) ln -s "$src/$file" "$stage/$file" ;;
-        esac
-        if linked "$file"; then
-            migrated="$migrated $file"
-        else
-            added="$added $file"
-        fi
+        cp -p "$src/$file" "$stage/$file"
+        linked "$file" || added="$added $file"
         mv -f "$stage/$file" "$dst/$file"
     done
     rmdir "$stage"
@@ -147,7 +125,9 @@ else
     fi
     rm "$jobs/.skeuse-ccstart.tmp"
     if [ "$data_state" = enabled ]; then rm "$data_job"; fi
-    unlink_extensions
+    for file in $files; do
+        if linked "$file" || installed "$file"; then rm "$dst/$file"; fi
+    done
     echo disabled
 fi
 sync

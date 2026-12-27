@@ -149,10 +149,17 @@ def _usb_devices():
         raise ValueError("macOS required")
     devices = {}
     for classname in ("IOUSBHostDevice", "IOUSBDevice"):
-        result = subprocess.run(
-            ["/usr/sbin/ioreg", "-a", "-r", "-c", classname, "-d", "1"],
-            capture_output=True, timeout=10,
-        )
+        for _ in range(3):
+            try:
+                result = subprocess.run(
+                    ["/usr/sbin/ioreg", "-a", "-r", "-c", classname, "-d", "1"],
+                    capture_output=True, timeout=10,
+                )
+                break
+            except subprocess.TimeoutExpired:
+                pass
+        else:
+            raise ValueError("macOS doesn't list the connected USB devices, restart the Mac and try again")
         if result.returncode != 0 or not result.stdout.strip():
             continue
         try:
@@ -207,6 +214,10 @@ def dfu_info(devices=None):
     if dev["cpid"] != CHIP_ID or dev["bdid"] not in BOARDS:
         raise ValueError("unsupported device (need iPhone 7 iPhone9,1 or iPhone9,3)")
     return {"pwned": dev["pwned"], "ecid": dev["ecid"], "product": BOARDS[dev["bdid"]]}
+
+def dfu_ecids():
+    return {int(ecid, 16) for d in _usb_devices() if d.get("idVendor") == DFU_VID
+            for ecid in re.findall(r"\bECID:([0-9A-Fa-f]+)\b", str(d.get("USB Serial Number", "")))}
 
 def wait_for_dfu(log=None, poll=1.0, timeout=None):
     deadline = None if timeout is None else time.monotonic() + timeout
@@ -342,7 +353,8 @@ def _tee_log(cache, prefix, log):
 
     return emit, path
 
-def restore(cache, archive, log=None, offline=False, attempts=4):
+def restore(cache, archive, log=None, offline=False, attempts=4, check=None):
+    """check gets the phone's ECID before anything is erased, it can stop the restore with an error."""
     log = log or (lambda line: None)
     cache = Path(cache).resolve()
     turdus = prepare_turdus(cache, offline)
@@ -356,6 +368,8 @@ def restore(cache, archive, log=None, offline=False, attempts=4):
         pongo.write_bytes(build_pongo(turdus / "bin" / "turdusra1n"))
         for attempt in range(1, attempts + 1):
             info = wait_for_dfu(log)
+            if check:
+                check(info["ecid"])
             if not info["pwned"]:
                 log("Entering pwned DFU...")
                 try:

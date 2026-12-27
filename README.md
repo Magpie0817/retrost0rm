@@ -1,79 +1,175 @@
 # retrora1n
 
-Build, install, and tethered-boot iOS 6.1.4 (10B350) on **iPhone 7 (`iPhone9,1` / `D10AP` and `iPhone9,3` / `D101AP`)**.
+**iOS 6.1.4 on the iPhone 7.** This guide takes you from a stock iPhone 7 to a working iOS 6, step by step. The script downloads Apple's original firmware and Skeuse's ready-made files, puts iOS 6 together on your own Mac, installs it and starts it.
 
-Forked from [Skeuse](https://github.com/KiwiOnGit/Skeuse).
+This is a fork of [epf78tv/retrora1n](https://github.com/epf78tv/retrora1n), which brought [Skeuse](https://github.com/KiwiOnGit/Skeuse) from the iPhone SE to the iPhone 7. The fork adds Skeuse's cellular support (by KiwiOnGit and erhoof), WPA2/WPA3 mixed Wi-Fi, a repaired Home button click with a setting for it, saving the phone's activation files, tweaks for today's services, and a brightness slider in the app switcher.
 
-I made the necessary patches and adaptations to get it running on the iPhone 7. (Using AI.)
+> [!WARNING]
+> **Work in progress.** This is a first version of the guide, and [some parts](#what-works) don't work or haven't been tested yet. Steps 1 and 3 have never run on a real phone in their current form, and no build with the tweaks has been installed on one yet. Unless you want to help with testing, wait for the first release.
+>
+> Installing **erases the phone**. And iOS 6 only starts with help from your Mac: after every restart you have to [boot it](#4-boot) again.
 
-> **Warning:** Installing erases all data on the phone. Every reboot requires a tethered boot from DFU.
+**Contents:** [What works](#what-works) · [What you need](#what-you-need) · [1. Save your activation files](#1-save-your-activation-files) · [2. Build](#2-build) · [3. Install](#3-install) · [4. Boot](#4-boot) · [5. Set up](#5-set-up) · [6. Cellular](#6-cellular-experimental) · [Everyday use](#everyday-use) · [Problems](#problems) · [Back to iOS 15](#back-to-ios-15)
 
-## Requirements
-- iPhone 7 (`iPhone9,1` / `D10AP` or `iPhone9,3` / `D101AP`)
-- macOS with Xcode Command Line Tools (`xcrun`, `codesign`, `hdiutil`)
-- Python 3.10+
-- 20 GiB free disk space
+## What works
+Tested on an iPhone 7 A1660 (`iPhone9,1`), unless it says otherwise. ✅ works, 🧪 needs more testing, ❌ doesn't work yet.
 
-The script will automatically download the IPSWs for you, although if you already have them or prefer to download them elsewhere, copy them to this path:
+| What | State |
+|---|---|
+| ✅ Wi-Fi | WPA, WPA2 and WPA2/WPA3 mixed. Networks that only allow WPA3 can't be joined. |
+| ✅ Home button click | Three strengths, like on iOS 10. |
+| ✅ App Store | Works without extra tweaks. |
+| 🧪 Signal and carrier name | Works on `iPhone9,1`. Not tested on `iPhone9,3`. |
+| 🧪 SMS and mobile data | Work with Skeuse on the iPhone SE. Not tested here yet. |
+| 🧪 Calls (VoLTE) | The phone now registers with the carrier for calls and texts over LTE. No call has been tested yet, so sound may be missing. |
+| ❌ Siri | Being worked on. It stops because the phone's activation certificate is missing. Step 1 saves it, but Siri with it hasn't been tested yet. |
+| ❌ Bluetooth headphones | [Reported](https://github.com/epf78tv/retrora1n/issues/9) to disconnect right after connecting. |
 
-- `iPhone_7_10.2.1_14D27_Restore.ipsw — iPhone 7 (iPhone9,1 / iPhone9,3), iOS 10.2.1 (14D27)`
-- `iPhone5,1_6.1.4_10B350_Restore.ipsw — iPhone 5 (iPhone5,1), iOS 6.1.4 (10B350)`
+## What you need
+- **An iPhone 7**, not the Plus. Look at **Settings > General > About > Model Number** and tap it to see the number with the A. A1660, A1779 and A1780 are `iPhone9,1` (Qualcomm modem), A1778 is `iPhone9,3` (Intel modem).
+- **Its original screen.** With some replacement screens, touch [doesn't work](https://github.com/epf78tv/retrora1n/issues/3).
+- **It must be your own phone, and it has to activate normally on iOS 15.** This project doesn't remove Activation Lock or a carrier lock.
+- **A Mac** with 25 GB of free space and [Python](https://www.python.org/downloads/) 3.10 or newer. Apple's command line tools are installed automatically if they are missing.
+- **A Lightning cable.**
+- **A backup of your data.** Everything on the phone is erased, and iOS 6 can't use a backup from a newer iOS.
 
-- ./inputs/ipsw
+Download the project with the green **Code** button above > **Download ZIP**, and unpack it to a place where it can stay. You need this folder every time you start the phone. Then double-click **retrora1n.command** to open the menu. If macOS blocks it the first time, open **System Settings > Privacy & Security**, scroll down and click **Open Anyway**.
 
-## Roadmap
-- Linux support will be added eventually
-- Cellular is experimental (see [Cellular](#cellular-experimental)). VoLTE isn't supported yet.
+### DFU mode
+Several steps ask for DFU mode. Connect the phone to the Mac, then:
 
-## Home button
-Pick the click strength (1, 2 or 3) in **Settings > General > Home Button**, like on iOS 10. It changes right away, and 2 is the default.
+1. Hold **Power** and **Volume Down** together for 8 seconds.
+2. Let go of Power, but keep holding Volume Down for about 5 more seconds.
 
-## Wi-Fi
-WPA, WPA2 and WPA2/WPA3 mixed networks work. Networks that only allow WPA3 can't be joined, so switch your router to WPA2/WPA3 mixed mode for those.
+The screen stays black. If the Apple logo or a cable shows up, try again. The script notices by itself when it worked.
 
-## Usage
-Download using the green "Code" button in the repo to download the code zip and extract it.
+If Finder offers to update or restore the phone during any of the steps, click **Cancel**. Restoring erases the phone.
 
-Double-click **retrora1n.command**:
-- Press **1** to build and verify the custom IPSW.
-- Press **2** to install (put the phone in DFU when prompted).
-- Press **3** to boot after installation and every time the phone reboots.
+## 1. Save your activation files
+**Do this before you install.** Siri and cellular need two files that Apple makes for your phone when it is activated: an activation certificate and a modem ticket. iOS 6 can't get them on its own, and installing erases them. Without them iOS 6 still runs, but Siri and cellular can't.
 
-## Cellular (experimental)
-This runs the iOS 10 CommCenter with Skeuse's shim, like Skeuse does on the iPhone SE. There it gives signal, carrier name, SMS and LTE/3G data. It is off by default.
+> [!IMPORTANT]
+> **Everybody has to save their own files.** They are made for one single phone, so files from someone else are useless on yours. They also identify your phone, so never upload or share them.
 
-- **iPhone9,1 (Qualcomm modem):** tested on an A1660. It registers on LTE with signal and carrier name, even with the modem firmware that restoring installs. SMS, data and calls are still being tested.
-- **iPhone9,3 (Intel modem):** not tested yet.
+The phone has to run iOS 15 for this step. If it already has iOS 6, [go back to iOS 15](#back-to-ios-15) first.
 
-The modem needs an activation ticket from your own phone, so save it **before** installing:
+1. Update the phone to the newest iOS 15, or restore it in Finder.
+2. Put in your SIM card and set the phone up as usual, with Wi-Fi. **Skip the passcode and Touch ID.** You don't need an Apple ID, choose **Set Up Later** when it asks for one.
+3. Check that the carrier name and signal show up, and that a call or mobile data works.
+4. If the phone has a passcode, turn it off in **Settings > Touch ID & Passcode**.
+5. Press **4** in the menu and put the phone in [DFU mode](#dfu-mode).
+6. The script lists what it found. The *activation certificate* and the *modem ticket* have to say **found**, the other lines are extras. The phone's data is only read, and it restarts into iOS 15 afterwards.
+7. Copy the folder `inputs/phone` to a safe place, for example a USB stick. Each phone has its own folder in there.
 
-1. On stock iOS 15, activate the phone with your SIM and check that cellular works. Jailbreak with palera1n, install OpenSSH, and copy this file to your Mac as `exported.plist`:
-   `/private/var/wireless/Library/Preferences/com.apple.commcenter.device_specific_nobackup.plist`
-2. Build with `python3 build.py build --cellular`, then install, boot and finish Setup as usual.
-3. Run `iproxy 2222 22` (from libimobiledevice) in one Terminal window. In another, get a shell with `ssh -o HostKeyAlgorithms=+ssh-rsa -p 2222 root@localhost`. Copy the same file from iOS 6 to your Mac as `phone.plist`, and keep a backup. If it doesn't exist yet, make one with `plutil -create binary1 phone.plist`.
-4. Put the ticket into it on the Mac:
+If one of the two is missing, the script saves the rest and says so. Start iOS 15, wait a few minutes and save again, that completes it.
+
+Installing puts the files back by itself, but only on the phone they came from. If there are none for your phone, the script asks before it erases anything.
+
+## 2. Build
+Press **1**. The script asks three questions and then builds iOS 6. The first time, it also downloads Apple's firmware (iOS 6.1.4 for the iPhone 5 and iOS 10.2.1 for the iPhone 7, about 3.5 GB) and the tools it needs. The questions:
+
+- **Tweaks for today's services?** Installs a few [Cydia tweaks](#tweaks), so they work from the first start.
+- **Brightness slider?** Replaces the volume slider in the [app switcher](#tweaks). The volume buttons work as before.
+- **Cellular?** Only say yes if you saved your files in step 1. It stays off until you [turn it on](#6-cellular-experimental).
+
+If you have the firmware files already, put them into the folder `inputs/ipsw` inside the project folder before you build. Create it if it isn't there yet:
+- `iPhone5,1_6.1.4_10B350_Restore.ipsw`
+- `iPhone_7_10.2.1_14D27_Restore.ipsw`
+
+To build again with other answers, delete the file in the `out` folder first.
+
+## 3. Install
+Press **2** and type `ERASE` to confirm.
+
+The script asks for [DFU mode](#dfu-mode) **twice**: once to install iOS 6, and once more to prepare the storage and put your saved files back. Installing often needs several tries on this chip. That is normal, just enter DFU mode again when the script asks for it. If it stops after iOS 6 is installed, it shows the command that repeats only the second part.
+
+## 4. Boot
+Press **3** and put the phone in [DFU mode](#dfu-mode) again. If the first try fails, the script asks you to repeat it. After a while iOS 6 appears.
+
+You need this step after every restart, and also after the battery has run out. Until then the phone shows the recovery screen or stays black. Nothing is lost.
+
+## 5. Set up
+Go through the iOS 6 setup and join your Wi-Fi. For networks that only allow WPA3, switch the router to WPA2/WPA3 mixed mode.
+
+SSH works over the USB cable only, not over Wi-Fi. The password is `alpine`.
+
+### Tweaks
+If you said yes while building, these are installed already. You can update and remove them in Cydia.
+
+- **Veteris:** a store with old app versions. Get YouTube and other apps there.
+- **TubeReplacer:** makes the old YouTube app work.
+- **GoogleFix:** Google in Safari.
+- **iCloudMailFix:** iCloud Mail and Notes. You have to add the mail account by hand, see **Settings > iCloud Mail Fix > Instructions**.
+- **Retranslate, PinterestFix, FixMyFriends:** for the Google Translate, Pinterest and Find My Friends apps.
+- **Switcher Brightness** (has its own question): a brightness slider in the app switcher. Double-click the Home button and swipe right twice.
+
+To add the others later, use the Cydia sources `https://repo.victorlobe.me/` and `https://cydia.preloading.dev/`. Don't add tweaks that repair the App Store, Maps, Weather, Stocks or secure connections. That is built in already, and a second fix can break it.
+
+## 6. Cellular (experimental)
+This needs a build with cellular from step 2, and the files from step 1. Finish the iOS 6 setup first.
+
+1. Connect the phone to your Mac. Open Terminal, type `cd ` with a space after it, drag the project folder into the window and press Return.
+2. Log in over the cable. The password is `alpine`:
    ```sh
-   plutil -replace kPostponementTicket -xml "$(plutil -extract kPostponementTicket xml1 -o - exported.plist)" phone.plist
-   plutil -replace kPostponementTicketLock -bool NO phone.plist
+   inputs/ipsw/legacy-ios-kit/Legacy-iOS-Kit-main/bin/macos/iproxy 2222 22 -s 127.0.0.1 &
+   ssh -p 2222 -o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@127.0.0.1
    ```
-5. Copy `phone.plist` back to the same path on the phone. Then, on the phone:
+3. Turn cellular on:
    ```sh
-   cd /private/var/wireless/Library/Preferences
-   chown _wireless:_wireless com.apple.commcenter.device_specific_nobackup.plist
-   chmod 600 com.apple.commcenter.device_specific_nobackup.plist
-   launchctl stop com.apple.cfprefsd.xpc.daemon
    /usr/libexec/skeuse-cellular enable
    ```
-6. Turn the phone off with the slider and boot tethered again. Forcing it off right after changing system files can damage them.
+   For mobile data, also run `/usr/libexec/skeuse-cellular data-enable`. Your carrier may charge for it.
+4. Turn the phone off with the slider and [boot](#4-boot) it again.
 
-For mobile data, run `skeuse-cellular data-enable` and boot again. Your carrier may charge for it. `skeuse-cellular disable` turns everything off at the next boot. The log is `/var/tmp/cc10.out`.
+`/usr/libexec/skeuse-cellular disable` turns everything off at the next boot.
 
-Some carriers, mostly resellers, need their own APN. Set it in **Settings > General > Cellular > Cellular Data Network**, with a username and password if your carrier gave you one. It applies within a few seconds once mobile data is enabled, and an empty APN goes back to your carrier's.
+**APN:** some carriers, mostly resellers, need their own. Set it in **Settings > General > Cellular > Cellular Data Network**. It applies within a few seconds once mobile data is on. Leave the field empty to go back to your carrier's.
 
-Keep the exported files private, they belong to your phone only.
+## Everyday use
+- **Restarting:** turn the phone off with the slider, enter DFU mode and press **3**. Don't force it off if you can avoid it, because that can damage files, most of all right after installing something.
+- **Home button:** choose how strong the click feels in **Settings > General > Home Button**.
+- **More options** are in **Settings > Skeuse**.
+- **Keep the project folder.** `inputs` holds the files that start *your* phone, and your activation files. Without it you have to install again. To use a newer version of this project, move `inputs` into the new folder.
+
+## Problems
+- **The phone doesn't enter DFU mode:** use another cable or another port, and connect it directly instead of through a hub or display. Timing matters, so just try again.
+- **It hangs while installing or booting:** a part of the process fails often on this chip. The script notices it and asks for DFU mode again. Several tries are normal.
+- **The activation certificate or the modem ticket is missing when you save:** the phone wasn't fully activated, or it has a passcode. Start iOS 15, check that the SIM works, wait a few minutes and save again.
+- **"could not open the phone's storage":** the phone needs iOS 15 without a passcode.
+- **An app or tweak crashes the home screen:** remove it in Cydia. Install tweaks one at a time, so you know which one it was.
+- **Something else:** the logs in `inputs/ipsw/logs` say more. Before you show them to anyone, remove serial numbers, other long numbers and your Mac's user name. Please don't report problems with this fork to the original project or to Skeuse.
+
+## Back to iOS 15
+Connect the phone, put it in [DFU mode](#dfu-mode), open Finder, select the phone and click **Restore**. That installs the newest iOS 15 and erases iOS 6. Your saved activation files stay on the Mac.
+
+## Sharing
+Please share this page, and not your finished build. The file in `out` contains Apple's software, and `inputs` holds your phone's own files. Everybody can build it for themselves with the steps above.
+
+## Command line
+The menu runs `build.py`, which you can also use directly:
+
+```sh
+python3 build.py save      # step 1: save the phone's activation files (iOS 15)
+python3 build.py build     # step 2, with --tweaks, --brightness and --cellular as you like
+python3 build.py check     # check a finished build
+python3 build.py install   # step 3
+python3 build.py boot      # step 4
+python3 build.py fix-var   # set up the phone's storage again, erases all data on it
+```
+
+`python3 build.py fetch --tweaks` downloads the files for building beforehand, and `--offline` builds without a connection afterwards.
+
+## Plans
+- Testing calls over VoLTE
+- Siri with the phone's own activation certificate
+- A dark mode that keeps the look of iOS 6
+- Turning cellular on without Terminal
+- Linux
 
 ## Credits
 Thanks to everyone who made this project possible!
+
+- **[epf78tv](https://github.com/epf78tv/retrora1n)** (retrora1n, the port to the iPhone 7)
 
 ### Skeuse contributors
 - KiwiOnGit
@@ -93,7 +189,13 @@ Thanks to everyone who made this project possible!
 - Victor Lobe (Veteris)
 - Karen “akemi” (AppSync Unified)
 
-## AI usage disclosure:
-Project is made with AI, although it is very stable, i verified and tested extensively.
-If you're not okay with this, don't use this project.
-(Side note: I hate AI projects that have overcomplications, this is simple and not spaghetti code, so if anyone wants to fork or contribute to it, it's clean code.)
+### Tweaks
+- Victor Lobe (Veteris, iCloudMailFix, GoogleFix, FixMyFriends, PinterestFix)
+- Preloading (TubeReplacer, Retranslate)
+- SpaceSaver2000-1 (Retranslate)
+
+## License
+[GPL-2.0](LICENSE), like the original project. The code from Skeuse is Copyright (C) 2026 KiwiOnGit and contributors, licensed under GPL-2.0 or any later version. Everything here comes without warranty. Not affiliated with Apple.
+
+## AI usage
+The original project and this fork are made with the help of AI. What has been tested on a real phone is listed under [What works](#what-works).

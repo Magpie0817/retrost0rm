@@ -3,6 +3,7 @@ import argparse
 from contextlib import contextmanager
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -17,8 +18,10 @@ import firmware
 import hardware as board
 import image
 import kernel
+import phone_files
 import ramdisk
 import sources
+import tweaks
 
 STOCK_HASH = "b1f0a0b7f96ec5639db532409bbd481a6afff32b23d6c2c9de818ced99debbb4"
 DEFAULT_OUTPUT = Path("out/D10-unsigned.ipsw")
@@ -39,9 +42,9 @@ def mounted(dmg, *, owners):
         if not mount.is_mount():
             mount.rmdir()
 
-def volumes(inputs, stock, donor, output, release, ipsw, cellular):
+def volumes(inputs, stock, donor, output, release, ipsw, cellular, packages, brightness):
     with mounted(stock, owners=True) as original, mounted(donor, owners=False) as hardware:
-        board.configure(inputs, original, hardware, release, ipsw, cellular)
+        board.configure(inputs, original, hardware, release, ipsw, cellular, packages, brightness)
         subprocess.run([
             sys.executable, "-B", TOOLS / "build_flash_image.py",
             "--stock-mount", original, "--staging", inputs / "stage_d10",
@@ -49,7 +52,7 @@ def volumes(inputs, stock, donor, output, release, ipsw, cellular):
             "--out", output,
         ], check=True)
 
-def build(cache, offline, output, cellular=False):
+def build(cache, offline, output, cellular=False, with_tweaks=False, brightness=False):
     if sys.platform != "darwin" or sys.version_info < (3, 10):
         raise ValueError("macOS with Python 3.10+ required")
     for tool in ("xcrun", "codesign", "hdiutil"):
@@ -62,6 +65,7 @@ def build(cache, offline, output, cellular=False):
     output.parent.mkdir(parents=True, exist_ok=True)
     if shutil.disk_usage(output.parent).free < 20 * 1024**3:
         raise ValueError("need at least 20 GiB free")
+    packages = tweaks.fetch(cache, offline) if with_tweaks else None
     ipsw, member = firmware.D10.obtain(cache, offline)
     with tempfile.TemporaryDirectory(dir=output.parent) as folder:
         work = Path(folder)
@@ -73,7 +77,7 @@ def build(cache, offline, output, cellular=False):
                 raise ValueError("unexpected iOS 6 rootfs image")
         donor = work / "donor.dmg"
         sources.unpack(ipsw, member, donor)
-        volumes(work, stock, donor, work / "volumes", release, ipsw, cellular)
+        volumes(work, stock, donor, work / "volumes", release, ipsw, cellular, packages, brightness)
         system = work / "system.dmg"
         image.build_os_dmg(work, system, work / "volumes")
         print("Patching D10 kernelcache...", flush=True)
@@ -93,43 +97,77 @@ def check(path):
         print("D10AP/D101AP / 14D27 — stock unpatched kernel (cannot install/boot).")
     return kind
 
+def ask(question):
+    try:
+        return input(question).strip()
+    except EOFError:
+        return ""
+
 def confirm_erase(archive):
     print()
     print("WARNING: ERASES ALL DATA on the connected iPhone 7 (iPhone9,1 / iPhone9,3).")
     print(f"IPSW: {archive}")
-    try:
-        answer = input("Type ERASE to continue (Enter cancels): ")
-    except EOFError:
-        answer = ""
-    if answer.strip() != "ERASE":
+    if ask("Type ERASE to continue (Enter cancels): ") != "ERASE":
         raise ValueError("cancelled")
 
-def install(cache, archive, offline=False, log=print):
+def file_chooser(saves, log):
+    """Gives a function that loads the saved files of the phone in DFU mode.
+
+    It asks before going on without them, and then only accepts this one phone."""
+    chosen = {}
+
+    def choose(ecid):
+        if not chosen:
+            files, gaps = phone_files.load(saves, ecid)
+            if gaps:
+                log(f"\nThis phone's files in {saves}:")
+                for part, use in phone_files.NEEDED.items():
+                    log(f"  {part}: " + (f"{gaps[part]}, {use} won't work without it" if part in gaps else "found"))
+                log("Only stock iOS 15 has them, see the README.")
+                if ask("Continue without? [y/N]: ").lower() not in ("y", "yes"):
+                    raise ValueError("cancelled, nothing on the phone was changed. "
+                                     "To restart it, hold Power + Volume Down for about 10 seconds")
+            chosen[ecid] = files
+        if ecid not in chosen:
+            raise ValueError("this is a different phone than before, nothing on it was changed")
+        return chosen[ecid]
+    return choose
+
+def install(cache, archive, saves, offline=False, log=print):
     archive = Path(archive)
     if not archive.is_file():
         raise FileNotFoundError(f"IPSW not found: {archive}")
     if firmware.check_archive(archive) != "patched":
         raise ValueError("stock kernel IPSW; build the patched IPSW first")
+    if not any(path.is_dir() for path in saves.glob("*")):
+        log("No saved phone files yet. Siri and cellular need them, and only stock iOS 15 has them (see the README).")
     confirm_erase(archive)
     sources.ensure_runtime(cache, offline)
     ramdisk.prepare_kit(cache, offline, log)
-    files = device.restore(cache, archive, log=log, offline=offline)
-    ramdisk.rebuild_var(cache, archive, offline=offline, log=log)
+    choose = file_chooser(saves, log)
+    files = device.restore(cache, archive, log=log, offline=offline, check=choose)
+    try:
+        ramdisk.rebuild_var(cache, archive, choose, offline=offline, log=log)
+    except (Exception, KeyboardInterrupt):
+        log("\niOS 6 is installed, but its storage isn't ready yet. Install again, or only repeat this part with:\n"
+            f"  python3 build.py fix-var {shlex.quote(str(archive))}")
+        raise
     log("Done. Enter DFU and run boot.")
     return files
 
-def fix_var(cache, archive, offline=False, log=print):
+def fix_var(cache, archive, saves, offline=False, log=print):
     archive = Path(archive)
     if not archive.is_file():
         raise FileNotFoundError(f"IPSW not found: {archive}")
-    ramdisk.rebuild_var(cache, archive, offline=offline, log=log)
+    confirm_erase(archive)
+    ramdisk.rebuild_var(cache, archive, file_chooser(saves, log), offline=offline, log=log)
     log("Done. Enter DFU and run boot.")
 
 def boot(cache, offline=False, log=print):
     sources.ensure_runtime(cache, offline)
     return device.boot(cache, log=log, offline=offline)
 
-def fetch(cache, offline=False):
+def fetch(cache, offline=False, with_tweaks=False):
     for source in (firmware.IOS6, firmware.D10):
         source.obtain(cache, offline)
     with tempfile.TemporaryDirectory() as folder:
@@ -137,23 +175,32 @@ def fetch(cache, offline=False):
     sources.ensure_runtime(cache, offline)
     device.prepare_turdus(cache, offline)
     ramdisk.prepare_kit(cache, offline, print)
+    if with_tweaks:
+        tweaks.fetch(cache, offline)
     print("Cache ready.")
 
 def main(argv=None):
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=("fetch", "build", "check", "install", "fix-var", "boot"))
+    parser.add_argument("action", choices=("fetch", "build", "check", "save", "install", "fix-var", "boot"))
     parser.add_argument("archive", nargs="?", type=Path)
     parser.add_argument("--inputs", type=Path, default=Path("inputs"))
     parser.add_argument("--cache", type=Path)
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--out", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--cellular", action="store_true", help="build with experimental cellular support")
+    parser.add_argument("--tweaks", action="store_true", help="preinstall tweaks for today's services")
+    parser.add_argument("--brightness", action="store_true",
+                        help="brightness instead of volume slider in the app switcher")
     args = parser.parse_args(argv)
     if args.action == "boot" and args.archive:
         parser.error("boot does not take an archive path")
     if args.cellular and args.action != "build":
         parser.error("--cellular is only for build")
-    if args.action in ("fetch", "build") and args.archive:
+    if args.tweaks and args.action not in ("fetch", "build"):
+        parser.error("--tweaks is only for fetch and build")
+    if args.brightness and args.action != "build":
+        parser.error("--brightness is only for build")
+    if args.action in ("fetch", "build", "save") and args.archive:
         parser.error("archive path is only for check, install, or fix-var")
     if args.action in ("install", "fix-var") and args.archive is None and args.out == DEFAULT_OUTPUT:
         if any(p.is_file() and p.suffix.lower() == ".ipsw" and p != DEFAULT_OUTPUT
@@ -161,17 +208,20 @@ def main(argv=None):
             parser.error("multiple IPSWs in out/; pass the archive path explicitly")
     archive = args.archive or args.out
     cache = (args.cache or args.inputs.resolve() / "ipsw").resolve()
+    saves = args.inputs.resolve() / "phone"
     os.umask(0o077)
     if args.action == "check":
         check(archive)
     elif args.action == "fetch":
-        fetch(cache, args.offline)
+        fetch(cache, args.offline, args.tweaks)
     elif args.action == "build":
-        build(cache, args.offline, args.out.absolute(), args.cellular)
+        build(cache, args.offline, args.out.absolute(), args.cellular, args.tweaks, args.brightness)
     elif args.action == "install":
-        install(cache, archive.absolute(), args.offline)
+        install(cache, archive.absolute(), saves, args.offline)
     elif args.action == "fix-var":
-        fix_var(cache, archive.absolute(), args.offline)
+        fix_var(cache, archive.absolute(), saves, args.offline)
+    elif args.action == "save":
+        ramdisk.save(cache, saves, args.offline, print)
     else:
         boot(cache, args.offline)
 
@@ -179,7 +229,7 @@ if __name__ == "__main__":
     try:
         main()
     except (OSError, ValueError, RuntimeError, ImportError, tarfile.TarError,
-            BadZipFile, subprocess.CalledProcessError) as error:
+            BadZipFile, subprocess.SubprocessError) as error:
         sys.exit(f"error: {error}")
     except KeyboardInterrupt:
         sys.exit("\ninterrupted.")

@@ -56,6 +56,31 @@ select_archive() {
     return 1
 }
 
+ask_options() {
+    local answer
+    OPTIONS=""
+    echo "These Cydia tweaks make iOS 6 work with today's services:"
+    echo "  - Veteris: store with old app versions, get YouTube there"
+    echo "  - TubeReplacer, Retranslate, PinterestFix, FixMyFriends:"
+    echo "    fix the YouTube, Google Translate, Pinterest and Find My Friends apps"
+    echo "  - GoogleFix: fixes Google in Safari"
+    echo "  - iCloudMailFix: fixes iCloud Mail and Notes, setup steps in Settings"
+    read -r -p "Install them, so they work from the first boot? [Y/n]: " answer || return 1
+    case "$answer" in
+      ""|[yY]*) OPTIONS="--tweaks" ;;
+    esac
+    echo "The app switcher (double-click Home, swipe right twice) has a volume slider."
+    read -r -p "Replace it with a brightness slider? [y/N]: " answer || return 1
+    case "$answer" in
+      [yY]*) OPTIONS="$OPTIONS --brightness" ;;
+    esac
+    echo "Cellular is experimental and needs the files this phone had on iOS 15 (option 4)."
+    read -r -p "Include it? It stays off until you turn it on. [y/N]: " answer || return 1
+    case "$answer" in
+      [yY]*) OPTIONS="$OPTIONS --cellular" ;;
+    esac
+}
+
 while true; do
     echo
     echo "retrora1n installer"
@@ -63,12 +88,13 @@ while true; do
     echo "  1) Build and verify the IPSW"
     echo "  2) Install"
     echo "  3) Just Boot"
-    echo "  4) Quit"
-    if ! read -r -p "Choose 1-4 [4]: " choice; then
+    echo "  4) Save this phone's files (on stock iOS 15, before installing)"
+    echo "  5) Quit"
+    if ! read -r -p "Choose 1-5 [5]: " choice; then
         echo
         exit "$last"
     fi
-    case "${choice:-4}" in
+    case "${choice:-5}" in
       1)
         select_archive || continue
         if [ -e "$OUT" ] || [ -L "$OUT" ]; then
@@ -76,8 +102,9 @@ while true; do
             python3 -B build.py check "$OUT"
             last=$?
         else
+            ask_options || continue
             echo "Building IPSW (first run downloads firmware and tools)..."
-            python3 -B build.py build
+            python3 -B build.py build $OPTIONS
             last=$?
             if [ "$last" -eq 0 ]; then
                 python3 -B build.py check "$OUT"
@@ -95,7 +122,8 @@ while true; do
         select_archive || continue
         if [ "$OUT" = "$DEFAULT_OUT" ] && [ ! -e "$OUT" ] && [ ! -L "$OUT" ]; then
             echo "No IPSW yet, building first..."
-            python3 -B build.py build
+            ask_options || continue
+            python3 -B build.py build $OPTIONS
             last=$?
             if [ "$last" -ne 0 ]; then
                 echo "Build failed." >&2
@@ -122,11 +150,19 @@ while true; do
         fi
         pause
         ;;
-      4|q|Q)
+      4)
+        python3 -B build.py save
+        last=$?
+        if [ "$last" -ne 0 ]; then
+            echo "Save failed." >&2
+        fi
+        pause
+        ;;
+      5|q|Q)
         exit "$last"
         ;;
       *)
-        echo "Enter 1-4."
+        echo "Enter 1-5."
         ;;
     esac
 done

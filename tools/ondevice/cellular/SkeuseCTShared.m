@@ -167,13 +167,42 @@ static CFStringRef copy(CopyName fn, CFAllocatorRef alloc) {
 WRAP(full)
 WRAP(localized)
 WRAP(brief)
+// SpringBoard asks for the country over one connection that it makes before CommCenter runs and never
+// replaces. Each answer is then an error, and it starts over once per second. Ask over a connection that
+// is replaced after an error instead. All questions come from one serial queue, so this needs no lock.
+static CTResult askCountry(Query query, NSString **out) {
+    static void *conn;
+    CTResult r = {0, 0};
+    for (int i = 0; i < 2; i++) {
+        if (!conn)
+            conn = create(NULL, event, NULL);
+        r = query(conn, out);
+        if (!conn || (!r.domain && !r.code))
+            break;
+        CFRelease(conn);
+        conn = NULL;
+    }
+    return r;
+}
+#define COUNTRY(n)                                                                                           \
+    static Query n;                                                                                          \
+    static CTResult n##Country(void *conn, NSString **out) {                                                 \
+        (void)conn;                                                                                          \
+        return askCountry(n, out);                                                                           \
+    }
+COUNTRY(subscriber)
+COUNTRY(network)
+COUNTRY(lastNetwork)
 static const struct {
     const char *sym;
     void *replacement;
 } kRebinds[] = {{"_CTRegistrationCopyOperatorName", fullName},
                 {"_CTRegistrationCopyLocalizedOperatorName", localizedName},
                 {"_CTRegistrationCopyAbbreviatedOperatorName", briefName},
-                {"__CTServerConnectionCopyOperatorName", copyServer}};
+                {"__CTServerConnectionCopyOperatorName", copyServer},
+                {"__CTServerConnectionCopyMobileSubscriberCountryCode", subscriberCountry},
+                {"__CTServerConnectionCopyCountryCode", networkCountry},
+                {"__CTServerConnectionCopyLastKnownCountryCode", lastNetworkCountry}};
 static unsigned rebind_image(const struct mach_header *mh, intptr_t slide) {
     const uint8_t *p = (const uint8_t *)mh;
     if (!p || ((const uint32_t *)p)[0] != 0xfeedfaceu)
@@ -248,7 +277,11 @@ __attribute__((constructor)) static void install(void) {
     full = dlsym(ct, "CTRegistrationCopyOperatorName");
     localized = dlsym(ct, "CTRegistrationCopyLocalizedOperatorName");
     brief = dlsym(ct, "CTRegistrationCopyAbbreviatedOperatorName");
-    if (!serving || !registration || !create || !originalQuery || !full || !localized || !brief)
+    subscriber = dlsym(ct, "_CTServerConnectionCopyMobileSubscriberCountryCode");
+    network = dlsym(ct, "_CTServerConnectionCopyCountryCode");
+    lastNetwork = dlsym(ct, "_CTServerConnectionCopyLastKnownCountryCode");
+    if (!serving || !registration || !create || !originalQuery || !full || !localized || !brief ||
+        !subscriber || !network || !lastNetwork)
         return;
     copyBundles = dlsym(ct, "_CTServerConnectionCopyCarrierBundleInfoArray");
     if (!strcmp(getprogname(), "Preferences")) {

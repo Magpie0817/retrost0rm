@@ -21,6 +21,7 @@ HELPERS = (
     ("usr/libexec/nfcd", "nfcd", None),
     ("usr/libexec/securityd", "securityd", None),
     ("usr/libexec/biometrickitd", "biometrickitd", None),
+    ("usr/sbin/absd", "absd", None),
     ("usr/libexec/MobileGestaltHelper", "mghelper", "/usr/lib/libSkeuSEContainer10.dylib"),
     ("usr/sbin/fairplayd.H2", "fairplayd", "/usr/lib/libSkeuSEFairPlay10.dylib"),
 )
@@ -154,6 +155,18 @@ def profiles(stage, donor, cellular):
         "StandardErrorPath": "/var/log/skeuse_biometrickitd10.log",
     }
     (stage / JOBS / "com.skeuse.biometrickitd10.plist").write_bytes(plistlib.dumps(bkd_job))
+    # Siri's sign-in asks com.apple.absinthed. iOS 10's absd answers there now, so iOS 6's own job has to go.
+    absd_job = {
+        "Label": "com.skeuse.absd10",
+        "UserName": "mobile",
+        "GroupName": "mobile",
+        "MachServices": {"com.apple.absd": True, "com.apple.absinthed": True},
+        "ProgramArguments": ["/usr/libexec/skeuse_xpc6launch", "/usr/libexec/skeuse_absd10"],
+        "StandardErrorPath": "/var/tmp/absd10.out",
+    }
+    (stage / JOBS / "com.skeuse.absd10.plist").write_bytes(plistlib.dumps(absd_job))
+    absinthed = "com.apple.absinthed.plist"
+    (stage / JOBS / absinthed).rename(stage / ".skeuse_backup/disabled_daemons" / absinthed)
     for name in ("D10", "D101"):
         (stage / "System/Library/Frameworks/MediaToolbox.framework" / name).symlink_to("N69")
     tunings = stage / "Library/Audio/Tunings/D10"
@@ -232,8 +245,9 @@ def patch_locationd(stage):
     path.chmod(0o755)
     return True
 
-def configure(inputs, stock, donor, release, ipsw, cellular=False):
+def configure(inputs, stock, donor, release, ipsw, cellular=False, packages=None, brightness=False):
     import staging
+    import tweaks
 
     stage = inputs / "stage_d10"
     print("Staging iOS 6 rootfs...", flush=True)
@@ -252,6 +266,13 @@ def configure(inputs, stock, donor, release, ipsw, cellular=False):
         from cellular import add_cellular
         print("Adding cellular support...", flush=True)
         add_cellular(stage, donor)
+    if packages is not None:
+        print("Installing tweaks...", flush=True)
+        tweaks.install(stage, owners, packages)
+        tweaks.add_sources(stage)
+    if brightness:
+        print("Adding the brightness slider...", flush=True)
+        tweaks.install(stage, owners, tweaks.brightness_slider())
 
     for path in stage.rglob("*"):
         name = str(path.relative_to(stage))

@@ -31,6 +31,8 @@ def digest(stream, algorithm="sha256"):
 
 @dataclass(frozen=True)
 class Download:
+    tries = 10
+
     url: str
     size: int
     sha256: str
@@ -50,7 +52,7 @@ class Download:
 
     def download(self, part):
         part = Path(part)
-        for attempt in range(1, 11):
+        for attempt in range(1, self.tries + 1):
             if part.is_file():
                 have = part.stat().st_size
                 if have == self.size:
@@ -71,9 +73,9 @@ class Download:
                 return
             if part.is_file() and (res.returncode in (22, 33) or part.stat().st_size > self.size):
                 part.unlink()
-            if attempt < 10:
+            if attempt < self.tries:
                 have = part.stat().st_size if part.is_file() else 0
-                print(f"Resuming {self.name} ({have / 1e6:.1f}/{self.size / 1e6:.1f} MB, retry {attempt}/9)...", flush=True)
+                print(f"Resuming {self.name} ({have / 1e6:.1f}/{self.size / 1e6:.1f} MB, retry {attempt}/{self.tries - 1})...", flush=True)
                 time.sleep(min(attempt * 2, 10))
         raise ValueError(f"download failed after retries: {self.name}")
 

@@ -31,3 +31,11 @@ HOOK(id, page, "UITableViewBackgroundView", "initWithFrame:", "@@:{CGRect}", CGR
     UIImageView *i = object_getIvar(v, light); [i setImage:dk_image([i image], .28f, 4)]; [(UIView *)object_getIvar(v, lines) setBackgroundColor:stripes()]; return v;
 }
 SURFACE("UITableViewBackgroundView", DK_DARK)
+
+// Plain tables: the strip of a section header, the grey selection, the letters at the edge, the scroll indicators.
+ART("UISectionListHeaderBackground.png", .38f, 1.5f) ART("UISectionListHeaderBackgroundOpaque.png", .38f, 1.5f) ART("UITableSelectionGray.png", .45f, 1.5f)
+ART_ON_DARK("UIScrollerIndicatorDefault.png", "UIScrollerIndicatorWhite.png")
+HOOK(void, letters, "UITableViewIndex", "drawRect:", "v@:{CGRect}", CGRect r) {      // some of them are pictures in the colour of the letters
+    Ivar i = class_getInstanceVariable(objc_getClass("UITableViewIndex"), "_indexColor"); UIColor *was = i ? object_getIvar(self, i) : 0;
+    if (i && dk_on_dark(self)) object_setIvar(self, i, dk_ui(dk_ink(was ? [was CGColor] : dk_rgb(107, 115, 125, 1)))); old_letters(self, _cmd, r); if (i) object_setIvar(self, i, was);
+}

@@ -76,7 +76,7 @@ struct dk_image_name { const char *name; };
 
 void dk_mark(UIView *v, int surface, CGColorRef was, CGColorRef now);   // the same for one view, stays until the next call; was / now may be 0
 int dk_surface(UIView *v);                                              // what v itself paints
-BOOL dk_on_dark(UIView *v);                                             // YES if what is really behind the content of v was made dark by us (on threads other than the main one: the answer v was last drawn with)
+int dk_on_dark(UIView *v);                                              // not 0 if what is really behind the content of v was made dark by us, 2 on a raised control, which is lighter (on threads other than the main one: the answer v was last drawn with)
 BOOL dk_left_alone(UIView *v);                                          // YES if v is a DK_LEAVE view or in one
 UIColor *dk_edge(UIView *v, UIColor *c);                                // for classes that draw an engraved edge as a second string: c = its colour. Returns what to use while v is drawn on a dark surface: a light edge
                                                                         // gets dark (then turn its offset around: it belongs on the other side), a dark one stays; strings in this colour don't get lighter
@@ -85,6 +85,7 @@ void dk_refresh(UIView *v);                                             // what 
 // ---- colours. All maps give the same result when applied twice; the colours returned live as long as an autoreleased object.
 CGColorRef dk_back(CGColorRef c);                                       // flat backgrounds: light and pale (white, greys, cream) becomes dark in the same tint, everything else stays
 CGColorRef dk_ink(CGColorRef c);                                        // text and drawings on a dark surface: as light as needed (contrast 4.5:1), hue stays
+CGColorRef dk_ink_on(CGColorRef c, int dark);                           // the same for an answer of dk_on_dark
 CGColorRef dk_shape(CGColorRef c);                                      // the same for icons and lines somebody draws: only greys, colours stay
 CGColorRef dk_line(CGColorRef c);                                       // separators and borders: white -> faint light edge, greys -> dark line
 CGColorRef dk_rgb(int r, int g, int b, float a);
@@ -99,8 +100,17 @@ void dk_settle(UIView *v), dk_drawn(UIView *v, BOOL dark), dk_painted(UIView *v,
 // ---- pictures (interface artwork only, never content)
 UIImage *dk_image(UIImage *i, float white, float gamma);                // the same picture with the lights down: luminance Y becomes white * Y^gamma, so light stays above and gloss stays gloss. Alpha, scale and caps stay, greys get the cool tint of dk_back. Remembered with the image.
 // ART("UISegmentButton.png", .3f, 2)     UIKit gets this picture of its own artwork always with the lights down: dk_image(picture, .3f, 2). The first line for a name counts.
-struct dk_art { const char *name; float white, gamma; };
-#define ART(name_, white_, gamma_) static struct dk_art DK_CAT(dk_art_, __COUNTER__) __attribute__((used, section("__DATA,__dkart"))) = {name_, white_, gamma_};
+// ART_AS("UISearchBarDefaultBackground.png", "UISearchBarBlackBackground.png")     UIKit gets the second picture, Apple's own dark one, instead of the first.
+// ART_ON_DARK("UIButtonBarInfoDark.png", "UIButtonBarInfo.png")     image views on a dark surface show the second picture instead of the first (also stretched versions of it).
+// ART_BY("UIStepperPlus.png", function)     UIKit gets what the function makes of it: a new picture, remembered by the function.
+struct dk_art { const char *name; float white, gamma; NSString *as; int pair; UIImage *(*by)(UIImage *); };
+#define DK_ART(...) static struct dk_art DK_CAT(dk_art_, __COUNTER__) __attribute__((used, section("__DATA,__dkart"))) = {__VA_ARGS__};
+#define ART(name_, white_, gamma_) DK_ART(name_, white_, gamma_, 0, 0)
+#define ART_AS(name_, as_) DK_ART(name_, 0, 0, @as_, 0)
+#define ART_ON_DARK(name_, as_) DK_ART(name_, 0, 0, @as_, 1)
+#define ART_BY(name_, by_) DK_ART(name_, 0, 0, 0, 0, by_)
+UIImage *dk_redrawn(UIImage *i, void (*with)(uint32_t *px, int w, int h));     // a copy with changed pixels (premultiplied, alpha in the top byte), counts as made dark, remembered with the image
+BOOL dk_is_dark(UIImage *i);                                            // YES if this picture was made dark by one of these ways
 UIImage *dk_glyph(UIImage *i);                                          // a small shape with sharp edges in one dark colour (arrow, check mark, icon; no shadow, line or fill): the same in the colour dk_ink gives it; any other picture: i itself. Image views on a dark surface do this by themselves, for the frames of animations, too.
 struct dk_look { float light, colour, alpha; };                         // averages, 0...1; remembered with the image
 struct dk_look dk_look(UIImage *i);

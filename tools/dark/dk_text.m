@@ -25,7 +25,7 @@ static CGPoint through(CGAffineTransform m, CGPoint p) { return (CGPoint){m.a * 
 static uint32_t pixel(CGContextRef c, CGPoint p, int dx, int dy) {      // already drawn, dx and dy pixels right of and below p, alpha in the top byte; 0 = nothing there
     const uint32_t *px = CGContextGetType(c) == 4 && CGBitmapContextGetBitsPerPixel(c) == 32 ? CGBitmapContextGetData(c) : 0; if (!px) return 0;
     int h = (int)CGBitmapContextGetHeight(c), k = CGBitmapContextGetAlphaInfo(c); p = through(CGContextGetCTM(c), p); int x = (int)p.x + dx, y = h - 1 - (int)p.y + dy; if (x < 0 || y < 0 || x >= (int)CGBitmapContextGetWidth(c) || y >= h) return 0;
-    uint32_t q = px[y * (CGBitmapContextGetBytesPerRow(c) / 4) + x]; if (k == 0 || k > 4) q |= 255u << 24; return q >> 31 ? q : 0;
+    uint32_t q = px[y * (CGBitmapContextGetBytesPerRow(c) / 4) + x]; if (k == 0 || k > 4) q = q << 8 ? q | 255u << 24 : 0; return q >> 31 ? q : 0;      // without alpha (an "opaque" label with a clear background): black = nothing
 }
 static BOOL light(uint32_t q) { return q && ((q >> 16 & 255) * 77 + (q >> 8 & 255) * 150 + (q & 255) * 29) >> 8 > q >> 25; }
 static int under(CGContextRef c, CGPoint p, BOOL bright, const float *ground) {   // of nine pixels around p: how many are painted, are light, or have just the colour of the ground
@@ -70,7 +70,8 @@ static struct text start_text(CGContextRef c, BOOL moved, float x, float y) {   
     struct text t = {0, 0}; struct draw *d = drawing(c); CGColorRef was = d ? CGContextGetFillColorAsColor(c) : 0, n; if (!was) return t;
     void *style = CGContextGetStyle(c); CGColorRef e = CGStyleGetType(style) == 1 ? engraved(CGStyleGetColor(style)) : 0; float o[4], g[4], v[4];
     BOOL white = dk_parts(was, v) && fminf(v[0], fminf(v[1], v[2])) > .9f && (d->web || (d->painted && d->was && dk_parts(d->was, o) && fminf(o[0], fminf(o[1], o[2])) > .8f && dk_parts(d->now, g)));     // white on what was light: only an edge drawn as a string of its own
-    n = white ? dk_rgb(0, 0, 0, v[3] * .8f) : dk_ink(was); if ((n == was && !e) || (d->edge && CGColorEqualToColor(was, d->edge)) || !dark(d)) return t;
+    n = white ? dk_rgb(0, 0, 0, v[3] * .8f) : dk_ink_on(was, 2); if ((n == was && !e) || (d->edge && CGColorEqualToColor(was, d->edge)) || !dark(d)) return t;
+    if (!white && (d->painted || d->dark < 2) && (n = dk_ink(was)) == was && !e) return t;
     CGPoint p = {x, y}; if (moved) p = through(CGContextGetTextMatrix(c), p); if (white && !d->web ? under(c, p, NO, g) < 5 : taken(d, p)) return t;
     if (n != was) { t.was = CGColorRetain(was); CGContextSetFillColorWithColor(c, n); }
     if (e) { float f[7]; memcpy(f, CGStyleGetData(style), sizeof f); f[2] += f[2] < 180 ? 180 : -180; void *s = CGStyleCreateShadowWithColor(f, e); t.style = CGStyleRetain(style); CGContextSetStyle(c, s); CGStyleRelease(s); }     // f[2] = direction in degrees

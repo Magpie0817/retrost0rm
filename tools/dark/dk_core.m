@@ -125,15 +125,17 @@ static float seen(const float *c) { return .2126f * lin(c[0]) + .7152f * lin(c[1
 static float luma(const float *c) { return .299f * c[0] + .587f * c[1] + .114f * c[2]; }
 static float spread(const float *c) { return fmaxf(c[0], fmaxf(c[1], c[2])) - fminf(c[0], fminf(c[1], c[2])); }
 
-static BOOL ink(const float *c, float *o) {
-    if (seen(c) >= .3f) return NO;                                                                // light enough for 4.5:1 on our darkest and lightest surface
-    float top = fmaxf(c[0], fmaxf(c[1], c[2])), s = spread(c), hue = fminf(1, s * 2.2f), goal = lin(fmaxf(.585f, .94f - .85f * luma(c))) * (1 - hue) + .31f * hue, k = top > 0 ? fminf(1, s * 1.2f + .2f) : 0;
+static BOOL ink_to(const float *c, float *o, float need) {
+    if (seen(c) >= need) return NO;
+    float top = fmaxf(c[0], fmaxf(c[1], c[2])), s = spread(c), hue = fminf(1, s * 2.2f), goal = fmaxf(need + .01f, lin(fmaxf(.585f, .94f - .85f * luma(c))) * (1 - hue) + .31f * hue), k = top > 0 ? fminf(1, s * 1.2f + .2f) : 0;
     for (int i = 0; i < 3; i++) o[i] = top > 0 ? 1 - k + k * c[i] / top : i == 2 ? 1.008f : 1;    // greys turn around, colours only get as light as needed and keep their hue
     BOOL down = seen(o) >= goal; float lo = 0, hi = 1, t[3];
     for (int n = 0; n < 12; n++) { float m = (lo + hi) / 2; for (int i = 0; i < 3; i++) t[i] = down ? o[i] * m : o[i] + (1 - o[i]) * m; if (seen(t) < goal) lo = m; else hi = m; }
     for (int i = 0; i < 3; i++) o[i] = down ? o[i] * hi : o[i] + (1 - o[i]) * hi;
     return YES;
 }
+static BOOL ink(const float *c, float *o) { return ink_to(c, o, .3f); }           // light enough for 4.5:1 on pages and boxes
+static BOOL ink_high(const float *c, float *o) { return ink_to(c, o, .5f); }      // on raised controls, which are lighter
 static BOOL pale(const float *c) { float top = fmaxf(c[0], fmaxf(c[1], c[2])); return luma(c) >= .5f && spread(c) <= top * .25f; }
 static BOOL back(const float *c, float *o) {
     if (!pale(c)) return NO;
@@ -145,11 +147,12 @@ static BOOL line(const float *c, float *o) {
     o[0] = y > .9f ? .225f : .07f; o[1] = y > .9f ? .235f : .072f; o[2] = y > .9f ? .25f : .08f; return YES;
 }
 static CGColorRef colour(int kind, const float *v) {      // v = red, green, blue, alpha; 0 = this map leaves it alone
-    static struct { uint32_t key; char is; CGColorRef c; } t[5][128]; static BOOL (*const map[5])(const float *, float *) = {back, ink, line, 0, shape}; static CGColorSpaceRef rgb;
+    static struct { uint32_t key; char is; CGColorRef c; } t[6][128]; static BOOL (*const map[6])(const float *, float *) = {back, ink, line, 0, shape, ink_high}; static CGColorSpaceRef rgb;
     uint32_t key = 0; for (int i = 0; i < 4; i++) key = key << 8 | (uint32_t)(fminf(1, fmaxf(0, v[i])) * 255 + .5f);
     pthread_mutex_lock(&g_lock); __typeof__(&t[0][0]) e = &t[kind][key * 2654435761u >> 25];
     if (!e->is || e->key != key) {
-        float o[4] = {v[0], v[1], v[2], v[3]}; BOOL yes = !map[kind] || map[kind](v, o); if (!rgb) rgb = CGColorSpaceCreateDeviceRGB();
+        float o[4] = {v[0], v[1], v[2], v[3]}; BOOL yes = !map[kind] || map[kind](v, o); if (yes && (kind == 1 || kind == 5)) o[3] = fminf(1, v[3] * 1.5f);      // black at half strength on white is easier to read than white on black
+        if (!rgb) rgb = CGColorSpaceCreateDeviceRGB();
         if (e->c) CGColorRelease(e->c); e->c = yes ? CGColorCreate(rgb, o) : 0; e->key = key; e->is = 1;
     }
     CGColorRef c = e->c ? CGColorRetain(e->c) : 0; pthread_mutex_unlock(&g_lock); return c ? (CGColorRef)[(id)c autorelease] : 0;
@@ -161,6 +164,7 @@ BOOL dk_parts(CGColorRef c, float *v) {
 }
 static CGColorRef mapped(int kind, CGColorRef c) { float v[4]; CGColorRef n = dk_parts(c, v) ? colour(kind, v) : 0; return n ? n : c; }
 CGColorRef dk_ink(CGColorRef c) { return mapped(1, c); }
+CGColorRef dk_ink_on(CGColorRef c, int dark) { return mapped(dark > 1 ? 5 : 1, c); }
 CGColorRef dk_line(CGColorRef c) { return mapped(2, c); }
 CGColorRef dk_shape(CGColorRef c) { return mapped(4, c); }
 CGColorRef dk_rgb(int r, int g, int b, float a) { return colour(3, (float[4]){r / 255.f, g / 255.f, b / 255.f, a}); }
@@ -191,11 +195,13 @@ UIImage *dk_image(UIImage *i, float white, float gamma) {
     if (!w || w * h > 1500000 || objc_getAssociatedObject(i, k_dark) || [i images]) return i;    // k_dark itself marks a picture that is a result
     UIImage *r = objc_getAssociatedObject(i, key); CGContextRef c; uint32_t *p; if (r) return r;
     BOOL grey = dk_look(i).colour < .2f; if (!(p = pixels(src, w, h, &c))) return i;
-    uint32_t f[256]; for (int y = 0; y < 256; y++) f[y] = y ? (uint32_t)(fminf(1, white * powf(y / 255.f, gamma) * 255 / y) * 65536) : 0;
+    uint32_t f[256][3]; for (int y = 0; y < 256; y++) {
+        float o = white * powf(y / 255.f, gamma), k = y ? fminf(1, o * 255 / y) * 65536 : 0, t = grey ? fmaxf(.2f, fminf(1, 1.6f - 2 * o)) : 0;      // greys get the cool tint of dk_back, light ones hardly
+        f[y][0] = k * (1 - .04f * t); f[y][1] = k * (1 - .01f * t); f[y][2] = k * (1 + .1f * t);
+    }
     for (size_t k = 0; k < w * h; k++) {
         uint32_t x = p[k], a = x >> 24, b = x >> 16 & 255, g = x >> 8 & 255, d = x & 255; if (!a) continue;
-        uint32_t y = (b * 77 + g * 150 + d * 29) >> 8, s = f[a == 255 ? y : y >= a ? 255 : y * 255 / a]; b = b * s >> 16; g = g * s >> 16; d = d * s >> 16;
-        if (grey) { b = b * 123 >> 7; g = g * 127 >> 7; d = d * 141 >> 7; if (d > a) d = a; }      // the cool tint of dk_back
+        uint32_t y = (b * 77 + g * 150 + d * 29) >> 8, *s = f[a == 255 ? y : y >= a ? 255 : y * 255 / a]; b = b * s[0] >> 16; g = g * s[1] >> 16; d = d * s[2] >> 16; if (d > a) d = a;
         p[k] = a << 24 | b << 16 | g << 8 | d;
     }
     if (!(r = picture(i, c, p))) return i;
@@ -211,19 +217,42 @@ UIImage *dk_glyph(UIImage *i) {
             int a = p[k] >> 24, b[2] = {k % w + 1 < w ? p[k + 1] >> 24 : a, k + w < n ? p[k + w] >> 24 : a}; for (int j = 0; j < 3; j++) off += fabsf((p[k] >> (16 - 8 * j) & 255) - q[j] * a);
             across |= abs(a - (int)(p[k / w * w] >> 24)) > 8; down |= abs(a - (int)(p[k % w] >> 24)) > 8; some += a > .1f * top; for (int j = 0; j < 2; j++) edges += (a < b[j] ? a : b[j]) <= .1f * top && (a < b[j] ? b[j] : a) >= .35f * top;
         }
-        if (across && down && edges > some * .035f && sum <= n * top * .75f && off <= sum * .15f && fmaxf(q[0], fmaxf(q[1], q[2])) < .6f && ink(q, o)) {      // has a shape with sharp edges (no line, fill, shadow) and one colour, a dark one
+        int side[4] = {0}; for (size_t k = 0; k < n; k++) if (p[k] >> 24 > .1f * top) { side[0] |= k < w; side[1] |= k % w == w - 1; side[2] |= k + w >= n; side[3] |= k % w == 0; }
+        BOOL corner = side[0] + side[2] == 1 && side[1] + side[3] == 1;                     // touches just two sides next to each other: a piece of a frame
+        if (across && down && !corner && edges > some * .035f && sum <= n * top * .75f && off <= sum * .15f && fmaxf(q[0], fmaxf(q[1], q[2])) < .6f && ink(q, o)) {      // has a shape with sharp edges (no line, fill, shadow) and one colour, a dark one
             for (size_t k = 0; k < n; k++) { uint32_t a = p[k] >> 24; p[k] = a << 24 | (uint32_t)(o[0] * a) << 16 | (uint32_t)(o[1] * a) << 8 | (uint32_t)(fminf(1, o[2]) * a); }
             r = picture(i, c, p);
         } else { CGContextRelease(c); free(p); }
     }
     objc_setAssociatedObject(i, &k_glyph, r ? r : i, r ? OBJC_ASSOCIATION_RETAIN : OBJC_ASSOCIATION_ASSIGN); return r ? r : i;
 }
+UIImage *dk_redrawn(UIImage *i, void (*with)(uint32_t *, int, int)) {
+    UIImage *r = objc_getAssociatedObject(i, (void *)with); CGImageRef src = [i CGImage]; size_t w = src ? CGImageGetWidth(src) : 0, h = src ? CGImageGetHeight(src) : 0; CGContextRef c; uint32_t *p; if (r || !w || !(p = pixels(src, w, h, &c))) return r ? r : i;
+    with(p, (int)w, (int)h); if (!(r = picture(i, c, p))) return i;
+    objc_setAssociatedObject(r, k_dark, r, OBJC_ASSOCIATION_ASSIGN); objc_setAssociatedObject(i, (void *)with, r, OBJC_ASSOCIATION_RETAIN); return r;
+}
+BOOL dk_is_dark(UIImage *i) { return i && objc_getAssociatedObject(i, k_dark); }
+static UIImage *twin(UIImage *o) {                       // the same picture once more, as one that was made dark
+    static char key; UIImage *t = objc_getAssociatedObject(o, &key); if (t || ![o CGImage]) return t ? t : o;
+    t = [[[objc_getClass("UIImage") alloc] initWithCGImage:[o CGImage] scale:[o scale] orientation:[o imageOrientation]] autorelease]; if ([o _isResizable]) t = [t resizableImageWithCapInsets:[o capInsets] resizingMode:[o resizingMode]];
+    objc_setAssociatedObject(t, k_dark, t, OBJC_ASSOCIATION_ASSIGN); objc_setAssociatedObject(o, &key, t, OBJC_ASSOCIATION_RETAIN); return t;
+}
 HOOK(UIImage *, art, "UISharedArtwork", "imageNamed:", "@@:@", NSString *name) {
-    UIImage *i = old_art(self, _cmd, name); const char *n = i ? [name UTF8String] : 0;
-    if (n) for (const struct dk_art *a = &first_art; a < &last_art; a++) if (!strcmp(a->name, n)) return dk_image(i, a->white, a->gamma);
+    UIImage *i = old_art(self, _cmd, name), *o; const char *n = i ? [name UTF8String] : 0; if (!n) return i;
+    for (const struct dk_art *a = &first_art; a < &last_art; a++) if (!strcmp(a->name, n)) {
+        if (a->by) return a->by(i);
+        if (!a->as) return dk_image(i, a->white, a->gamma);
+        if (!(o = old_art(self, _cmd, a->as))) return i;
+        if (!a->pair) return twin(o);
+        objc_setAssociatedObject(i, &k_glyph, o, OBJC_ASSOCIATION_RETAIN); return i;
+    }
     return i;
 }
-static id same_pixels(id new, UIImage *from) { if (new && objc_getAssociatedObject(from, k_dark)) objc_setAssociatedObject(new, k_dark, new, OBJC_ASSOCIATION_ASSIGN); return new; }      // stretchable versions & co. of a dark picture are dark
+static id same_pixels(id new, UIImage *from) {           // stretchable versions & co. of a dark picture are dark; those of one with a light twin have one, too
+    UIImage *g; if (!new || new == from) return new; if (objc_getAssociatedObject(from, k_dark)) objc_setAssociatedObject(new, k_dark, new, OBJC_ASSOCIATION_ASSIGN);
+    else if ((g = objc_getAssociatedObject(from, &k_glyph)) && g != from && [(UIImage *)new _isResizable] && ![g _isResizable]) objc_setAssociatedObject(new, &k_glyph, [g resizableImageWithCapInsets:[(UIImage *)new capInsets] resizingMode:[(UIImage *)new resizingMode]], OBJC_ASSOCIATION_RETAIN);
+    return new;
+}
 HOOK(id, stretched, "_UIResizableImage", "initWithImage:capInsets:", "@@:@{UIEdgeInsets}", UIImage *i, UIEdgeInsets e) { return same_pixels(old_stretched(self, _cmd, i, e), i); }
 HOOK(id, copied, "UIImage", "_initWithOtherImage:", "@@:@", UIImage *i) { return same_pixels(old_copied(self, _cmd, i), i); }
 HOOK(id, side, "_UIResizableImage", "_resizableImageWithCapMask:", "@@:i", int m) { return same_pixels(old_side(self, _cmd, m), (UIImage *)self); }
@@ -269,9 +298,9 @@ static BOOL covered(UIView *v) {                         // by a layer that some
     return NO;
 }
 static int paints(UIView *v, BOOL drawn, CGColorRef *was, CGColorRef *now) {       // drawn: also what its drawRect: puts there
-    int s = state(v), m = s & MARK; struct facts *f = facts(v); *was = *now = 0; if (!m && drawn && f->draws > 1 && (m = s & OWN ? (s & OWN) >> 8 : f->guess) == DK_NONE) m = 0;
+    int s = state(v), m = s & MARK; struct facts *f = facts(v); *was = *now = 0; if (!m && (m = f->e->ask ? f->e->ask(v, was, now) : f->e->surface)) return m;
+    if (!m && drawn && f->draws > 1 && (m = s & OWN ? (s & OWN) >> 8 : f->guess) == DK_NONE) m = 0;
     if (m) { *was = (CGColorRef)objc_getAssociatedObject(v, &k_was); *now = (CGColorRef)objc_getAssociatedObject(v, &k_now); return m; }
-    if ((m = f->e->ask ? f->e->ask(v, was, now) : f->e->surface)) return m;
     CGColorRef c = own_back(v); if (c && CGColorGetAlpha(c) >= .4f) { if (s & DARK) { *was = (CGColorRef)objc_getAssociatedObject(v, &k_back); *now = c; } return s & DARK ? DK_DARK : DK_KEEP; }
     if ([v isKindOfClass:objc_getClass("UIImageView")]) {
         UIImage *i = [(UIImageView *)v image]; if (!i) return DK_NONE;
@@ -301,8 +330,16 @@ static int behind(UIView *v, BOOL own, UIView **who) {   // the nearest surface 
     }
     return DK_KEEP;
 }
-BOOL dk_on_dark(UIView *v) { return pthread_main_np() ? behind(v, YES, 0) == DK_DARK : (state(v) & DRAWN_DARK) != 0; }      // on other threads (WebKit's) views may be changing: there the last answer counts
+static BOOL raised(UIView *v) { UIImage *i = [v isKindOfClass:objc_getClass("UIImageView")] ? [(UIImageView *)v image] : 0; return i && objc_getAssociatedObject(i, k_dark) && dk_look(i).light > .2f; }
+int dk_on_dark(UIView *v) { UIView *who; return pthread_main_np() ? behind(v, YES, &who) == DK_DARK ? 1 + (who && raised(who)) : 0 : (state(v) & DRAWN_DARK) != 0; }      // on other threads (WebKit's) views may be changing: there the last answer counts
 static BOOL leave_it(UIView *v) { int m = state(v) & MARK; struct dk_class *e = facts(v)->e; CGColorRef a, b; return (m ? m : e->ask ? e->ask(v, &a, &b) : e->surface) == DK_LEAVE; }
+#ifdef DK_BENCH
+extern int printf(const char *, ...);
+void dk_explain(UIView *v) {                             // for the test bench: what is behind it, and who says so
+    UIView *who, *up = v; int d = dk_on_dark(v); behind(v, YES, &who); CGRect f = [v frame]; printf("why %s %.0f,%.0f %.0fx%.0f on_dark=%d by %s state=%x light=%.2f :", class_getName(object_getClass(v)), f.origin.x, f.origin.y, f.size.width, f.size.height, d, who ? class_getName(object_getClass(who)) : "nobody", state(v), who && [who isKindOfClass:objc_getClass("UIImageView")] ? dk_look([(UIImageView *)who image]).light : 0);
+    static const char *const n[] = {"auto", "none", "KEEP", "DARK", "LEAVE"}; for (int i = 0; up && i < 6; i++, up = [up superview]) printf(" %s=%s", class_getName(object_getClass(up)), n[dk_surface(up)]); printf("\n");
+}
+#endif
 BOOL dk_left_alone(UIView *v) { for (; v; v = [v superview]) if (leave_it(v)) return YES; return NO; }
 static void ask_again(void *v) { dk_drawn(v, NO); dk_refresh(v); [(id)v release]; }
 void dk_drawn(UIView *v, BOOL dark) {
@@ -340,7 +377,7 @@ void dk_settle(UIView *v) { if (state(v) & BACK) settle(v, dk_left_alone(v)); } 
 static void check(UIView *v, BOOL leave) {               // are the answers still right for v and everything in it?
     int s = state(v); leave = leave || leave_it(v);
     if (s & BACK) settle(v, leave);
-    if (s & DRAWN && dk_on_dark(v) != !!(s & DRAWN_DARK)) {
+    if (s & DRAWN && !dk_on_dark(v) != !(s & DRAWN_DARK)) {
         UIImageView *i = [v isKindOfClass:objc_getClass("UIImageView")] ? (UIImageView *)v : 0; if (!i) [v setNeedsDisplay]; else { if ([i isAnimating]) { [i stopAnimating]; [i startAnimating]; } [i _updateState]; }
     }
     NSArray *a = [v subviews]; for (NSUInteger i = 0, n = [a count]; i < n; i++) check([a objectAtIndex:i], leave);

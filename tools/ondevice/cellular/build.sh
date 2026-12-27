@@ -26,6 +26,8 @@ xcrun clang -target arm64-apple-ios10.0 -O1 -fno-stack-protector -Wall -Wextra -
 xcrun ld -arch arm64 -platform_version ios 10.0 10.0 -dylib -not_for_dyld_shared_cache -no_warn_inits \
     -install_name "/usr/lib/$shim" -compatibility_version 1 -current_version 1 -bind_at_load \
     -U __ZN19CBSignUtilityLogger14setLogFunctionEPFvPKcE -U _SecKeyRawVerify \
+    -U _TMSetSourceTime -U __TMCopyConnection -U __TMReleaseConnection -U __ZNK8CallInfo14getLegacyFlagsEv \
+    -U _IPConfigurationServiceCreate -U _IPConfigurationServiceCopyInformation \
     -o "$shim" cc10_shim.o "$od"/tbd64/*.tbd
 
 for binary in skeuse_xpc6launch skeuse_ccwait skeuse_data SkeuseCT{Shared,Signal,SMS}.dylib "$shim"; do

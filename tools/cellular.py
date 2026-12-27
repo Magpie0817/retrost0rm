@@ -8,6 +8,7 @@ from hardware import CACHE, JOBS, relink_helper
 
 ONDEVICE = Path(__file__).with_name("ondevice")
 COMMCENTER = "System/Library/Frameworks/CoreTelephony.framework/Support/CommCenter"
+MOBILE_HELPER = COMMCENTER + "MobileHelper"
 BUNDLES = "System/Library/Carrier Bundles/iPhone"
 SHIM = "usr/lib/libSkeuSECC10Shim.dylib"
 PROGRAMS = {
@@ -21,10 +22,12 @@ EXTENSIONS = ("SkeuseCTShared", "SkeuseCTSignal", "SkeuseCTSMS")
 # The iOS 10 CommCenter only answers clients holding these grants. Dialing, answering and hanging up need "phone".
 FINE_GRAINED = "com.apple.CommCenter.fine-grained"
 CLIENTS = {
-    "System/Library/CoreServices/SpringBoard.app/SpringBoard": ["spi", "phone"],
+    "System/Library/CoreServices/SpringBoard.app/SpringBoard": ["spi", "phone", "notify-all"],
     "System/Library/PrivateFrameworks/ApplePushService.framework/apsd": ["spi"],
-    "System/Library/PrivateFrameworks/AssistantServices.framework/assistantd": ["spi"],
+    "System/Library/PrivateFrameworks/AssistantServices.framework/assistantd": ["spi", "notify-all"],
     "System/Library/PrivateFrameworks/IMCore.framework/imagent.app/imagent": ["spi", "notify-all"],
+    "System/Library/PrivateFrameworks/IAP.framework/Support/iap2d": ["spi", "notify-all"],
+    "System/Library/PrivateFrameworks/IAP.framework/Support/iapd": ["spi", "notify-all"],
     "Applications/MobileMail.app/MobileMail": ["spi"],
     "Applications/MobilePhone.app/MobilePhone": ["spi", "phone", "voice", "notify-all"],
     "Applications/MobileSMS.app/MobileSMS": ["spi"],
@@ -33,6 +36,7 @@ CLIENTS = {
     "usr/libexec/locationd": ["spi"],
     "usr/libexec/networkd": ["spi"],
     "usr/libexec/skeuse_data": ["dm"],
+    "usr/sbin/BTServer": ["spi", "notify-all"],
 }
 
 # Settings > General > Cellular > Cellular Data Network, skeuse_data passes these on to CommCenter.
@@ -90,6 +94,34 @@ def patch_cache(path):
             stream.seek(offset)
             stream.write(bytes.fromhex(new))
 
+def relink(source, target, shim=None):
+    relink_helper(source, target, shim, ONDEVICE / "macho64_relink.py")
+    if entitlements(target) != entitlements(source):
+        raise ValueError(f"entitlements were not kept: {target}")
+
+def write_job(path, job):
+    path.write_bytes(plistlib.dumps(job, fmt=plistlib.FMT_BINARY))
+    path.chmod(0o644)
+
+def add_helpers(stage, donor):
+    launcher = "/usr/libexec/" + PROGRAMS["skeuse_xpc6launch"]
+    # Adds the iPhone 7 settings to the carrier bundle and links the result. iOS 6's own helper refuses the
+    # iOS 10 requests, which keeps VoLTE off.
+    relink(donor / MOBILE_HELPER, stage / "usr/libexec/skeuse_ccmobilehelper10")
+    path = stage / JOBS / "com.apple.CommCenterMobileHelper.plist"
+    job = plistlib.loads(path.read_bytes())
+    job["ProgramArguments"] = [launcher, "/usr/libexec/skeuse_ccmobilehelper10"]
+    write_job(path, job)
+    # Opens the kernel's IPsec and policy sockets for CommCenter, calls over LTE don't register without them.
+    # iOS 6's networkd_privileged keeps its name, the launcher knows the other one.
+    relink(donor / "usr/libexec/nehelper", stage / "usr/libexec/skeuse_nehelper10")
+    write_job(stage / JOBS / "com.skeuse.nehelper10.plist", {
+        "Label": "com.skeuse.nehelper10",
+        "UserName": "root",
+        "ProgramArguments": [launcher, "/usr/libexec/skeuse_nehelper10"],
+        "MachServices": {"com.apple.nehelper": True, "com.skeuse.networkd_privileged10": True},
+    })
+
 def install(source, target):
     shutil.copyfile(source, target)
     target.chmod(0o644 if target.suffix == ".plist" else 0o755)
@@ -120,10 +152,8 @@ def add_cellular(stage, donor):
     for name, page in {"Network": network, APN_PAGE: {"title": "Cellular Data", "items": APN_SETTINGS}}.items():
         (settings / f"{name}.plist").write_bytes(plistlib.dumps(page, fmt=plistlib.FMT_BINARY))
 
-    commcenter = stage / "usr/libexec/skeuse_commcenter10"
-    relink_helper(donor / COMMCENTER, commcenter, "/" + SHIM, ONDEVICE / "macho64_relink.py")
-    if entitlements(commcenter) != entitlements(donor / COMMCENTER):
-        raise ValueError("CommCenter entitlements were not kept")
+    relink(donor / COMMCENTER, stage / "usr/libexec/skeuse_commcenter10", "/" + SHIM)
+    add_helpers(stage, donor)
 
     # The release only has the iPhone SE's bundles, and leftovers fail the iOS 10 signature check.
     shutil.rmtree(stage / BUNDLES)

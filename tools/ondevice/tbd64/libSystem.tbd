@@ -11,5 +11,11 @@ exports:
                _unlink, _write, dyld_stub_binder,
                ___memcpy_chk, __dyld_get_image_header, __tlv_bootstrap, _dladdr, _getenv, _getpid, _lseek, _mach_task_self_, _memchr,
                _notify_post, _notify_register_check, _notify_register_dispatch, _notify_register_mach_port, _open, _os_log_type_enabled, _pthread_self, _raise, _rename, _sigaction,
-               _snprintf, _strcmp, _strrchr, _sys_icache_invalidate, _vm_protect, _vsnprintf, _xpc_string_get_string_ptr ]
+               _snprintf, _strcmp, _strrchr, _sys_icache_invalidate, _vm_protect, _vsnprintf, _xpc_string_get_string_ptr,
+               __xpc_type_dictionary, _xpc_array_create, _xpc_array_set_int64, _xpc_connection_send_message, _xpc_dictionary_get_bool,
+               _xpc_dictionary_get_int64, _xpc_dictionary_get_string, _xpc_dictionary_get_value, _xpc_dictionary_set_bool,
+               _xpc_dictionary_set_data, _xpc_dictionary_set_int64, _xpc_dictionary_set_string, _xpc_dictionary_set_value,
+               _xpc_get_type, _xpc_release,
+               _sysctlbyname, _xpc_dictionary_create, _xpc_dictionary_set_double,
+               _NDR_record, _bzero, _inet_pton, _ioctl, _strncmp, _mach_msg, _mig_dealloc_reply_port, _mig_get_reply_port ]
 ...

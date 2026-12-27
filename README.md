@@ -64,6 +64,14 @@ For mobile data, run `skeuse-cellular data-enable` and boot again. Your carrier 
 
 Some carriers, mostly resellers, need their own APN. Set it in **Settings > General > Cellular > Cellular Data Network**, with a username and password if your carrier gave you one. It applies within a few seconds once mobile data is enabled, and an empty APN goes back to your carrier's.
 
+## Siri
+Siri **hasn't been confirmed working yet**. Proven on an A1660 so far:
+
+- Apple's Siri server still answers iOS 6. The sign-in stops on the phone, because its activation certificate is missing.
+- iOS 10's sign-in helper (`absd`) runs on the phone and answers iOS 6's Siri. The DRM service behind it looks for exactly that certificate.
+
+Installing puts the certificate back if you [saved the phone's files](#saving-the-phones-files). Signing in with it still has to be tested.
+
 ## Credits
 Thanks to everyone who made this project possible!
 

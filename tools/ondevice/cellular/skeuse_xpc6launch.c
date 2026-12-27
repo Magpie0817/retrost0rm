@@ -202,6 +202,7 @@ static const char *remap(const char *n) {
         { "com.apple.fairplayd", "com.skeuse.fairplayd10" },
         { "com.apple.fairplayd.versioned", "com.skeuse.fairplayd10.versioned" },
         { "com.apple.unfreed", "com.skeuse.fairplayd10.unfreed" },
+        { "com.apple.networkd_privileged", "com.skeuse.networkd_privileged10" },
     };
     for (unsigned i = 0; n && i < sizeof map / sizeof map[0]; i++)
         if (!strcmp(n, map[i][0])) return map[i][1];

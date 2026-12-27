@@ -22,6 +22,10 @@
 #include <stdarg.h>
 #include <stdlib.h>
 #include <sys/ucontext.h>
+#include <arpa/inet.h>
+#include <mach/mach.h>
+#include <mach/ndr.h>
+#include <mach/mig_errors.h>
 
 #define LOG_PATH "/private/var/tmp/cc10.log"
 #define DYLD_INTERPOSE(_r, _e) \
@@ -70,7 +74,7 @@ static void obj_desc(const void *o, char *d, size_t cap) {
 
 /* buf: [flags][count] then per arg [desc: type<<4 | flags][size][data] */
 static void render(const char *tag, const char *fmt, const uint8_t *buf, uint32_t size) {
-    char line[2048];
+    char line[4096];
     size_t L = 0;
     const uint8_t *p = buf ? buf + 2 : 0, *end = buf ? buf + size : 0;
     int n = (buf && size >= 2) ? buf[1] : 0;
@@ -90,7 +94,7 @@ static void render(const char *tag, const char *fmt, const uint8_t *buf, uint32_
         if (p > end) break;
         uint64_t v = 0;
         memcpy(&v, d, sz > 8 ? 8 : sz);
-        char tmp[512];
+        char tmp[3000];
         int type = desc >> 4;
         if (type == 2 && v)               snprintf(tmp, sizeof tmp, "%s", (const char *)(uintptr_t)v);
         else if (type == 4)               obj_desc((const void *)(uintptr_t)v, tmp, sizeof tmp);
@@ -105,6 +109,9 @@ static void render(const char *tag, const char *fmt, const uint8_t *buf, uint32_
     out(line, L);
 }
 
+#ifndef LOG_ONLY
+static void init_complete(void);
+#endif
 static __thread int g_in_log;  /* CF description calls can log themselves */
 static void my_os_log_impl(void *dso, void *log, uint8_t type, const char *fmt, uint8_t *buf, uint32_t size) {
     (void)dso; (void)log;
@@ -112,6 +119,9 @@ static void my_os_log_impl(void *dso, void *log, uint8_t type, const char *fmt, 
     g_in_log = 1;
     render(type == 0x10 ? "E" : type == 0x11 ? "F" : type == 2 ? "D" : type == 1 ? "i" : "I", fmt, buf, size);
     g_in_log = 0;
+#ifndef LOG_ONLY
+    if (fmt && !strcmp(fmt, "#N CommCenter Init: complete")) init_complete();
+#endif
 }
 /* info/debug are off without logd: enable everything so ABM/baseband logging shows up */
 extern _Bool os_log_type_enabled(void *log, uint8_t type);
@@ -172,6 +182,204 @@ static int my_SecKeyRawVerify(const void *key, uint32_t pad, const uint8_t *d, s
 DYLD_INTERPOSE(my_cb_set_log, _ZN19CBSignUtilityLogger14setLogFunctionEPFvPKcE)
 DYLD_INTERPOSE(my_SecKeyRawVerify, SecKeyRawVerify)
 
+/* --- calls for iOS 6 programs ---
+ * iOS 10 renumbered the events and the call states, packs call events differently, wants a call id for hold
+ * and swap, and reports every call to CallKit's daemon, which iOS 6 doesn't have. */
+typedef void *xpc_t;
+extern const struct xpc_type _xpc_type_dictionary;
+extern const struct xpc_type *xpc_get_type(xpc_t o);
+extern xpc_t xpc_dictionary_get_value(xpc_t d, const char *k);
+extern const char *xpc_dictionary_get_string(xpc_t d, const char *k);
+extern int64_t xpc_dictionary_get_int64(xpc_t d, const char *k);
+extern _Bool xpc_dictionary_get_bool(xpc_t d, const char *k);
+extern void xpc_dictionary_set_value(xpc_t d, const char *k, xpc_t v);
+extern void xpc_dictionary_set_string(xpc_t d, const char *k, const char *v);
+extern void xpc_dictionary_set_int64(xpc_t d, const char *k, int64_t v);
+extern void xpc_dictionary_set_bool(xpc_t d, const char *k, _Bool v);
+extern void xpc_dictionary_set_data(xpc_t d, const char *k, const void *p, size_t n);
+extern xpc_t xpc_array_create(const xpc_t *o, size_t n);
+extern void xpc_array_set_int64(xpc_t a, size_t i, int64_t v);
+extern void xpc_release(xpc_t o);
+extern void xpc_connection_send_message(xpc_t c, xpc_t m);
+
+/* Call state (bits 0-3 of kCallFlags): iOS 10 added "waiting to dial" as 2, so dialing, ringing, ended, ...
+ * moved up by one. iOS 6 would take an outgoing call for an incoming one. */
+static uint32_t ios6_flags(uint32_t f) { return (f & 0xf) >= 3 ? f - 1 : f; }
+extern uint32_t _ZNK8CallInfo14getLegacyFlagsEv(const void *self);
+static uint32_t my_call_flags(const void *self) { return ios6_flags(_ZNK8CallInfo14getLegacyFlagsEv(self)); }
+DYLD_INTERPOSE(my_call_flags, _ZNK8CallInfo14getLegacyFlagsEv)
+
+/* Ids of the active (0) and the held (1) call, for requests that name no call. */
+static struct { uint8_t id[16]; int state; } g_calls[8] = { [0 ... 7] = { { 0 }, -1 } };
+static pthread_mutex_t g_calls_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void remember_call(const uint8_t *id, int state) {
+    int at = -1;
+    pthread_mutex_lock(&g_calls_lock);
+    for (int i = 0; i < 8; i++) {
+        if (g_calls[i].state < 0) { if (at < 0) at = i; }
+        else if (!memcmp(g_calls[i].id, id, 16)) { at = i; break; }
+    }
+    if (at >= 0) {
+        memcpy(g_calls[at].id, id, 16);
+        g_calls[at].state = state == 0 || state == 1 ? state : -1;
+    }
+    pthread_mutex_unlock(&g_calls_lock);
+}
+
+static int find_call(int state, uint8_t *id) {
+    int found = 0;
+    pthread_mutex_lock(&g_calls_lock);
+    for (int i = 0; i < 8 && !found; i++)
+        if (g_calls[i].state == state) { if (id) memcpy(id, g_calls[i].id, 16); found = 1; }
+    pthread_mutex_unlock(&g_calls_lock);
+    return found;
+}
+
+static int parse_uuid(const char *s, uint8_t *u) {
+    int n = 0;
+    for (; s && *s; s++) {
+        int c = *s | 0x20, v = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+        if (*s == '-') continue;
+        if (v < 0 || n == 32) return 0;
+        u[n / 2] = (uint8_t)(n & 1 ? u[n / 2] | v : v << 4);
+        n++;
+    }
+    return n == 32;
+}
+
+static xpc_t sub(xpc_t d, const char *k) {
+    xpc_t v = d ? xpc_dictionary_get_value(d, k) : 0;
+    return v && xpc_get_type(v) == &_xpc_type_dictionary ? v : 0;
+}
+static int64_t num(xpc_t d, const char *k) {
+    int64_t v = d ? xpc_dictionary_get_int64(d, k) : 0;
+    return v ? v : d && xpc_dictionary_get_bool(d, k);
+}
+static void copy_str(xpc_t m, const char *to, xpc_t d, const char *k) {
+    const char *s = d ? xpc_dictionary_get_string(d, k) : 0;
+    if (s && *s) xpc_dictionary_set_string(m, to, s);
+}
+
+/* iOS 6 reads kEvent/kUuid/kArgs/kStr1/kStr2/kLStr when kNotificationFlag is there. The iOS 10 keys stay. */
+static void event_for_ios6(xpc_t m) {
+    static const char *const mgmt[] = { "IsSwappable", "IsMergeable", "IsAmbiguousMultiParty", "MaxMultiPartyCallCount",
+        "MaxSupportedCallCount", "IsHoldAllowed", "IsAmbiguousCallList", "IsAddCallAllowed", "IsEndAndAnswerAllowed" };
+    if (!m || xpc_get_type(m) != &_xpc_type_dictionary) return;
+    int ev = (int)xpc_dictionary_get_int64(m, "kNotificationEvent"), to = 0, n = 0;
+    if (!ev && xpc_dictionary_get_value(m, "kNotificationFlag")) {
+        /* Already packed the old way, but with iOS 10's number, which is another event on iOS 6:
+         * 60 (SMS center number saved) would be "SIM network lock error" there. */
+        static const uint8_t old[][2] = { { 40, 34 }, { 58, 51 }, { 59, 52 }, { 60, 53 }, { 61, 54 }, { 91, 86 }, { 92, 88 }, { 110, 106 } };
+        for (unsigned i = 0; i < sizeof old / sizeof old[0]; i++)
+            if (xpc_dictionary_get_int64(m, "kEvent") == old[i][0]) { xpc_dictionary_set_int64(m, "kEvent", old[i][1]); break; }
+        return;
+    }
+    if (!ev || xpc_dictionary_get_value(m, "kNotificationFlag")) return;
+    xpc_t info = sub(m, "kNotificationDict"), call = 0;
+    int64_t a[9] = { 0 };
+    switch (ev) {
+        case 1: to = 1; break;       /* call status */
+        case 4: to = 2; break;       /* caller id */
+        case 5: to = 3; break;       /* forwarded */
+        case 6: to = 4; break;       /* hold, swap, ... failed */
+        case 7: to = 5; break;       /* why a call failed */
+        case 99: to = 95; break;     /* deflected */
+        case 100: to = 96; break;    /* barred */
+        case 116: to = 111; break;   /* status of a call from another service */
+        case 103: to = 100; a[n++] = num(info, "kCTEmergencyCallStatus"); break;
+        case 123:
+            to = 118;
+            for (; n < 9; n++) {
+                char k[64];
+                snprintf(k, sizeof k, "kCTCallManagement%s", mgmt[n]);
+                a[n] = num(info, k);
+            }
+            break;
+        /* These numbers mean something else on iOS 6 (22: government alert). Event 0 is ignored there. */
+        case 22: case 110: case 133: case 139: case 140: case 141: case 142: case 143: break;
+        default: return;
+    }
+    if (to && !n) {
+        call = sub(sub(m, "kNotificationAdditional"), "kCTCallProcessing");
+        if (call) {
+            int st = (int)num(call, "kCallStatus");
+            uint32_t f = ((uint32_t)num(call, "kCallFlags") & ~0xfu) | (ios6_flags((uint32_t)st & 0xf));
+            uint8_t id[16];
+            if (parse_uuid(xpc_dictionary_get_string(call, "kUuid"), id)) {
+                xpc_dictionary_set_data(m, "kUuid", id, sizeof id);
+                remember_call(id, st);
+            }
+            a[0] = num(call, "kCallStartTime");
+            a[1] = num(call, "kCallDuration");
+            a[2] = -1;                       /* no row in the call history yet */
+            a[3] = (int32_t)f;
+            a[4] = num(call, "kExternalId");
+            a[5] = num(call, "kBBCallDisconnectCause");
+            a[6] = num(call, "kCallSessionStart");
+            n = 7;
+            copy_str(m, "kStr1", call, "kPhoneNumber");
+            copy_str(m, "kStr2", call, "kCallName");
+            copy_str(m, "kLStr", info, "kCTCallSource");
+            outf("CALL event %d -> %d state %d cause %d\n", ev, to, st, (int)(f >> 8 & 0xff));
+        } else if (ev == 6) {
+            a[n++] = num(info, "kCTCallControlErrorCode");
+        } else {
+            return;
+        }
+    }
+    xpc_t args = xpc_array_create(0, 0);
+    for (int i = 0; i < n; i++) xpc_array_set_int64(args, (size_t)-1, a[i]);
+    xpc_dictionary_set_value(m, "kArgs", args);
+    xpc_release(args);
+    xpc_dictionary_set_int64(m, "kEvent", to);
+    xpc_dictionary_set_bool(m, "kNotificationFlag", 1);
+}
+static void my_xpc_connection_send_message(xpc_t c, xpc_t m) {
+    event_for_ios6(m);
+    xpc_connection_send_message(c, m);
+}
+DYLD_INTERPOSE(my_xpc_connection_send_message, xpc_connection_send_message)
+
+/* iOS 6 sends hold and swap without a call id, iOS 10 then ignores them. */
+static xpc_t my_xpc_dictionary_get_value(xpc_t d, const char *k) {
+    xpc_t v = xpc_dictionary_get_value(d, k);
+    if (v || !k || strcmp(k, "kUuid")) return v;
+    const char *rq = xpc_dictionary_get_string(d, "kRequest");
+    int held = rq && !strcmp(rq, "kCallSwap");
+    uint8_t id[16];
+    if (!rq || (!held && strcmp(rq, "kCallHoldActive")) || (!find_call(held, id) && !find_call(!held, id))) return v;
+    xpc_dictionary_set_data(d, "kUuid", id, sizeof id);
+    outf("R %s: added the call id\n", rq);
+    return xpc_dictionary_get_value(d, k);
+}
+DYLD_INTERPOSE(my_xpc_dictionary_get_value, xpc_dictionary_get_value)
+
+/* iOS 6 programs connect again only on this notification. CommCenter posts it before its service can be
+ * reached, so programs started earlier (SpringBoard) would stay without call events until a restart. */
+static void *ready_again(void *x) { sleep(1); my_notify_post("kCTDaemonReadyNotification"); return x; }
+static void init_complete(void) {
+    static int once;
+    pthread_t t;
+    if (!__sync_lock_test_and_set(&once, 1) && !pthread_create(&t, 0, ready_again, 0)) pthread_detach(t);
+}
+
+/* CallKit's daemon isn't there: each lost connection "resets" the provider, and a reset ends all calls. */
+static void *ret_nil(void) { return 0; }
+static void no_callkit(void) {
+    static const char *const m[][2] = { { "CXXPCProvider", "hostProtocolDelegate" },
+                                        { "TelephonyProviderDelegate", "providerDidReset:" } };
+    void *(*cls)(const char *) = (void *(*)(const char *))dlsym(RTLD_DEFAULT, "objc_getClass");
+    void *(*sel)(const char *) = (void *(*)(const char *))dlsym(RTLD_DEFAULT, "sel_registerName");
+    void *(*get)(void *, void *) = (void *(*)(void *, void *))dlsym(RTLD_DEFAULT, "class_getInstanceMethod");
+    void *(*set)(void *, void *) = (void *(*)(void *, void *))dlsym(RTLD_DEFAULT, "method_setImplementation");
+    for (unsigned i = 0; i < sizeof m / sizeof m[0]; i++) {
+        void *c = cls && sel && get && set ? cls(m[i][0]) : 0, *me = c ? get(c, sel(m[i][1])) : 0;
+        if (me) set(me, (void *)(uintptr_t)&ret_nil);
+        outf("CALL no CallKit: -[%s %s] %s\n", m[i][0], m[i][1], me ? "off" : "NOT FOUND");
+    }
+}
+
 /* --- iOS 6 CoreTelephony -> iOS 10 CommCenter request names (kRequest values) --- */
 extern const char *xpc_string_get_string_ptr(void *str);
 static const char *req_map[][2] = {
@@ -181,11 +389,47 @@ static const char *req_map[][2] = {
 static const char *my_xpc_string_get_string_ptr(void *str) {
     const char *v = xpc_string_get_string_ptr(str);
     if (!v || v[0] != 'k') return v;
+    /* iOS 6 also "swaps" to take a single call off hold, iOS 10 has its own request for that. */
+    if (!strcmp(v, "kCallSwap") && find_call(1, 0) && !find_call(0, 0)) return "kCallResumeHeld";
     for (unsigned i = 0; i < sizeof req_map / sizeof req_map[0]; i++)
         if (!strcmp(v, req_map[i][0])) { outf("R %s -> %s\n", v, req_map[i][1]); return req_map[i][1]; }
     return v;
 }
 DYLD_INTERPOSE(my_xpc_string_get_string_ptr, xpc_string_get_string_ptr)
+
+/* --- network time: iOS 6's timed aborts on a TMSetSourceTime message without TMRtcTime, which iOS 10's CoreTime
+ * no longer sends. Send iOS 6's message; TMRtcTime is the clock timed reads itself. --- */
+extern void TMSetSourceTime(CFTypeRef source, double time, double error);
+extern void *_TMCopyConnection(void);
+extern void _TMReleaseConnection(void *conn);
+extern int sysctlbyname(const char *name, void *old, size_t *old_len, void *new_, size_t new_len);
+extern void *xpc_dictionary_create(const char *const *keys, void *const *values, size_t n);
+extern void xpc_dictionary_set_string(void *d, const char *key, const char *v);
+extern void xpc_dictionary_set_double(void *d, const char *key, double v);
+extern void xpc_connection_send_message(void *conn, void *d);
+extern void xpc_release(void *o);
+static void my_TMSetSourceTime(CFTypeRef source, double time, double error) {
+    int (*getC)(CFTypeRef, char *, long, uint32_t) =
+        (int (*)(CFTypeRef, char *, long, uint32_t))dlsym(RTLD_DEFAULT, "CFStringGetCString");
+    char name[64];
+    uint32_t rtc = 0;
+    size_t n = sizeof rtc;
+    if (!source || !getC || !getC(source, name, sizeof name, 0x08000100)) return;
+    if (sysctlbyname("kern.monotonicclock", &rtc, &n, 0, 0)) { outf("--- network time: no clock\n"); return; }
+    void *conn = _TMCopyConnection(), *d = xpc_dictionary_create(0, 0, 0);
+    if (conn && d) {
+        xpc_dictionary_set_string(d, "TMCommand", "TMSetSourceTime");
+        xpc_dictionary_set_string(d, "TMSource", name);
+        xpc_dictionary_set_double(d, "TMCurrentTime", time);
+        xpc_dictionary_set_double(d, "TMTimeError", error);
+        xpc_dictionary_set_double(d, "TMRtcTime", rtc + 0.5);
+        xpc_connection_send_message(conn, d);
+        outf("--- network time sent to timed\n");
+    }
+    if (d) xpc_release(d);
+    if (conn) _TMReleaseConnection(conn);
+}
+DYLD_INTERPOSE(my_TMSetSourceTime, TMSetSourceTime)
 
 #endif
 
@@ -223,8 +467,6 @@ static void crash(int sig, siginfo_t *si, void *ctx) {
 }
 
 /* Write code in a shared-cache page (private copy of the page). */
-extern int vm_protect(uint32_t task, uint64_t addr, uint64_t size, int set_max, int prot);
-extern uint32_t mach_task_self_;
 extern void sys_icache_invalidate(void *start, size_t len);
 static int poke(uint8_t *f, const void *bytes, size_t n) {
     uint64_t pg = (uint64_t)(uintptr_t)f & ~0x3fffULL;
@@ -238,6 +480,197 @@ static int poke(uint8_t *f, const void *bytes, size_t n) {
 }
 
 #ifndef LOG_ONLY
+/* --- IPv6 for carrier connections (calls over LTE need it) ---
+ * iOS 10 chooses the id of its IPConfiguration service itself. iOS 6's configd ignores that, returns its own id and
+ * publishes the address under it, so the address was never seen. Keep configd's id. It can't remove a service by
+ * interface and id either (request 20013), only by id (20008). */
+typedef struct { uint8_t bytes[128]; uint32_t len; } service_id;
+static __thread service_id g_service;    /* id of the last service this thread added */
+
+static int ipconfig_call(mach_msg_header_t *h, uint32_t size, uint32_t room, uint32_t remote, int id, uint32_t bits) {
+    uint32_t rp = mig_get_reply_port();
+    h->msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE) | bits;
+    h->msgh_size = size;
+    h->msgh_remote_port = remote;
+    h->msgh_local_port = rp;
+    h->msgh_voucher_port = 0;
+    h->msgh_id = id;
+    int kr = mach_msg(h, MACH_SEND_MSG | MACH_RCV_MSG, size, room, rp, 0, 0);
+    if (kr) { mig_dealloc_reply_port(rp); return kr; }
+    if (h->msgh_id != id + 100 || (h->msgh_bits & MACH_MSGH_BITS_COMPLEX) || h->msgh_size < 0x24) return -300;
+    int ret;
+    memcpy(&ret, (uint8_t *)h + 0x20, 4);
+    return ret;
+}
+
+static int my_ipconfig_add(uint32_t server, const char *ifname, const void *xml, uint32_t xml_len,
+                           uint8_t *sid, uint32_t *sid_len, uint32_t *status) {
+    union {
+        mach_msg_header_t h;
+        uint8_t b[2100];
+        struct __attribute__((packed, aligned(4))) {
+            mach_msg_header_t h; uint32_t count; uint64_t addr; uint32_t kind, size; NDR_record_t ndr; char name[32]; uint32_t len;
+        } q;
+    } m;
+    memset(&m, 0, sizeof m);
+    m.q.count = 1;
+    m.q.addr = (uint64_t)(uintptr_t)xml;
+    m.q.kind = 0x01000100;               /* out of line, virtual copy */
+    m.q.size = m.q.len = xml_len;
+    m.q.ndr = NDR_record;
+    memcpy(m.q.name, ifname, 32);
+    int kr = ipconfig_call(&m.h, sizeof m.q, sizeof m.b, server, 20007, MACH_MSGH_BITS_COMPLEX);
+    uint32_t n = 0, pad;
+    g_service.len = 0;
+    if (!kr) {
+        memcpy(&n, m.b + 0x24, 4);
+        pad = (n + 3) & ~3u;
+        if (n > 2048 || m.h.msgh_size != 0x2c + pad) kr = -300;
+    }
+    if (!kr) {
+        memcpy(sid, m.b + 0x28, n);
+        *sid_len = n;
+        memcpy(status, m.b + 0x28 + pad, 4);
+        if (!*status && n && n <= sizeof g_service.bytes) { memcpy(g_service.bytes, sid, n); g_service.len = n; }
+    }
+    outf("--- ipconfig add %.32s -> %d status %u id %.*s\n", ifname, kr, kr ? 0 : *status, kr ? 0 : (int)n, (const char *)sid);
+    return kr;
+}
+
+static int my_ipconfig_remove(uint32_t server, const char *ifname, const void *sid, uint32_t sid_len, uint32_t *status) {
+    union { mach_msg_header_t h; uint8_t b[256]; } m;
+    if (sid_len > 128) return -307;
+    memset(&m, 0, sizeof m);
+    memcpy(m.b + 0x18, &NDR_record, 8);
+    memcpy(m.b + 0x20, &sid_len, 4);
+    memcpy(m.b + 0x24, sid, sid_len);
+    int kr = ipconfig_call(&m.h, (sid_len + 0x27) & ~3u, sizeof m.b, server, 20008, 0);
+    if (!kr) memcpy(status, m.b + 0x24, 4);
+    outf("--- ipconfig remove %.32s -> %d status %u\n", ifname, kr, kr ? 0 : *status);
+    return kr;
+}
+
+extern void *IPConfigurationServiceCreate(void *iface, void *options);
+static int g_ipconfig;                   /* both requests are replaced */
+static void *my_service_create(void *iface, void *options) {
+    void *(*data)(void *, const void *, long) = (void *(*)(void *, const void *, long))dlsym(RTLD_DEFAULT, "CFDataCreate");
+    void *(*str)(void *, const char *, uint32_t) =
+        (void *(*)(void *, const char *, uint32_t))dlsym(RTLD_DEFAULT, "CFStringCreateWithCString");
+    void (*rel)(void *) = (void (*)(void *))dlsym(RTLD_DEFAULT, "CFRelease");
+    g_service.len = 0;
+    uint8_t *o = (uint8_t *)IPConfigurationServiceCreate(iface, options);
+    if (!o || !g_ipconfig || !g_service.len || !data || !str || !rel) {
+        outf("--- ipconfig service %p unchanged\n", (void *)o);
+        return o;
+    }
+    char key[200];
+    snprintf(key, sizeof key, "Plugin:IPConfigurationService:%.*s", (int)g_service.len, (const char *)g_service.bytes);
+    void *d = data(0, g_service.bytes, (long)g_service.len), *k = str(0, key, 0x08000100);
+    void **id = (void **)(void *)(o + 0x48), **name = (void **)(void *)(o + 0x50);
+    if (d && k) {
+        void *old_id = *id, *old_name = *name;
+        *id = d; *name = k;
+        if (old_id) rel(old_id);
+        if (old_name) rel(old_name);
+    }
+    outf("--- ipconfig service key %s\n", key);
+    return o;
+}
+DYLD_INTERPOSE(my_service_create, IPConfigurationServiceCreate)
+
+/* The calling connection waits until the modem has seen the check for duplicates of its address. iOS 6 makes the
+ * lasting address from the same interface id as the link-local one, and the modem never reports that. The temporary
+ * address has its own id and is reported, so offer only that one. */
+extern void *IPConfigurationServiceCopyInformation(void *service);
+static int hardware_id(void *str) {      /* 1: made from the interface id (ff:fe in the middle), 0: not, -1: no address */
+    int (*getC)(void *, char *, long, uint32_t) = (int (*)(void *, char *, long, uint32_t))dlsym(RTLD_DEFAULT, "CFStringGetCString");
+    char s[64];
+    uint8_t a[16];
+    if (!str || !getC || !getC(str, s, sizeof s, 0x08000100) || inet_pton(AF_INET6, s, a) != 1) return -1;
+    return a[11] == 0xff && a[12] == 0xfe;
+}
+static void *my_copy_information(void *service) {
+    void *(*get)(void *, const void *) = (void *(*)(void *, const void *))dlsym(RTLD_DEFAULT, "CFDictionaryGetValue");
+    void *(*copy)(void *, long, void *) = (void *(*)(void *, long, void *))dlsym(RTLD_DEFAULT, "CFDictionaryCreateMutableCopy");
+    void (*set)(void *, const void *, const void *) =
+        (void (*)(void *, const void *, const void *))dlsym(RTLD_DEFAULT, "CFDictionarySetValue");
+    long (*count)(void *) = (long (*)(void *))dlsym(RTLD_DEFAULT, "CFArrayGetCount");
+    void *(*at)(void *, long) = (void *(*)(void *, long))dlsym(RTLD_DEFAULT, "CFArrayGetValueAtIndex");
+    void *(*array)(void *, const void **, long, const void *) =
+        (void *(*)(void *, const void **, long, const void *))dlsym(RTLD_DEFAULT, "CFArrayCreate");
+    void (*rel)(void *) = (void (*)(void *))dlsym(RTLD_DEFAULT, "CFRelease");
+    const void *calls = dlsym(RTLD_DEFAULT, "kCFTypeArrayCallBacks");
+    void **k_ipv6 = (void **)dlsym(RTLD_DEFAULT, "kSCEntNetIPv6"), **k_addr = (void **)dlsym(RTLD_DEFAULT, "kSCPropNetIPv6Addresses"),
+         **k_len = (void **)dlsym(RTLD_DEFAULT, "kSCPropNetIPv6PrefixLength");
+    void *info = IPConfigurationServiceCopyInformation(service);
+    if (!info || !g_ipconfig || !strncmp((const char *)service + 0x10, "pdp_ip0", 32)) return info;
+    if (!get || !copy || !set || !count || !at || !array || !rel || !calls || !k_ipv6 || !k_addr || !k_len) return info;
+    void *v6 = get(info, *k_ipv6), *addrs = v6 ? get(v6, *k_addr) : 0, *lens = v6 ? get(v6, *k_len) : 0;
+    long n = addrs ? count(addrs) : 0, pick = -1;
+    for (long i = 0; i < n && pick < 0; i++) if (!hardware_id(at(addrs, i))) pick = i;
+    if (n && pick < 0) { rel(info); return 0; }    /* not there yet, another notification follows */
+    if (n < 2) return info;
+    const void *one = at(addrs, pick);
+    void *in = copy(0, 0, v6), *all = copy(0, 0, info), *list = array(0, &one, 1, calls);
+    if (in && all && list) {
+        set(in, *k_addr, list);
+        if (lens && count(lens) == n) {
+            one = at(lens, pick);
+            void *l = array(0, &one, 1, calls);
+            if (l) { set(in, *k_len, l); rel(l); }
+        }
+        set(all, *k_ipv6, in);
+        rel(info);
+        info = all;
+        all = 0;
+    }
+    if (in) rel(in);
+    if (all) rel(all);
+    if (list) rel(list);
+    return info;
+}
+DYLD_INTERPOSE(my_copy_information, IPConfigurationServiceCopyInformation)
+
+/* A connection with only a temporary address isn't reported as ready, so leave that mark out too. */
+extern int ioctl(int fd, unsigned long request, ...);
+static int my_ioctl(int fd, unsigned long request, ...) {
+    va_list ap;
+    va_start(ap, request);
+    void *arg = va_arg(ap, void *);
+    va_end(ap);
+    int r = ioctl(fd, request, arg);
+    if (!r && (uint32_t)request == 0xc1206949u /* SIOCGIFAFLAG_IN6 */ && g_ipconfig &&
+        !strncmp((const char *)arg, "pdp_ip", 6) && strncmp((const char *)arg, "pdp_ip0", 16)) {
+        uint32_t f;
+        memcpy(&f, (uint8_t *)arg + 16, 4);
+        f &= ~0x80u;                     /* IN6_IFF_TEMPORARY */
+        memcpy((uint8_t *)arg + 16, &f, 4);
+    }
+    return r;
+}
+DYLD_INTERPOSE(my_ioctl, ioctl)
+
+static void redirect(uint8_t *f, void *to, int *ok) {
+    uint32_t t[4] = { 0x58000050 /* ldr x16, #8 */, 0xd61f0200 /* br x16 */ };
+    uint64_t a = (uint64_t)(uintptr_t)to;
+    memcpy(&t[2], &a, 8);
+    if (poke(f, t, 16)) *ok = 0;
+}
+/* The two requests are private functions of the same library in the shared cache. */
+static void ipconfig_ios6(void) {
+    static const uint8_t add_old[16] = { 0xfc, 0x6f, 0xbb, 0xa9, 0xf8, 0x5f, 0x01, 0xa9, 0xf6, 0x57, 0x02, 0xa9, 0xf4, 0x4f, 0x03, 0xa9 };
+    static const uint8_t rem_old[16] = { 0xfc, 0x6f, 0xbc, 0xa9, 0xf6, 0x57, 0x01, 0xa9, 0xf4, 0x4f, 0x02, 0xa9, 0xfd, 0x7b, 0x03, 0xa9 };
+    uint8_t *ref = (uint8_t *)dlsym(RTLD_DEFAULT, "IPConfigurationServiceGetNotificationKey");  /* 0x19adde7e0 unslid */
+    int ok = ref != 0;
+    if (ok) {
+        uint8_t *add = ref - 0x19adde7e0ULL + 0x19addd2a0ULL, *rem = ref - 0x19adde7e0ULL + 0x19addd638ULL;
+        ok = !memcmp(add, add_old, 16) && !memcmp(rem, rem_old, 16);
+        if (ok) { redirect(add, (void *)my_ipconfig_add, &ok); redirect(rem, (void *)my_ipconfig_remove, &ok); }
+    }
+    g_ipconfig = ok;
+    outf("--- ipconfig for iOS 6 -> %d\n", ok);
+}
+
 extern const void *_dyld_get_image_header(uint32_t image_index);
 
 static void patch_main(uint64_t offset, const char *name,
@@ -248,6 +681,20 @@ static void patch_main(uint64_t offset, const char *name,
         return;
     }
     outf("GATE %s: poke -> %d\n", name, poke(f, new_, n));
+}
+
+/* iOS 6 has no identityservicesd. IDS (calls on other devices, watch, nearby devices) asks for it again right after
+ * each failure, for ever, and callers wait 120 s for it. This is IDS's own switch for a system without it. */
+static signed char no_ids(void *self, void *sel) { (void)self; (void)sel; return 1; }
+static void ids_off(void) {
+    void *(*cls)(const char *) = (void *(*)(const char *))dlsym(RTLD_DEFAULT, "objc_getClass");
+    void *(*sel)(const char *) = (void *(*)(const char *))dlsym(RTLD_DEFAULT, "sel_registerName");
+    void *(*method)(void *, void *) = (void *(*)(void *, void *))dlsym(RTLD_DEFAULT, "class_getInstanceMethod");
+    void *(*set)(void *, void *) = (void *(*)(void *, void *))dlsym(RTLD_DEFAULT, "method_setImplementation");
+    void *c = cls && sel && method && set ? cls("IMLockdownManager") : 0;
+    void *m = c ? method(c, sel("isNonUIInstall")) : 0;
+    if (m) set(m, (void *)no_ids);
+    outf("--- ids off -> %d\n", m != 0);
 }
 
 static void radio_stability(void) {
@@ -302,6 +749,9 @@ __attribute__((constructor)) static void cc10_init(void) {
     hook_os_log_impl();
     xpc_accept_v3();
 #ifndef LOG_ONLY
+    ids_off();
     radio_stability();
+    no_callkit();
+    ipconfig_ios6();
 #endif
 }

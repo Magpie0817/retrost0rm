@@ -130,14 +130,16 @@ def profiles(stage, donor):
     if settings.is_file():
         prefs = plistlib.loads(settings.read_bytes())
         prefs["items"] = [item for item in prefs["items"] if item.get("key") != "safari"]
-        prefs["items"] += [
-            {"cell": "PSGroupCell", "label": "Home Button Click",
-             "footerText": "From light (1) to strong (3). iOS 10 uses 2 by default."},
-            {"cell": "PSSegmentCell", "label": "Click", "defaults": "com.skeuse.enhancements",
-             "key": "homeClick", "default": 2, "validValues": [1, 2, 3], "validTitles": ["1", "2", "3"],
-             "PostNotification": "com.skeuse.homebtn"},
-        ]
         settings.write_bytes(plistlib.dumps(prefs, fmt=plistlib.FMT_BINARY))
+    general = stage / "Applications/Preferences.app/General.plist"
+    prefs = plistlib.loads(general.read_bytes())
+    search = [item.get("bundle") for item in prefs["items"]].index("SearchSettings")
+    prefs["items"].insert(search + 1, {
+        "cell": "PSLinkListCell", "detail": "PSListItemsController", "label": "Home Button",
+        "defaults": "com.skeuse.enhancements", "key": "homeClick", "default": 2,
+        "validValues": [1, 2, 3], "validTitles": ["1", "2", "3"], "PostNotification": "com.skeuse.homebtn",
+        "staticTextMessage": "From light (1) to strong (3). Press the Home button to feel it."})
+    general.write_bytes(plistlib.dumps(prefs, fmt=plistlib.FMT_BINARY))
 
     bkd_job = {
         "Label": "com.skeuse.biometrickitd10",

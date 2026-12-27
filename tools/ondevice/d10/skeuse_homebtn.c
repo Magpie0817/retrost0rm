@@ -53,8 +53,11 @@ static CFBooleanRef p_kTrue, p_kFalse;
 
 #define kCFStringEncodingUTF8 0x08000100u
 #define kCFNumberSInt32Type   3
+#define kCFNumberSInt64Type   4
 #define PREFS_PATH    "/var/mobile/Library/Preferences/com.skeuse.enhancements.plist"
 #define CLICK_CHANGED "com.skeuse.homebtn"
+#define LONG_PRESS      14
+#define LONG_PRESS_USEC 3600000000LL
 
 static int resolve_syms(void) {
     *(void **)&p_CFDictCreate  = dlsym(RTLD_DEFAULT, "CFDictionaryCreateMutable");
@@ -94,6 +97,14 @@ static CFNumberRef cfint(int32_t v) {
 static void dict_set_int(CFMutableDictionaryRef d, const char *k, int32_t v) {
     CFStringRef ks = cfstr(k);
     CFNumberRef vn = cfint(v);
+    p_CFDictSetValue(d, ks, vn);
+    CFRelease(ks);
+    CFRelease(vn);
+}
+
+static void dict_set_int64(CFMutableDictionaryRef d, const char *k, int64_t v) {
+    CFStringRef ks = cfstr(k);
+    CFNumberRef vn = p_CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt64Type, &v);
     p_CFDictSetValue(d, ks, vn);
     CFRelease(ks);
     CFRelease(vn);
@@ -275,11 +286,20 @@ static int configure_spu_button(int feel, int loaded_slots, int enable_multi) {
     for (int st = 0; st <= 15; st++) {
         int want_enabled = (st <= 1) || (enable_multi && ((st >= 2 && st <= 5) || st == 15));
         if (!want_enabled) {
-            CFMutableDictionaryRef d = p_CFDictCreate(kCFAllocatorDefault, 0, p_kDictKeyCB, p_kDictValCB);
-            dict_set_int(d, "iYLTnP7TEZ", st);
-            dict_set_bool(d, "8XBPeRQeoz", 0);
-            p_CFArrayAppend(arr, d);
-            CFRelease(d);
+            // The firmware gets its long press time from state 14, even while that state is off. With no time
+            // every press counts as long and never clicks. iOS 6 times long presses itself, so this is an hour.
+            int speeds = (st == LONG_PRESS) ? 3 : 1;
+            for (int spd = 0; spd < speeds; spd++) {
+                CFMutableDictionaryRef d = p_CFDictCreate(kCFAllocatorDefault, 0, p_kDictKeyCB, p_kDictValCB);
+                dict_set_int(d, "iYLTnP7TEZ", st);
+                dict_set_bool(d, "8XBPeRQeoz", 0);
+                if (st == LONG_PRESS) {
+                    dict_set_int(d, "2TnRrTjloU", spd);
+                    dict_set_int64(d, "8bWfNy5qMj", LONG_PRESS_USEC);
+                }
+                p_CFArrayAppend(arr, d);
+                CFRelease(d);
+            }
             continue;
         }
         int is_up = (st == 1 || st == 3 || st == 5);
@@ -314,7 +334,7 @@ static int configure_spu_button(int feel, int loaded_slots, int enable_multi) {
     return (kr1 == 0 && kr2 == 0) ? 0 : -1;
 }
 
-// Picked in Settings > Skeuse. iOS 10 defaults to 2.
+// Picked in Settings > General > Home Button. iOS 10 defaults to 2.
 static int chosen_click(void) {
     int32_t click = 2, value;
     uint8_t buf[8192];

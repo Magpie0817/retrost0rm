@@ -130,7 +130,7 @@ This needs an IPSW built with cellular, and the files from step 1. Finish the iO
 - **"no activation certificate" or "no modem ticket":** the phone wasn't fully activated. Start iOS 15, check that the SIM works, wait a few minutes and save again.
 - **"could not open the phone's storage":** the phone needs iOS 15 without a passcode.
 - **An app or tweak crashes the home screen:** remove it in Cydia. Install tweaks one at a time, so you know which one it was.
-- **Something else:** open an [issue](https://github.com/channelramble/retrora1n/issues) with your model number and what the script said last. The logs are in `inputs/ipsw`. Remove serial numbers and other long numbers before you post them.
+- **Something else:** the logs in `inputs/ipsw` say more. Remove serial numbers and other long numbers before you show them to anyone.
 
 ## Back to iOS 15
 Connect the phone, put it in [DFU mode](#dfu-mode), open Finder, select the phone and click **Restore**. That installs the newest iOS 15 and erases iOS 6. Your saved activation files stay on the Mac.

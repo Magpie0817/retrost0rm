@@ -144,6 +144,7 @@ def profiles(stage, donor, cellular):
         "validValues": [1, 2, 3], "validTitles": ["1", "2", "3"], "PostNotification": "com.skeuse.homebtn",
         "staticTextMessage": "From light (1) to strong (3). Press the Home button to feel it."})
     general.write_bytes(plistlib.dumps(prefs, fmt=plistlib.FMT_BINARY))
+    haptic_switches(stage / "Applications/Preferences.app/Sounds.plist")
 
     bkd_job = {
         "Label": "com.skeuse.biometrickitd10",
@@ -176,6 +177,16 @@ def profiles(stage, donor, cellular):
     shutil.copytree(donor / "Library/Audio/Tunings/D10/ButtonHaptics", tunings / "ButtonHaptics")
     (stage / "Library/Audio/Tunings/D101").symlink_to("D10")
     replace_board(stage / (CACHE + "armv7s"), (0x0165CC5E, 0x017770E1))
+
+def haptic_switches(path):
+    """Settings > Sounds, at the end. The player in tools/ondevice/d10/Haptic.c reads them."""
+    prefs = plistlib.loads(path.read_bytes())
+    prefs["items"].append({"cell": "PSGroupCell", "label": "Haptics",
+                           "footerText": "Taps from the Taptic Engine for controls and actions."})
+    for label, key, default in (("System Haptics", "systemHaptics", True), ("Keyboard Haptics", "keyboardHaptics", False)):
+        prefs["items"].append({"cell": "PSSwitchCell", "label": label, "key": key, "default": default,
+                               "defaults": "com.skeuse.enhancements", "PostNotification": "com.skeuse.haptic.settings"})
+    path.write_bytes(plistlib.dumps(prefs, fmt=plistlib.FMT_BINARY))
 
 def relink_helper(source, target, shim, relink_script):
     source, target = Path(source), Path(target)

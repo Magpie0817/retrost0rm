@@ -115,6 +115,18 @@ def hardware_files(archive, tmp, donor, stage):
                     if wav[:4] != b"RIFF" or wav[8:12] != b"WAVE" or len(wav) > 8192:
                         raise ValueError(f"bad waveform: {name}")
                     add(archive, f"{DATA}/ButtonHaptics/{name}", wav)
+    # The player in Haptic.c has the names. Each wave has a header of 44 bytes.
+    for shape in ("Micro", "Mini", "Full"):
+        for tone in (80, 100, 125, 150, 200, 230, 270, 300):
+            name = f"{shape}Tap_{tone:03d}Hz_Maggie_Ct_48kSPS.wav"
+            wav = (donor / "Library/Audio/Tunings/D10/Haptics" / name).read_bytes()
+            if wav[:4] != b"RIFF" or wav[36:40] != b"data" or len(wav) > 8192:
+                raise ValueError(f"bad waveform: {name}")
+            add(archive, f"{DATA}/Haptics/{name}", wav)
+    haptics, folder = HERE.parents[1] / "haptics", "Library/MobileSubstrate/DynamicLibraries"
+    subprocess.run(["bash", str(haptics / "build.sh")], cwd=tmp, check=True)
+    add(archive, f"{folder}/SkeuseHaptics.dylib", (tmp / "SkeuseHaptics.dylib").read_bytes(), 0o755)
+    add(archive, f"{folder}/SkeuseHaptics.plist", (haptics / "SkeuseHaptics.plist").read_bytes())
     add(archive, "usr/libexec/skeuse-heartbeat", (tmp / "heartbeat").read_bytes(), 0o755)
     add(archive, "usr/libexec/skeuse-watch-ui", (HERE / "watch-ui").read_bytes(), 0o755)
     add(archive, "usr/libexec/skeuse-recover-ui", (HERE / "recover-ui").read_bytes(), 0o755)

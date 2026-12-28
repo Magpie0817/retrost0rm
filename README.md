@@ -11,6 +11,8 @@ This is a fork of [epf78tv/retrora1n](https://github.com/epf78tv/retrora1n), whi
 - your iCloud Reminders, with the help of your Mac
 - saving the phone's activation files, tweaks for today's services, and a brightness slider in the app switcher
 
+![Dark mode in Messages, Settings, Calendar, Notes and Reminders](docs/dark-mode.png)
+
 > [!WARNING]
 > **Work in progress.** This is a first version of the guide, and [some parts](#what-works) don't work or haven't been tested yet. Steps 1 and 3 have never run on a real phone in their current form, and neither has the newest build: its parts were tested one by one on a running phone, the fix in the kernel only on a computer. Unless you want to help with testing, wait for the first release.
 >

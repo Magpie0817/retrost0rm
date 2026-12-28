@@ -69,10 +69,9 @@ static void plain(const char *t, char *o, int n) {      // a type encoding witho
     *o = 0;
 }
 static void hook(struct dk_hook *h) {
-    Class c = objc_getClass(h->cls); if (!c || __sync_lock_test_and_set(&h->state, 1)) return;      // once, whichever thread comes first
-    BOOL meta = h->sel[0] == '+'; if (meta) c = object_getClass((id)c);
-    SEL s = sel_registerName(h->sel + meta); Method m = class_getInstanceMethod(c, s); const char *t = m ? method_getTypeEncoding(m) : 0; char a[256], b[256] = "";
-    plain(h->types, a, sizeof a); if (t) plain(t, b, sizeof b);
+    Class c = objc_getClass(h->cls); if (!c) return; BOOL meta = h->sel[0] == '+', later = h->types[0] == '?'; if (meta) c = object_getClass((id)c);
+    SEL s = sel_registerName(h->sel + meta); Method m = class_getInstanceMethod(c, s); if ((!m && later) || __sync_lock_test_and_set(&h->state, 1)) return;      // once, whichever thread comes first
+    const char *t = m ? method_getTypeEncoding(m) : 0; char a[256], b[256] = ""; plain(h->types + later, a, sizeof a); if (t) plain(t, b, sizeof b);
     if (strcmp(a, b)) { NSLog(@"SkeuseDark: skipped %s %s (%s)", h->cls, h->sel, t ? t : "missing"); return; }
     *(IMP *)h->old = method_getImplementation(m);
     if (!class_addMethod(c, s, (IMP)h->with, t)) method_setImplementation(m, (IMP)h->with);
@@ -177,13 +176,18 @@ static uint32_t *pixels(CGImageRef i, size_t w, size_t h, CGContextRef *c) {    
     CGContextDrawImage(*c, dk_rect(0, 0, w, h), i); return p;
 }
 struct dk_look dk_look(UIImage *i) {
-    uint32_t v = (uint32_t)(uintptr_t)objc_getAssociatedObject(i, &k_look); CGContextRef c; uint32_t *p;
-    if (!v && [i CGImage] && (p = pixels([i CGImage], 16, 16, &c))) {
+    uint32_t v = (uint32_t)(uintptr_t)objc_getAssociatedObject(i, &k_look); CGContextRef c; uint32_t *p; CGImageRef src = [i CGImage];
+    if (!v && src && (p = pixels(src, 16, 16, &c))) {
         float a = 0, l = 0, s = 0; for (int k = 0; k < 256; k++) { float q[3] = {(p[k] >> 16 & 255) / 255.f, (p[k] >> 8 & 255) / 255.f, (p[k] & 255) / 255.f}; a += (p[k] >> 24) / 255.f; l += luma(q); s += spread(q); }
-        v = 1u << 31 | (uint32_t)(a / 256 * 127) << 16 | (uint32_t)(a > 0 ? fminf(1, l / a) * 255 : 0) << 8 | (uint32_t)(a > 0 ? fminf(1, s / a) * 255 : 0);
-        CGContextRelease(c); free(p); objc_setAssociatedObject(i, &k_look, (id)(uintptr_t)v, OBJC_ASSOCIATION_ASSIGN);
+        CGContextRelease(c); free(p); BOOL clear = a < 128; int info = CGImageGetAlphaInfo(src); if (!info || info == 5 || info == 6) clear = NO;
+        else if ([i _isResizable]) {                     // what stretches covers most of the view, not the corners with their shadows
+            UIEdgeInsets e = [i capInsets]; float z = [i scale], w = CGImageGetWidth(src), h = CGImageGetHeight(src), x = floorf((e.left * z + w - e.right * z) / 2), y = floorf((e.top * z + h - e.bottom * z) / 2); uint32_t one = 0; CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
+            if ((c = CGBitmapContextCreate(&one, 1, 1, 8, 4, rgb, 2 | 2 << 12))) { CGContextDrawImage(c, dk_rect(-fminf(fmaxf(x, 0), w - 1), -(h - 1 - fminf(fmaxf(y, 0), h - 1)), w, h), src); CGContextRelease(c); clear = one >> 24 < 128; } CFRelease(rgb);
+        }
+        v = 1u << 31 | (uint32_t)clear << 30 | (uint32_t)(a / 256 * 127) << 16 | (uint32_t)(a > 0 ? fminf(1, l / a) * 255 : 0) << 8 | (uint32_t)(a > 0 ? fminf(1, s / a) * 255 : 0);
+        objc_setAssociatedObject(i, &k_look, (id)(uintptr_t)v, OBJC_ASSOCIATION_ASSIGN);
     }
-    return (struct dk_look){(v >> 8 & 255) / 255.f, (v & 255) / 255.f, (v >> 16 & 127) / 127.f};
+    return (struct dk_look){(v >> 8 & 255) / 255.f, (v & 255) / 255.f, (v >> 16 & 127) / 127.f, v >> 30 & 1};
 }
 static UIImage *picture(UIImage *i, CGContextRef c, uint32_t *p) {            // the changed pixels as a picture with the size, scale and caps of i
     CGImageRef n = CGBitmapContextCreateImage(c); CGContextRelease(c); free(p); if (!n) return 0;
@@ -231,23 +235,46 @@ UIImage *dk_redrawn(UIImage *i, void (*with)(uint32_t *, int, int)) {
     with(p, (int)w, (int)h); if (!(r = picture(i, c, p))) return i;
     objc_setAssociatedObject(r, k_dark, r, OBJC_ASSOCIATION_ASSIGN); objc_setAssociatedObject(i, (void *)with, r, OBJC_ASSOCIATION_RETAIN); return r;
 }
+void dk_tones(uint32_t *p, int n, const struct dk_tone *t, int count) {
+    uint32_t f[256][3]; for (int y = 0, k = 0; y < 256; y++) {
+        while (k < count - 2 && y >= t[k + 1].y) k++;
+        const struct dk_tone *a = t + k, *b = a + 1; float m = fminf(1, fmaxf(0, (y - a->y) / (float)(b->y - a->y))); f[y][0] = a->r + (b->r - a->r) * m + .5f; f[y][1] = a->g + (b->g - a->g) * m + .5f; f[y][2] = a->b + (b->b - a->b) * m + .5f;
+    }
+    for (int k = 0; k < n; k++) {
+        uint32_t x = p[k], a = x >> 24; if (!a) continue; uint32_t y = ((x >> 16 & 255) * 77 + (x >> 8 & 255) * 150 + (x & 255) * 29) >> 8, *c = f[a == 255 ? y : y >= a ? 255 : y * 255 / a];
+        p[k] = a << 24 | c[0] * a / 255 << 16 | c[1] * a / 255 << 8 | c[2] * a / 255;
+    }
+}
 BOOL dk_is_dark(UIImage *i) { return i && objc_getAssociatedObject(i, k_dark); }
 static UIImage *twin(UIImage *o) {                       // the same picture once more, as one that was made dark
     static char key; UIImage *t = objc_getAssociatedObject(o, &key); if (t || ![o CGImage]) return t ? t : o;
     t = [[[objc_getClass("UIImage") alloc] initWithCGImage:[o CGImage] scale:[o scale] orientation:[o imageOrientation]] autorelease]; if ([o _isResizable]) t = [t resizableImageWithCapInsets:[o capInsets] resizingMode:[o resizingMode]];
     objc_setAssociatedObject(t, k_dark, t, OBJC_ASSOCIATION_ASSIGN); objc_setAssociatedObject(o, &key, t, OBJC_ASSOCIATION_RETAIN); return t;
 }
+static UIImage *dressed(const struct dk_art *a, UIImage *i, UIImage *(^other)(NSString *)) {
+    UIImage *o; if (a->by) return a->by(i); if (!a->as) return dk_image(i, a->white, a->gamma);
+    if (!(o = other(a->as))) return i; if (!a->pair) return twin(o);
+    objc_setAssociatedObject(i, &k_glyph, o, OBJC_ASSOCIATION_RETAIN); return i;
+}
 HOOK(UIImage *, art, "UISharedArtwork", "imageNamed:", "@@:@", NSString *name) {
-    UIImage *i = old_art(self, _cmd, name), *o; const char *n = i ? [name UTF8String] : 0; if (!n) return i;
-    for (const struct dk_art *a = &first_art; a < &last_art; a++) if (!strcmp(a->name, n)) {
-        if (a->by) return a->by(i);
-        if (!a->as) return dk_image(i, a->white, a->gamma);
-        if (!(o = old_art(self, _cmd, a->as))) return i;
-        if (!a->pair) return twin(o);
-        objc_setAssociatedObject(i, &k_glyph, o, OBJC_ASSOCIATION_RETAIN); return i;
-    }
+    UIImage *i = old_art(self, _cmd, name); const char *n = i ? [name UTF8String] : 0;
+    if (n) for (const struct dk_art *a = &first_art; a < &last_art; a++) if (!a->of && !strcmp(a->name, n)) return dressed(a, i, ^(NSString *o) { return old_art(self, _cmd, o); });
     return i;
 }
+@interface NSBundle : NSObject + (id)mainBundle; - (NSString *)bundlePath; @end
+static UIImage *named_of(UIImage *i, NSString *name, id bundle, UIImage *(^other)(NSString *)) {      // pictures of Apple's apps and frameworks
+    static char key; intptr_t own = i && bundle ? (intptr_t)objc_getAssociatedObject(bundle, &key) : -1; if (own < 0) return i;      // -1 = no rules for this bundle, else 1 + the first one
+    const char *path = [[bundle bundlePath] UTF8String], *f = path ? strrchr(path, '/') : 0, *dot = f ? strrchr(f, '.') : 0; size_t z = dot ? dot - ++f : 0;
+    if (!own) {
+        own = -1; if (z && !strstr(path, "/mobile/Applications/")) for (const struct dk_art *a = &last_art; a-- > &first_art;) if (a->of && strlen(a->of) == z && !strncmp(a->of, f, z)) own = 1 + (a - &first_art);
+        objc_setAssociatedObject(bundle, &key, (id)own, OBJC_ASSOCIATION_ASSIGN); if (own < 0) return i;
+    }
+    const char *n = [name UTF8String]; size_t l = n ? strlen(n) : 0; if (l > 4 && !strcmp(n + l - 4, ".png")) l -= 4;
+    for (const struct dk_art *a = &first_art + own - 1; l && a < &last_art; a++) if (a->of && !strncmp(a->name, n, l) && !a->name[l] && strlen(a->of) == z && !strncmp(a->of, f, z)) return dressed(a, i, other);
+    return i;
+}
+HOOK(UIImage *, named, "UIImage", "+imageNamed:", "@@:@", NSString *name) { return named_of(old_named(self, _cmd, name), name, [objc_getClass("NSBundle") mainBundle], ^(NSString *o) { return old_named(self, _cmd, o); }); }
+HOOK(UIImage *, named_in, "UIImage", "+imageNamed:inBundle:", "@@:@@", NSString *name, id bundle) { return named_of(old_named_in(self, _cmd, name, bundle), name, bundle, ^(NSString *o) { return old_named_in(self, _cmd, o, bundle); }); }
 static id same_pixels(id new, UIImage *from) {           // stretchable versions & co. of a dark picture are dark; those of one with a light twin have one, too
     UIImage *g; if (!new || new == from) return new; if (objc_getAssociatedObject(from, k_dark)) objc_setAssociatedObject(new, k_dark, new, OBJC_ASSOCIATION_ASSIGN);
     else if ((g = objc_getAssociatedObject(from, &k_glyph)) && g != from && [(UIImage *)new _isResizable] && ![g _isResizable]) objc_setAssociatedObject(new, &k_glyph, [g resizableImageWithCapInsets:[(UIImage *)new capInsets] resizingMode:[(UIImage *)new resizingMode]], OBJC_ASSOCIATION_RETAIN);
@@ -256,6 +283,7 @@ static id same_pixels(id new, UIImage *from) {           // stretchable versions
 HOOK(id, stretched, "_UIResizableImage", "initWithImage:capInsets:", "@@:@{UIEdgeInsets}", UIImage *i, UIEdgeInsets e) { return same_pixels(old_stretched(self, _cmd, i, e), i); }
 HOOK(id, copied, "UIImage", "_initWithOtherImage:", "@@:@", UIImage *i) { return same_pixels(old_copied(self, _cmd, i), i); }
 HOOK(id, side, "_UIResizableImage", "_resizableImageWithCapMask:", "@@:i", int m) { return same_pixels(old_side(self, _cmd, m), (UIImage *)self); }
+HOOK(id, turned, "UIImage", "imageWithOrientation:", "?@@:i", int o) { return same_pixels(old_turned(self, _cmd, o), (UIImage *)self); }                       // comes with ChatKit
 HOOK(id, part, "UIImage", "_subimageInRect:", "@@:{CGRect}", CGRect r) { return same_pixels(old_part(self, _cmd, r), (UIImage *)self); }
 static CGColorRef pattern(CGColorRef c) {                // a light texture as background colour
     static struct { CGImageRef from; UIColor *to; } t[8]; static int next; CGPatternRef p = CGColorGetPattern(c); CGImageRef i = p ? CGPatternGetImage(p) : 0; if (!i) return c;
@@ -304,8 +332,7 @@ static int paints(UIView *v, BOOL drawn, CGColorRef *was, CGColorRef *now) {    
     CGColorRef c = own_back(v); if (c && CGColorGetAlpha(c) >= .4f) { if (s & DARK) { *was = (CGColorRef)objc_getAssociatedObject(v, &k_back); *now = c; } return s & DARK ? DK_DARK : DK_KEEP; }
     if ([v isKindOfClass:objc_getClass("UIImageView")]) {
         UIImage *i = [(UIImageView *)v image]; if (!i) return DK_NONE;
-        int a = [i CGImage] ? CGImageGetAlphaInfo([i CGImage]) : 0; if (a && a != 5 && a != 6 && dk_look(i).alpha < .5f) return DK_NONE;
-        return objc_getAssociatedObject(i, k_dark) ? DK_DARK : DK_KEEP;
+        return dk_look(i).clear ? DK_NONE : objc_getAssociatedObject(i, k_dark) ? DK_DARK : DK_KEEP;
     }
     return f->stuff || (!f->draws && [[v layer] contents]) || covered(v) ? DK_KEEP : DK_NONE;
 }

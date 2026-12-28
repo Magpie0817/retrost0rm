@@ -36,6 +36,7 @@ extern void NSLog(id, ...); extern const float *CGColorGetComponents(CGColorRef)
 // HOOK(return type, name, "Class", "selector:", "types", arguments...) { ... }     "+selector:" = class method. Inside: self, _cmd and old_NAME(self, _cmd, ...).
 // types = the method's type encoding without the numbers and without what is inside of structs: v@:@  {CGSize}@:{CGSize}f  ^{CGColor}@:  (listed in uikit_classes.txt).
 // A method that is missing or has other types is left alone and logged once. If the class isn't loaded yet, the hook waits for it.
+// "?" before the types: another framework adds this method to the class, the hook waits for it, too.
 struct dk_hook { const char *cls, *sel, *types; void *with, *old; int state; };
 #define HOOK(ret, name, cls_, sel_, types_, ...) \
     static ret (*old_##name)(id, SEL, ##__VA_ARGS__); static ret new_##name(id self, SEL _cmd, ##__VA_ARGS__); \
@@ -103,14 +104,22 @@ UIImage *dk_image(UIImage *i, float white, float gamma);                // the s
 // ART_AS("UISearchBarDefaultBackground.png", "UISearchBarBlackBackground.png")     UIKit gets the second picture, Apple's own dark one, instead of the first.
 // ART_ON_DARK("UIButtonBarInfoDark.png", "UIButtonBarInfo.png")     image views on a dark surface show the second picture instead of the first (also stretched versions of it).
 // ART_BY("UIStepperPlus.png", function)     UIKit gets what the function makes of it: a new picture, remembered by the function.
-struct dk_art { const char *name; float white, gamma; NSString *as; int pair; UIImage *(*by)(UIImage *); };
+// ART_OF("ChatKit", "PhotoButton", .3f, 2), ART_OF_BY(...), ART_OF_ON_DARK(...)     the same for a picture that one of Apple's apps or frameworks (name of its folder, without .app or .framework) loads by its name, here without .png.
+struct dk_art { const char *name; float white, gamma; NSString *as; int pair; UIImage *(*by)(UIImage *); const char *of; };
 #define DK_ART(...) static struct dk_art DK_CAT(dk_art_, __COUNTER__) __attribute__((used, section("__DATA,__dkart"))) = {__VA_ARGS__};
 #define ART(name_, white_, gamma_) DK_ART(name_, white_, gamma_, 0, 0)
 #define ART_AS(name_, as_) DK_ART(name_, 0, 0, @as_, 0)
 #define ART_ON_DARK(name_, as_) DK_ART(name_, 0, 0, @as_, 1)
 #define ART_BY(name_, by_) DK_ART(name_, 0, 0, 0, 0, by_)
+#define ART_OF(of_, name_, white_, gamma_) DK_ART(name_, white_, gamma_, 0, 0, 0, of_)
+#define ART_OF_BY(of_, name_, by_) DK_ART(name_, 0, 0, 0, 0, by_, of_)
+#define ART_OF_ON_DARK(of_, name_, as_) DK_ART(name_, 0, 0, @as_, 1, 0, of_)
 UIImage *dk_redrawn(UIImage *i, void (*with)(uint32_t *px, int w, int h));     // a copy with changed pixels (premultiplied, alpha in the top byte), counts as made dark, remembered with the image
+// TONES(function, {0, 0,0,0}, {221, 62,64,70}, {255, 98,101,108})     makes a function for ART_BY and ART_OF_BY: luminance 0 becomes the first colour, 221 the second and so on, what is between is mixed. Alpha stays.
+struct dk_tone { unsigned char y, r, g, b; };
+void dk_tones(uint32_t *px, int n, const struct dk_tone *t, int count);
+#define TONES(name_, ...) static void name_##_px(uint32_t *p, int w, int h) { static const struct dk_tone t[] = {__VA_ARGS__}; dk_tones(p, w * h, t, sizeof t / sizeof *t); } static UIImage *name_(UIImage *i) { return dk_redrawn(i, name_##_px); }
 BOOL dk_is_dark(UIImage *i);                                            // YES if this picture was made dark by one of these ways
 UIImage *dk_glyph(UIImage *i);                                          // a small shape with sharp edges in one dark colour (arrow, check mark, icon; no shadow, line or fill): the same in the colour dk_ink gives it; any other picture: i itself. Image views on a dark surface do this by themselves, for the frames of animations, too.
-struct dk_look { float light, colour, alpha; };                         // averages, 0...1; remembered with the image
+struct dk_look { float light, colour, alpha; BOOL clear; };             // averages, 0...1; clear: one sees through it (a stretchable picture: in the part that stretches); remembered with the image
 struct dk_look dk_look(UIImage *i);

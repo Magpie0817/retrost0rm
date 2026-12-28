@@ -43,3 +43,6 @@ HOOK(void, frame, "UITextField", "drawBorder:", "v@:{CGRect}", CGRect r) {
 // Segments and single buttons in the style of bars, but somewhere else (in a bar they get the black style from it).
 #define BAR(name) ART_AS("UISegmentBar" name ".png", "UISegmentBarBlack" name ".png")
 BAR("Button") BAR("ButtonHighlighted") BAR("Divider") BAR("DividerHighlighted") BAR("MiniButton") BAR("MiniButtonHighlighted") BAR("MiniDivider") BAR("MiniDividerHighlighted")
+
+// The big white buttons of Contacts, Messages and Phone.
+ART("UIPlacardButtonBkgnd.png", .26f, 2) ART("UIPlacardButtonBkgnd-short.png", .26f, 2) ART("UIPlacardButtonPressedBkgnd.png", .2f, 2) ART("UIPlacardButtonPressedBkgnd-short.png", .3f, 2)

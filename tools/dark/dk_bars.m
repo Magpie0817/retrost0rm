@@ -15,6 +15,7 @@ HOOK(int, style, "UINavigationBar", "_currentBarStyle", "i@:") { int s = old_sty
 static BOOL g_app;                                       // pushing and popping writes the current style back into the bar: ours must not stay there
 HOOK(void, app_style, "UINavigationBar", "setBarStyle:", "v@:i", int s) { g_app = YES; old_app_style(self, _cmd, s); g_app = NO; }
 HOOK(void, put_style, "UINavigationBar", "_setBarStyle:", "v@:i", int s) { old_put_style(self, _cmd, s == 1 && !g_app && ![self barStyle] ? 0 : s); }
+HOOK(void, back_button, "UINavigationBar", "drawBackButtonBackgroundInRect:withStyle:pressed:", "v@:{CGRect}ic", CGRect r, int s, BOOL down) { old_back_button(self, _cmd, r, !s && plain(self) ? 1 : s, down); }      // the button of a bar that starts with several items has never heard of the current style
 HOOK(UIColor *, tint, "UINavigationBar", "_effectiveTintColor", "@@:") { return dk_map(low, old_tint(self, _cmd)); }
 HOOK(UIColor *, its_tint, "UINavigationBar", "tintColor", "@@:") { return old_tint(self, @selector(_effectiveTintColor)); }
 HOOK(id, make, "_UINavigationBarBackground", "initWithFrame:barStyle:tintColor:appearance:isTranslucent:", "@@:{CGRect}i@@c", CGRect r, int s, UIColor *t, id a, BOOL clear) { return old_make(self, _cmd, r, s ? s : 1, dk_map(low, t), a, clear); }

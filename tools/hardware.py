@@ -145,6 +145,7 @@ def profiles(stage, donor, cellular):
         "staticTextMessage": "From light (1) to strong (3). Press the Home button to feel it."})
     general.write_bytes(plistlib.dumps(prefs, fmt=plistlib.FMT_BINARY))
     haptic_switches(stage / "Applications/Preferences.app/Sounds.plist")
+    dark_switch(stage / "Applications/Preferences.app")
 
     bkd_job = {
         "Label": "com.skeuse.biometrickitd10",
@@ -187,6 +188,17 @@ def haptic_switches(path):
         prefs["items"].append({"cell": "PSSwitchCell", "label": label, "key": key, "default": default,
                                "defaults": "com.skeuse.enhancements", "PostNotification": "com.skeuse.haptic.settings"})
     path.write_bytes(plistlib.dumps(prefs, fmt=plistlib.FMT_BINARY))
+
+def dark_switch(app):
+    """Settings, below Wallpapers. The library in tools/dark reads it; off unless switched on."""
+    prefs = plistlib.loads((app / "Settings.plist").read_bytes())
+    wallpaper = [item.get("id") for item in prefs["items"]].index("Wallpaper")
+    prefs["items"].insert(wallpaper + 1, {
+        "cell": "PSSwitchCell", "label": "Dark Mode", "icon": "DarkMode.png", "key": "darkMode", "default": False,
+        "defaults": "com.skeuse.enhancements", "PostNotification": "com.skeuse.darkmode"})
+    (app / "Settings.plist").write_bytes(plistlib.dumps(prefs, fmt=plistlib.FMT_BINARY))
+    for icon in ("DarkMode.png", "DarkMode@2x.png"):
+        shutil.copyfile(Path(__file__).with_name("dark") / icon, app / icon)
 
 def relink_helper(source, target, shim, relink_script):
     source, target = Path(source), Path(target)

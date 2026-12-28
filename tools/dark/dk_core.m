@@ -138,6 +138,7 @@ static BOOL ink_high(const float *c, float *o) { return ink_to(c, o, .5f); }    
 static BOOL pale(const float *c) { float top = fmaxf(c[0], fmaxf(c[1], c[2])); return luma(c) >= .5f && spread(c) <= top * .25f; }
 static BOOL back(const float *c, float *o) {
     if (!pale(c)) return NO;
+    if (fabsf(c[0] - .9137f) + fabsf(c[1] - .9412f) + fabsf(c[2] - .9804f) < .01f) { o[0] = .165f; o[1] = .22f; o[2] = .345f; return YES; }      // UIKit's colour for the chosen rows of a table being edited
     float y = luma(c), t = .123f * y * sqrtf(y); o[0] = c[0] / y * t * .96f; o[1] = c[1] / y * t * .99f; o[2] = c[2] / y * t * 1.1f; return YES;    // white = 30,31,35
 }
 static BOOL shape(const float *c, float *o) { return spread(c) < .3f && ink(c, o); }
@@ -252,7 +253,7 @@ static UIImage *twin(UIImage *o) {                       // the same picture onc
     objc_setAssociatedObject(t, k_dark, t, OBJC_ASSOCIATION_ASSIGN); objc_setAssociatedObject(o, &key, t, OBJC_ASSOCIATION_RETAIN); return t;
 }
 static UIImage *dressed(const struct dk_art *a, UIImage *i, UIImage *(^other)(NSString *)) {
-    UIImage *o; if (a->by) return a->by(i); if (!a->as) return dk_image(i, a->white, a->gamma);
+    UIImage *o; if (a->by && a->pair) { objc_setAssociatedObject(i, &k_glyph, a->by(i), OBJC_ASSOCIATION_RETAIN); return i; } if (a->by) return a->by(i); if (!a->as) return dk_image(i, a->white, a->gamma);
     if (!(o = other(a->as))) return i; if (!a->pair) return twin(o);
     objc_setAssociatedObject(i, &k_glyph, o, OBJC_ASSOCIATION_RETAIN); return i;
 }

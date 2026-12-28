@@ -15,7 +15,7 @@ extern CGAffineTransform CGContextGetCTM(CGContextRef), CGContextGetTextMatrix(C
 @interface UILabel : UIView - (UIColor *)textColor; - (UIColor *)shadowColor; - (CGSize)shadowOffset; @end
 @interface UIBezierPath : NSObject - (CGRect)bounds; @end
 
-struct draw { UIView *view; CGContextRef ctx; char web, asked, dark, own, painted, paints, turned; CGColorRef was, now, edge; };     // the view being drawn on this thread
+struct draw { UIView *view; CGContextRef ctx; char web, asked, dark, own, painted, paints, turned, paper; CGColorRef was, now, edge; };     // the view being drawn on this thread
 static pthread_key_t g_key;
 START { pthread_key_create(&g_key, 0); }
 
@@ -44,10 +44,16 @@ static int painted(struct draw *d) {                    // what a drawRect: has 
     return any > 8 && !opaque(d->view) ? DK_KEEP : DK_NONE;
 }
 
+// ---- web views that show a page without backgrounds of its own: their white gets dark while it is painted. The page itself isn't changed, so copies and prints of it stay as they were.
+static char k_paper;
+void dk_set_paper(UIView *v, int surface) { objc_setAssociatedObject(v, &k_paper, (id)(intptr_t)surface, OBJC_ASSOCIATION_ASSIGN); }
+int dk_paper(UIView *v) { return (int)(intptr_t)objc_getAssociatedObject(v, &k_paper); }
+int dk_paper_surface(UIView *v, CGColorRef *was, CGColorRef *now) { if (dk_paper(v) != DK_DARK) return DK_LEAVE; *was = dk_rgb(255, 255, 255, 1); *now = dk_back(*was); return DK_DARK; }
+
 // ---- which view is being drawn
 enum { LAYER, TEXT, WEB };
 static void draw(UIView *v, CGContextRef c, void (*go)(id, SEL, CGContextRef), id layer, SEL s, int kind) {
-    struct draw d = {v, c, kind == WEB}; void *up = pthread_getspecific(g_key); BOOL main = pthread_main_np(); int draws = kind ? 0 : dk_draws_itself(v); if (draws && dk_left_alone(v)) draws = 0; d.own = draws == 2;
+    struct draw d = {v, c, kind == WEB}; d.paper = kind == WEB && dk_paper(v) == DK_DARK; void *up = pthread_getspecific(g_key); BOOL main = pthread_main_np(); int draws = kind ? 0 : dk_draws_itself(v); if (draws && dk_left_alone(v)) draws = 0; d.own = draws == 2;
     if (main) dk_settle(v); pthread_setspecific(g_key, &d); go(layer, s, c); pthread_setspecific(g_key, up);
     if (d.asked && kind != TEXT) dk_drawn(v, d.dark);
     if (draws && main) dk_painted(v, painted(&d), d.was, d.now);      // counts for the labels on it
@@ -97,10 +103,18 @@ HOOK(UIColor *, edge, "UILabel", "shadowColor", "@@:") { CGColorRef e = turned(s
 HOOK(CGSize, offset, "UILabel", "shadowOffset", "{CGSize}@:") { CGSize s = old_offset(self, _cmd); return turned(self) ? (CGSize){-s.width, -s.height} : s; }
 
 // ---- apps that draw a view themselves (drawRect:): their light ground gets dark; what they draw dark on it gets light
+static BOOL g_sheet; void dk_sheet(BOOL on) { g_sheet = on; }
 static CGColorRef start_own(CGContextRef c, CGRect r, BOOL stroke) {
-    struct draw *d = drawing(c); if (!d) return 0;
+    struct draw *d = drawing(c); if (!d) {              // in a picture the app makes
+        CGColorRef o = g_sheet && !stroke && pthread_main_np() ? CGContextGetFillColorAsColor(c) : 0, m = o ? dk_back(o) : 0; if (m == o) return 0; CGColorRetain(o); CGContextSetFillColorWithColor(c, m); return o;
+    }
     CGColorRef was = stroke ? CGContextGetStrokeColorAsColor(c) : CGContextGetFillColorAsColor(c), n = was; CGRect b = [d->view bounds]; float w = r.size.width, h = r.size.height, thin = w < h ? w : h; if (!was) return 0;
-    if (!d->own) { if (thin > 3 || (n = dk_ink(was)) == was || !dark(d)) return 0; }       // underlines and the like
+    if (d->paper) {                                     // its ground; bullets like text; rules and borders, where greys turn around: a light one is meant to be faint
+        float v[4]; if (!stroke && thin > 3 && CGColorGetAlpha(was) > .9f && (n = dk_back(was)) != was) d->painted = 1;
+        else if (!d->painted) return 0;
+        else if (thin > 3 || !dk_parts(was, v) || fmaxf(v[0], fmaxf(v[1], v[2])) - fminf(v[0], fminf(v[1], v[2])) > .15f) n = dk_ink(was);
+        else { float y = 224 - 158 * v[1]; n = dk_rgb(y, y * 1.01f, y * 1.04f, v[3]); }
+    } else if (!d->own) { BOOL dot = d->web && w <= 12 && h <= 12; if ((thin > 3 && !dot) || (n = dk_ink(was)) == was || !dark(d)) return 0; }       // underlines and the like
     else if (!stroke && thin > 2 && w * h >= b.size.width * b.size.height * .5f) {
         n = dk_back(was); BOOL full = CGColorGetAlpha(was) >= .5f;
         if (full) { d->painted = n != was; d->paints = n != was ? DK_DARK : DK_KEEP; if (d->was) CGColorRelease(d->was); if (d->now) CGColorRelease(d->now); d->was = CGColorRetain(was); d->now = CGColorRetain(n); }
@@ -113,16 +127,16 @@ static void end_own(CGContextRef c, CGColorRef was, BOOL stroke) { if (was) { if
 SWAP(void, UIRectFill, DK_APPS, CGRect r) { OWN(UIGraphicsGetCurrentContext(), r, NO, old_UIRectFill(r)); }
 SWAP(void, UIRectFillUsingBlendMode, DK_APPS, CGRect r, int m) { OWN(UIGraphicsGetCurrentContext(), r, NO, old_UIRectFillUsingBlendMode(r, m)); }
 SWAP(void, CGContextFillRect, DK_APPS | DK_TEXT, CGContextRef c, CGRect r) { OWN(c, r, NO, old_CGContextFillRect(c, r)); }
-SWAP(void, CGContextFillRects, DK_APPS, CGContextRef c, const CGRect *r, size_t n) { for (size_t i = 0; i < n; i++) new_CGContextFillRect(c, r[i]); }
-SWAP(void, CGContextFillEllipseInRect, DK_APPS, CGContextRef c, CGRect r) { OWN(c, r, NO, old_CGContextFillEllipseInRect(c, r)); }
-SWAP(void, CGContextStrokeEllipseInRect, DK_APPS, CGContextRef c, CGRect r) { OWN(c, r, YES, old_CGContextStrokeEllipseInRect(c, r)); }
-SWAP(void, CGContextStrokeRect, DK_APPS, CGContextRef c, CGRect r) { OWN(c, r, YES, old_CGContextStrokeRect(c, r)); }
-SWAP(void, CGContextStrokeRectWithWidth, DK_APPS, CGContextRef c, CGRect r, float w) { OWN(c, r, YES, old_CGContextStrokeRectWithWidth(c, r, w)); }
-SWAP(void, CGContextFillPath, DK_APPS, CGContextRef c) { OWN(c, CGContextGetPathBoundingBox(c), NO, old_CGContextFillPath(c)); }
-SWAP(void, CGContextEOFillPath, DK_APPS, CGContextRef c) { OWN(c, CGContextGetPathBoundingBox(c), NO, old_CGContextEOFillPath(c)); }
+SWAP(void, CGContextFillRects, DK_APPS | DK_TEXT, CGContextRef c, const CGRect *r, size_t n) { for (size_t i = 0; i < n; i++) new_CGContextFillRect(c, r[i]); }
+SWAP(void, CGContextFillEllipseInRect, DK_APPS | DK_TEXT, CGContextRef c, CGRect r) { OWN(c, r, NO, old_CGContextFillEllipseInRect(c, r)); }
+SWAP(void, CGContextStrokeEllipseInRect, DK_APPS | DK_TEXT, CGContextRef c, CGRect r) { OWN(c, r, YES, old_CGContextStrokeEllipseInRect(c, r)); }
+SWAP(void, CGContextStrokeRect, DK_APPS | DK_TEXT, CGContextRef c, CGRect r) { OWN(c, r, YES, old_CGContextStrokeRect(c, r)); }
+SWAP(void, CGContextStrokeRectWithWidth, DK_APPS | DK_TEXT, CGContextRef c, CGRect r, float w) { OWN(c, r, YES, old_CGContextStrokeRectWithWidth(c, r, w)); }
+SWAP(void, CGContextFillPath, DK_APPS | DK_TEXT, CGContextRef c) { OWN(c, CGContextGetPathBoundingBox(c), NO, old_CGContextFillPath(c)); }
+SWAP(void, CGContextEOFillPath, DK_APPS | DK_TEXT, CGContextRef c) { OWN(c, CGContextGetPathBoundingBox(c), NO, old_CGContextEOFillPath(c)); }
 SWAP(void, CGContextStrokePath, DK_APPS | DK_TEXT, CGContextRef c) { OWN(c, CGContextGetPathBoundingBox(c), YES, old_CGContextStrokePath(c)); }
-SWAP(void, CGContextStrokeLineSegments, DK_APPS, CGContextRef c, const CGPoint *p, size_t n) { OWN(c, dk_rect(p->x, p->y, 0, 0), YES, old_CGContextStrokeLineSegments(c, p, n)); }
-SWAP(void, CGContextDrawPath, DK_APPS, CGContextRef c, int mode) {
+SWAP(void, CGContextStrokeLineSegments, DK_APPS | DK_TEXT, CGContextRef c, const CGPoint *p, size_t n) { OWN(c, dk_rect(p->x, p->y, 0, 0), YES, old_CGContextStrokeLineSegments(c, p, n)); }
+SWAP(void, CGContextDrawPath, DK_APPS | DK_TEXT, CGContextRef c, int mode) {
     CGRect r = CGContextGetPathBoundingBox(c); CGColorRef f = mode != 2 ? start_own(c, r, NO) : 0, s = mode > 1 ? start_own(c, r, YES) : 0; old_CGContextDrawPath(c, mode); end_own(c, f, NO); end_own(c, s, YES);
 }
 HOOK(void, fill, "UIBezierPath", "fill", "v@:") { OWN(UIGraphicsGetCurrentContext(), [self bounds], NO, old_fill(self, _cmd)); }

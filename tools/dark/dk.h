@@ -81,6 +81,9 @@ int dk_on_dark(UIView *v);                                              // not 0
 BOOL dk_left_alone(UIView *v);                                          // YES if v is a DK_LEAVE view or in one
 UIColor *dk_edge(UIView *v, UIColor *c);                                // for classes that draw an engraved edge as a second string: c = its colour. Returns what to use while v is drawn on a dark surface: a light edge
                                                                         // gets dark (then turn its offset around: it belongs on the other side), a dark one stays; strings in this colour don't get lighter
+void dk_set_paper(UIView *web, int surface); int dk_paper(UIView *web);   // for web views: DK_DARK = its page has no backgrounds of its own, so the white gets dark while it is painted; anything else = the page stays as it is
+int dk_paper_surface(UIView *web, CGColorRef *was, CGColorRef *now);    // for SURFACE_BY lines of such web views
+void dk_sheet(BOOL on);                                                  // while on: light areas get dark that the app fills in pictures it makes
 void dk_refresh(UIView *v);                                             // what v paints has changed: redraws the texts in and on it where the answer changed (dk_mark does this by itself)
 
 // ---- colours. All maps give the same result when applied twice; the colours returned live as long as an autoreleased object.
@@ -104,7 +107,7 @@ UIImage *dk_image(UIImage *i, float white, float gamma);                // the s
 // ART_AS("UISearchBarDefaultBackground.png", "UISearchBarBlackBackground.png")     UIKit gets the second picture, Apple's own dark one, instead of the first.
 // ART_ON_DARK("UIButtonBarInfoDark.png", "UIButtonBarInfo.png")     image views on a dark surface show the second picture instead of the first (also stretched versions of it).
 // ART_BY("UIStepperPlus.png", function)     UIKit gets what the function makes of it: a new picture, remembered by the function.
-// ART_OF("ChatKit", "PhotoButton", .3f, 2), ART_OF_AS(...), ART_OF_BY(...), ART_OF_ON_DARK(...)     the same for a picture that one of Apple's apps or frameworks (name of its folder, without .app or .framework) loads by its name, here without .png.
+// ART_OF("ChatKit", "PhotoButton", .3f, 2), ART_OF_AS(...), ART_OF_BY(...), ART_OF_ON_DARK(...), ART_OF_ON_DARK_BY(...)     the same for a picture that one of Apple's apps or frameworks (name of its folder, without .app or .framework) loads by its name, here without .png.
 struct dk_art { const char *name; float white, gamma; NSString *as; int pair; UIImage *(*by)(UIImage *); const char *of; };
 #define DK_ART(...) static struct dk_art DK_CAT(dk_art_, __COUNTER__) __attribute__((used, section("__DATA,__dkart"))) = {__VA_ARGS__};
 #define ART(name_, white_, gamma_) DK_ART(name_, white_, gamma_, 0, 0)
@@ -115,6 +118,7 @@ struct dk_art { const char *name; float white, gamma; NSString *as; int pair; UI
 #define ART_OF_BY(of_, name_, by_) DK_ART(name_, 0, 0, 0, 0, by_, of_)
 #define ART_OF_AS(of_, name_, as_) DK_ART(name_, 0, 0, @as_, 0, 0, of_)
 #define ART_OF_ON_DARK(of_, name_, as_) DK_ART(name_, 0, 0, @as_, 1, 0, of_)
+#define ART_OF_ON_DARK_BY(of_, name_, by_) DK_ART(name_, 0, 0, 0, 1, by_, of_)
 UIImage *dk_redrawn(UIImage *i, void (*with)(uint32_t *px, int w, int h));     // a copy with changed pixels (premultiplied, alpha in the top byte), counts as made dark, remembered with the image
 // TONES(function, {0, 0,0,0}, {221, 62,64,70}, {255, 98,101,108})     makes a function for ART_BY and ART_OF_BY: luminance 0 becomes the first colour, 221 the second and so on, what is between is mixed. Alpha stays.
 struct dk_tone { unsigned char y, r, g, b; };

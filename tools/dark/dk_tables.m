@@ -43,6 +43,12 @@ HOOK(void, lines, "_UITableViewSeparatorView", "drawRect:", "v@:{CGRect}", CGRec
 }
 HOOK(void, cell_line, "UITableViewCell", "_drawSeparatorInRect:", "v@:{CGRect}", CGRect r) { id t = [(UITableViewCell *)self _tableView]; UIColor *was = put_line(t, self); old_cell_line(self, _cmd, r); if (was) object_setIvar(t, line_colour(), was); }
 
+// Chosen rows of a table being edited: what lies on them gets this colour as its background, which the core maps; below, it is drawn.
+HOOK(void, chosen, "UITableViewCellSelectedBackground", "drawRect:", "v@:{CGRect}", CGRect r) {
+    static Ivar i; if (!i) i = class_getInstanceVariable(objc_getClass("UITableViewCellSelectedBackground"), "_multiselectBackgroundColor"); UIColor *was = i ? object_getIvar(self, i) : 0; BOOL dark = was && dk_on_dark(self);
+    if (dark) object_setIvar(self, i, dk_map(dk_back, was)); old_chosen(self, _cmd, r); if (dark) object_setIvar(self, i, was);
+}
+
 // The strip of a section header, the grey selection, the letters at the edge, the scroll indicators.
 ART("UISectionListHeaderBackground.png", .38f, 1.5f) ART("UISectionListHeaderBackgroundOpaque.png", .38f, 1.5f) ART("UITableSelectionGray.png", .45f, 1.5f)
 ART_ON_DARK("UIScrollerIndicatorDefault.png", "UIScrollerIndicatorWhite.png")

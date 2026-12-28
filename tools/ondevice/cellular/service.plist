@@ -32,8 +32,6 @@
 		</dict>
 		<key>com.apple.commcenter.ari.rt.xpc</key>
 		<true/>
-		<key>com.apple.commcenter.atcs.xpc</key>
-		<true/>
 		<key>com.apple.commcenter.cupolicy.xpc</key>
 		<true/>
 		<key>com.apple.commcenter.xpc</key>
@@ -42,6 +40,8 @@
 			<true/>
 		</dict>
 		<key>com.apple.ipTelephony</key>
+		<true/>
+		<key>com.skeuse.commcenter.atcs10</key>
 		<true/>
 	</dict>
 	<key>POSIXSpawnType</key>

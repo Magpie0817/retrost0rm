@@ -33,7 +33,7 @@ HOOK(CGSize, title_offset, "UINavigationItemView", "_currentTextShadowOffsetForB
 }
 
 static int bar(UIView *v, CGColorRef *was, CGColorRef *now) {
-    UINavigationBar *b = (UINavigationBar *)[v superview]; if (![b isKindOfClass:objc_getClass("UINavigationBar")] || !plain(b)) return DK_KEEP;
+    UINavigationBar *b = (UINavigationBar *)[v superview]; if (![b isKindOfClass:objc_getClass("UINavigationBar")]) return DK_KEEP; if (!plain(b)) return dk_is_dark([b backgroundImageForBarMetrics:0]) ? DK_DARK : DK_KEEP;
     UIColor *t = old_tint(b, @selector(_effectiveTintColor)); return (t ? dk_map(low, t) != t : ![b barStyle]) ? DK_DARK : DK_KEEP;
 }
 SURFACE_BY("_UINavigationBarBackground", bar)

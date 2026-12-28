@@ -72,13 +72,14 @@ HOOK(void, tile, "TileLayer", "drawInContext:", "v@:^{CGContext}", CGContextRef 
 extern void *CGContextGetStyle(CGContextRef), *CGStyleRetain(void *), *CGStyleCreateShadowWithColor(const float *, CGColorRef); extern void CGContextSetStyle(CGContextRef, void *), CGStyleRelease(void *); extern int CGStyleGetType(void *); extern CGColorRef CGStyleGetColor(void *); extern const float *CGStyleGetData(void *);
 static CGColorRef engraved(CGColorRef c) { CGColorRef w = c ? dk_line(c) : c; return w == c ? 0 : dk_rgb(0, 0, 0, CGColorGetAlpha(c) * .8f); }
 struct text { CGColorRef was; void *style; };           // what to put back
+static BOOL g_edges; void dk_white_edges(BOOL on) { g_edges = on; }
 static struct text start_text(CGContextRef c, BOOL moved, float x, float y) {      // where the first glyph goes: moved = x, y from the text matrix
     struct text t = {0, 0}; struct draw *d = drawing(c); CGColorRef was = d ? CGContextGetFillColorAsColor(c) : 0, n; if (!was) return t;
     void *style = CGContextGetStyle(c); CGColorRef e = CGStyleGetType(style) == 1 ? engraved(CGStyleGetColor(style)) : 0; float o[4], g[4], v[4];
-    BOOL white = dk_parts(was, v) && fminf(v[0], fminf(v[1], v[2])) > .9f && (d->web || (d->painted && d->was && dk_parts(d->was, o) && fminf(o[0], fminf(o[1], o[2])) > .8f && dk_parts(d->now, g)));     // white on what was light: only an edge drawn as a string of its own
+    BOOL white = dk_parts(was, v) && fminf(v[0], fminf(v[1], v[2])) > .9f && (d->web || g_edges || (d->painted && d->was && dk_parts(d->was, o) && fminf(o[0], fminf(o[1], o[2])) > .8f && dk_parts(d->now, g)));     // white on what was light: only an edge drawn as a string of its own
     n = white ? dk_rgb(0, 0, 0, v[3] * .8f) : dk_ink_on(was, 2); if ((n == was && !e) || (d->edge && CGColorEqualToColor(was, d->edge)) || !dark(d)) return t;
     if (!white && (d->painted || d->dark < 2) && (n = dk_ink(was)) == was && !e) return t;
-    CGPoint p = {x, y}; if (moved) p = through(CGContextGetTextMatrix(c), p); if (white && !d->web ? under(c, p, NO, g) < 5 : taken(d, p)) return t;
+    CGPoint p = {x, y}; if (moved) p = through(CGContextGetTextMatrix(c), p); if (white && g_edges ? under(c, p, NO, 0) > 4 : white && !d->web ? under(c, p, NO, g) < 5 : taken(d, p)) return t;
     if (n != was) { t.was = CGColorRetain(was); CGContextSetFillColorWithColor(c, n); }
     if (e) { float f[7]; memcpy(f, CGStyleGetData(style), sizeof f); f[2] += f[2] < 180 ? 180 : -180; void *s = CGStyleCreateShadowWithColor(f, e); t.style = CGStyleRetain(style); CGContextSetStyle(c, s); CGStyleRelease(s); }     // f[2] = direction in degrees
     return t;

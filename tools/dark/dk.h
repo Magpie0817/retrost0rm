@@ -84,6 +84,7 @@ UIColor *dk_edge(UIView *v, UIColor *c);                                // for c
 void dk_set_paper(UIView *web, int surface); int dk_paper(UIView *web);   // for web views: DK_DARK = its page has no backgrounds of its own, so the white gets dark while it is painted; anything else = the page stays as it is
 int dk_paper_surface(UIView *web, CGColorRef *was, CGColorRef *now);    // for SURFACE_BY lines of such web views
 void dk_sheet(BOOL on);                                                  // while on: light areas get dark that the app fills in pictures it makes
+void dk_white_edges(BOOL on);                                            // while on: white strings of the view being drawn are the light edges of engraved ones, drawn first and a point lower
 void dk_refresh(UIView *v);                                             // what v paints has changed: redraws the texts in and on it where the answer changed (dk_mark does this by itself)
 
 // ---- colours. All maps give the same result when applied twice; the colours returned live as long as an autoreleased object.
@@ -98,6 +99,8 @@ static inline UIColor *dk_ui(CGColorRef c) { return [objc_getClass("UIColor") co
 static inline UIColor *dk_map(CGColorRef (*map)(CGColorRef), UIColor *c) { CGColorRef o = [c CGColor], n = o ? map(o) : 0; return n == o ? c : dk_ui(n); }
 
 // ---- for the core only
+BOOL dk_wanted_now(void);                                               // what the switch in Settings says right now
+void dk_watch_switch(void);                                             // dk_switch.m
 int dk_draws_itself(UIView *v);                                         // 0 = no (or only a text or picture), 1 = in a drawRect: of a framework, 2 = of the app
 void dk_settle(UIView *v), dk_drawn(UIView *v, BOOL dark), dk_painted(UIView *v, int surface, CGColorRef was, CGColorRef now);      // v is about to be drawn; its text was drawn, as on a dark surface or not; what its drawRect: painted over its area
 

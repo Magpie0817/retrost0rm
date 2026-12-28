@@ -39,17 +39,21 @@ static const char *const g_never[] = {     // bundle ids that begin so: no bars 
     "com.apple.camera", "com.apple.purplebuddy", "com.apple.calculator", "com.apple.compass", "com.apple.stocks", "com.apple.weather", "com.apple.gamecenter", "com.apple.Shoebox", "com.apple.VoiceMemos", "com.apple.fieldtest",
     "com.apple.quicklook", "com.apple.TextInput", "com.apple.AdSheet" };
 
-static BOOL wanted(void) {
-#ifdef DK_BENCH
-    return YES;
-#endif
-    const char *me = _dyld_get_image_name(0); if (!me || !strstr(me, "/Applications/") || !strstr(me, ".app/")) return NO;
+BOOL dk_wanted_now(void) {
     int f = open(SETTINGS, O_RDONLY); if (f < 0) return NO;                                // read directly: CFPreferences looks inside the container of an App Store app
     static UInt8 b[32768]; ssize_t n = read(f, b, sizeof b); close(f); if (n <= 0) return NO;
     CFDataRef d = CFDataCreateWithBytesNoCopy(0, b, n, kCFAllocatorNull); CFPropertyListRef p = CFPropertyListCreateWithData(0, d, kCFPropertyListImmutable, 0, 0); CFRelease(d);
     CFTypeRef v = p && CFGetTypeID(p) == CFDictionaryGetTypeID() ? CFDictionaryGetValue(p, CFSTR("darkMode")) : 0; int i = 0; if (v && CFGetTypeID(v) == CFNumberGetTypeID()) CFNumberGetValue(v, kCFNumberIntType, &i);
     BOOL yes = v == kCFBooleanTrue || i; if (p) CFRelease(p);
-    if (!yes) return NO;
+    return yes;
+}
+static BOOL wanted(void) {
+#ifdef DK_BENCH
+    return YES;
+#endif
+    const char *me = _dyld_get_image_name(0); if (!me) return NO;
+    if (strstr(me, "/SpringBoard.app/")) { dk_watch_switch(); return NO; }
+    if (!strstr(me, "/Applications/") || !strstr(me, ".app/") || !dk_wanted_now()) return NO;
     CFStringRef id = CFBundleGetIdentifier(CFBundleGetMainBundle()); char s[200];
     if (!id || !CFStringGetCString(id, s, sizeof s, kCFStringEncodingUTF8)) return YES;
     for (unsigned i = 0; i < sizeof g_never / sizeof *g_never; i++) if (!strncmp(s, g_never[i], strlen(g_never[i]))) return NO;

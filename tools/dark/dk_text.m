@@ -1,0 +1,155 @@
+// dk_text.m : text and drawings. All text of iOS 6 (labels, strings, attributed strings, CoreText) ends in a few CoreGraphics functions that draw glyphs,
+// called only by CoreText, UIFoundation and WebCore. There the colour is changed, if the view being drawn lies on something that the library
+// made dark. So no text colour anywhere has to be replaced, and highlighted (white) text stays white by itself.
+#include "dk.h"
+#include <pthread.h>
+#include <stdint.h>
+#include <string.h>
+#include <math.h>
+
+extern void *UIGraphicsGetCurrentContext(void);
+extern CGColorRef CGContextGetFillColorAsColor(CGContextRef), CGContextGetStrokeColorAsColor(CGContextRef), CGColorRetain(CGColorRef); extern void CGContextSetFillColorWithColor(CGContextRef, CGColorRef), CGContextSetStrokeColorWithColor(CGContextRef, CGColorRef), CGColorRelease(CGColorRef);
+extern int CGContextGetType(CGContextRef); extern void *CGBitmapContextGetData(CGContextRef); extern size_t CGBitmapContextGetWidth(CGContextRef), CGBitmapContextGetHeight(CGContextRef), CGBitmapContextGetBytesPerRow(CGContextRef), CGBitmapContextGetBitsPerPixel(CGContextRef); extern int CGBitmapContextGetAlphaInfo(CGContextRef);
+extern void CGContextSaveGState(CGContextRef), CGContextRestoreGState(CGContextRef); extern CGRect CGContextGetClipBoundingBox(CGContextRef);
+extern CGAffineTransform CGContextGetCTM(CGContextRef), CGContextGetTextMatrix(CGContextRef); extern CGRect CGContextGetPathBoundingBox(CGContextRef); extern float CGColorGetAlpha(CGColorRef); extern bool CGColorEqualToColor(CGColorRef, CGColorRef);
+@interface UILabel : UIView - (UIColor *)textColor; - (UIColor *)shadowColor; - (CGSize)shadowOffset; @end
+@interface UIBezierPath : NSObject - (CGRect)bounds; @end
+
+struct draw { UIView *view; CGContextRef ctx; char web, asked, dark, own, painted, paints, turned, paper; CGColorRef was, now, edge; };     // the view being drawn on this thread
+static pthread_key_t g_key;
+START { pthread_key_create(&g_key, 0); }
+
+static struct draw *drawing(CGContextRef c) { struct draw *d = pthread_getspecific(g_key); return d && d->ctx == c ? d : 0; }
+static BOOL dark(struct draw *d) { if (d->painted || d->paints) return d->painted; if (!d->asked) { d->asked = 1; d->dark = dk_on_dark(d->view); } return d->dark; }
+static CGPoint through(CGAffineTransform m, CGPoint p) { return (CGPoint){m.a * p.x + m.c * p.y + m.tx, m.b * p.x + m.d * p.y + m.ty}; }
+static uint32_t pixel(CGContextRef c, CGPoint p, int dx, int dy) {      // already drawn, dx and dy pixels right of and below p, alpha in the top byte; 0 = nothing there
+    const uint32_t *px = CGContextGetType(c) == 4 && CGBitmapContextGetBitsPerPixel(c) == 32 ? CGBitmapContextGetData(c) : 0; if (!px) return 0;
+    int h = (int)CGBitmapContextGetHeight(c), k = CGBitmapContextGetAlphaInfo(c); p = through(CGContextGetCTM(c), p); int x = (int)p.x + dx, y = h - 1 - (int)p.y + dy; if (x < 0 || y < 0 || x >= (int)CGBitmapContextGetWidth(c) || y >= h) return 0;
+    uint32_t q = px[y * (CGBitmapContextGetBytesPerRow(c) / 4) + x]; if (k == 0 || k > 4) q = q << 8 ? q | 255u << 24 : 0; return q >> 31 ? q : 0;      // without alpha (an "opaque" label with a clear background): black = nothing
+}
+static BOOL light(uint32_t q) { return q && ((q >> 16 & 255) * 77 + (q >> 8 & 255) * 150 + (q & 255) * 29) >> 8 > q >> 25; }
+static int under(CGContextRef c, CGPoint p, BOOL bright, const float *ground) {   // of nine pixels around p: how many are painted, are light, or have just the colour of the ground
+    int n = 0; for (int i = 0; i < 9; i++) {
+        uint32_t q = pixel(c, p, i % 3 * 6 - 3, 3 - i / 3 * 7); BOOL same = q != 0; for (int j = 0; ground && same && j < 3; j++) same = fabsf((q >> (16 - 8 * j) & 255) - ground[j] * 255) < 4;
+        n += bright ? light(q) : same;
+    }
+    return n;
+}
+static BOOL opaque(UIView *v) { CGColorRef c = [v _backgroundCGColor]; return c && CGColorGetAlpha(c) >= .4f; }
+static BOOL taken(struct draw *d, CGPoint p) { return under(d->ctx, p, d->painted || opaque(d->view), 0) > 4; }       // has this drawing put something of its own there? (only light things count on a ground that was made dark)
+static int painted(struct draw *d) {                    // what a drawRect: has put over the area of its view
+    CGRect b = [d->view bounds]; int any = 0, bright = 0; if (CGContextGetType(d->ctx) != 4 || CGBitmapContextGetWidth(d->ctx) > b.size.width * [[d->view layer] contentsScale] + 32) return d->paints ? d->paints : DK_NONE;     // not the view's own bitmap
+    for (int i = 0; i < 16; i++) { uint32_t q = pixel(d->ctx, (CGPoint){b.origin.x + b.size.width * (i % 4 * 2 + 1) / 8, b.origin.y + b.size.height * (i / 4 * 2 + 1) / 8}, 0, 0); any += q != 0; bright += light(q); }
+    if (bright > 8) return DK_KEEP; if (d->paints) return d->paints;
+    return any > 8 && !opaque(d->view) ? DK_KEEP : DK_NONE;
+}
+
+// ---- web views that show a page without backgrounds of its own: their white gets dark while it is painted. The page itself isn't changed, so copies and prints of it stay as they were.
+static char k_paper;
+void dk_set_paper(UIView *v, int surface) { objc_setAssociatedObject(v, &k_paper, (id)(intptr_t)surface, OBJC_ASSOCIATION_ASSIGN); }
+int dk_paper(UIView *v) { return (int)(intptr_t)objc_getAssociatedObject(v, &k_paper); }
+int dk_paper_surface(UIView *v, CGColorRef *was, CGColorRef *now) { if (dk_paper(v) != DK_DARK) return DK_LEAVE; *was = dk_rgb(255, 255, 255, 1); *now = dk_back(*was); return DK_DARK; }
+
+// ---- which view is being drawn
+enum { LAYER, TEXT, WEB };
+static void draw(UIView *v, CGContextRef c, void (*go)(id, SEL, CGContextRef), id layer, SEL s, int kind) {
+    struct draw d = {v, c, kind == WEB}; d.paper = kind == WEB && dk_paper(v) == DK_DARK; void *up = pthread_getspecific(g_key); BOOL main = pthread_main_np(); int draws = kind ? 0 : dk_draws_itself(v); if (draws && dk_left_alone(v)) draws = 0; d.own = draws == 2;
+    if (main) dk_settle(v); pthread_setspecific(g_key, &d); go(layer, s, c); pthread_setspecific(g_key, up);
+    if (d.asked && kind != TEXT) dk_drawn(v, d.dark);
+    if (draws && main) dk_painted(v, painted(&d), d.was, d.now);      // counts for the labels on it
+    if (d.was) CGColorRelease(d.was); if (d.now) CGColorRelease(d.now);
+}
+HOOK(void, layer, "CALayer", "drawInContext:", "v@:^{CGContext}", CGContextRef c) {
+    id v = [self delegate]; if ([v isKindOfClass:objc_getClass("UIView")]) draw(v, c, old_layer, self, _cmd, LAYER); else old_layer(self, _cmd, c);
+}
+static UIView *view_of(CALayer *l) { for (; l; l = [l superlayer]) if ([[l delegate] isKindOfClass:objc_getClass("UIView")]) return [l delegate]; return 0; }
+HOOK(void, textlayer, "CATextLayer", "drawInContext:", "v@:^{CGContext}", CGContextRef c) { UIView *v = view_of(self); if (v) draw(v, c, old_textlayer, self, _cmd, TEXT); else old_textlayer(self, _cmd, c); }
+HOOK(void, tile, "TileLayer", "drawInContext:", "v@:^{CGContext}", CGContextRef c) {      // WebKit's, for web pages, but also for text views and fields being edited
+    UIView *v = view_of(self); if (v && dk_surface(v) != DK_LEAVE) draw(v, c, old_tile, self, _cmd, WEB); else old_tile(self, _cmd, c);
+}
+
+// ---- glyphs, and engraving: a light edge below dark letters becomes a dark edge above light ones
+extern void *CGContextGetStyle(CGContextRef), *CGStyleRetain(void *), *CGStyleCreateShadowWithColor(const float *, CGColorRef); extern void CGContextSetStyle(CGContextRef, void *), CGStyleRelease(void *); extern int CGStyleGetType(void *); extern CGColorRef CGStyleGetColor(void *); extern const float *CGStyleGetData(void *);
+static CGColorRef engraved(CGColorRef c) { CGColorRef w = c ? dk_line(c) : c; return w == c ? 0 : dk_rgb(0, 0, 0, CGColorGetAlpha(c) * .8f); }
+struct text { CGColorRef was; void *style; };           // what to put back
+static BOOL g_edges; void dk_white_edges(BOOL on) { g_edges = on; }
+static struct text start_text(CGContextRef c, BOOL moved, float x, float y) {      // where the first glyph goes: moved = x, y from the text matrix
+    struct text t = {0, 0}; struct draw *d = drawing(c); CGColorRef was = d ? CGContextGetFillColorAsColor(c) : 0, n; if (!was) return t;
+    void *style = CGContextGetStyle(c); CGColorRef e = CGStyleGetType(style) == 1 ? engraved(CGStyleGetColor(style)) : 0; float o[4], g[4], v[4];
+    BOOL white = dk_parts(was, v) && fminf(v[0], fminf(v[1], v[2])) > .9f && (d->web || g_edges || (d->painted && d->was && dk_parts(d->was, o) && fminf(o[0], fminf(o[1], o[2])) > .8f && dk_parts(d->now, g)));     // white on what was light: only an edge drawn as a string of its own
+    n = white ? dk_rgb(0, 0, 0, v[3] * .8f) : dk_ink_on(was, 2); if ((n == was && !e) || (d->edge && CGColorEqualToColor(was, d->edge)) || !dark(d)) return t;
+    if (!white && (d->painted || d->dark < 2) && (n = dk_ink(was)) == was && !e) return t;
+    CGPoint p = {x, y}; if (moved) p = through(CGContextGetTextMatrix(c), p); if (white && g_edges ? under(c, p, NO, 0) > 4 : white && !d->web ? under(c, p, NO, g) < 5 : taken(d, p)) return t;
+    if (n != was) { t.was = CGColorRetain(was); CGContextSetFillColorWithColor(c, n); }
+    if (e) { float f[7]; memcpy(f, CGStyleGetData(style), sizeof f); f[2] += f[2] < 180 ? 180 : -180; void *s = CGStyleCreateShadowWithColor(f, e); t.style = CGStyleRetain(style); CGContextSetStyle(c, s); CGStyleRelease(s); }     // f[2] = direction in degrees
+    return t;
+}
+static void end_text(CGContextRef c, struct text t) { if (t.was) { CGContextSetFillColorWithColor(c, t.was); CGColorRelease(t.was); } if (t.style) { CGContextSetStyle(c, t.style); CGStyleRelease(t.style); } }
+SWAP(void, CGContextShowGlyphsWithAdvances, DK_TEXT | DK_APPS, CGContextRef c, const uint16_t *g, const CGSize *a, size_t n) { struct text t = start_text(c, YES, 0, 0); old_CGContextShowGlyphsWithAdvances(c, g, a, n); end_text(c, t); }
+SWAP(void, CGContextShowGlyphsAtPositions, DK_TEXT | DK_APPS, CGContextRef c, const uint16_t *g, const CGPoint *p, size_t n) { struct text t = {0, 0}; if (n) t = start_text(c, YES, p->x, p->y); old_CGContextShowGlyphsAtPositions(c, g, p, n); end_text(c, t); }
+SWAP(void, CGContextShowGlyphsAtPoint, DK_TEXT | DK_APPS, CGContextRef c, float x, float y, const uint16_t *g, size_t n) { struct text t = start_text(c, NO, x, y); old_CGContextShowGlyphsAtPoint(c, x, y, g, n); end_text(c, t); }
+SWAP(void, CGContextShowTextAtPoint, DK_TEXT | DK_APPS, CGContextRef c, float x, float y, const char *s, size_t n) { struct text t = start_text(c, NO, x, y); old_CGContextShowTextAtPoint(c, x, y, s, n); end_text(c, t); }
+
+UIColor *dk_edge(UIView *v, UIColor *c) {
+    struct draw *d = pthread_getspecific(g_key); CGColorRef o = [c CGColor], n = o && d && d->view == v && dark(d) ? engraved(o) : o; if (!o || !d || d->view != v || !dark(d)) return c;
+    d->edge = n ? n : o; return n ? dk_ui(n) : c;
+}
+HOOK(void, oldlabel, "UILabel", "_legacy_drawTextInRect:baselineCalculationOnly:", "v@:{CGRect}c", CGRect r, BOOL measure) {     // many labels do that
+    struct draw *d = pthread_getspecific(g_key); UIColor *e = d && d->view == self && !measure ? [self shadowColor] : 0;
+    if (e && !CGColorEqualToColor([e CGColor], [[self textColor] CGColor])) d->turned = dk_edge(self, e) != e;
+    old_oldlabel(self, _cmd, r, measure); if (e) { d->edge = 0; d->turned = 0; }
+}
+static CGColorRef turned(id v) { struct draw *d = pthread_getspecific(g_key); return d && d->view == v && d->turned ? d->edge : 0; }
+HOOK(UIColor *, edge, "UILabel", "shadowColor", "@@:") { CGColorRef e = turned(self); return e ? dk_ui(e) : old_edge(self, _cmd); }
+HOOK(CGSize, offset, "UILabel", "shadowOffset", "{CGSize}@:") { CGSize s = old_offset(self, _cmd); return turned(self) ? (CGSize){-s.width, -s.height} : s; }
+
+// ---- apps that draw a view themselves (drawRect:): their light ground gets dark; what they draw dark on it gets light
+static BOOL g_sheet; void dk_sheet(BOOL on) { g_sheet = on; }
+static CGColorRef start_own(CGContextRef c, CGRect r, BOOL stroke) {
+    struct draw *d = drawing(c); if (!d) {              // in a picture the app makes
+        CGColorRef o = g_sheet && !stroke && pthread_main_np() ? CGContextGetFillColorAsColor(c) : 0, m = o ? dk_back(o) : 0; if (m == o) return 0; CGColorRetain(o); CGContextSetFillColorWithColor(c, m); return o;
+    }
+    CGColorRef was = stroke ? CGContextGetStrokeColorAsColor(c) : CGContextGetFillColorAsColor(c), n = was; CGRect b = [d->view bounds]; float w = r.size.width, h = r.size.height, thin = w < h ? w : h; if (!was) return 0;
+    if (d->paper) {                                     // its ground; bullets like text; rules and borders, where greys turn around: a light one is meant to be faint
+        float v[4]; if (!stroke && thin > 3 && CGColorGetAlpha(was) > .9f && (n = dk_back(was)) != was) d->painted = 1;
+        else if (!d->painted) return 0;
+        else if (thin > 3 || !dk_parts(was, v) || fmaxf(v[0], fmaxf(v[1], v[2])) - fminf(v[0], fminf(v[1], v[2])) > .15f) n = dk_ink(was);
+        else { float y = 224 - 158 * v[1]; n = dk_rgb(y, y * 1.01f, y * 1.04f, v[3]); }
+    } else if (!d->own) { BOOL dot = d->web && w <= 12 && h <= 12; if ((thin > 3 && !dot) || (n = dk_ink(was)) == was || !dark(d)) return 0; }       // underlines and the like
+    else if (!stroke && thin > 2 && w * h >= b.size.width * b.size.height * .5f) {
+        n = dk_back(was); BOOL full = CGColorGetAlpha(was) >= .5f;
+        if (full) { d->painted = n != was; d->paints = n != was ? DK_DARK : DK_KEEP; if (d->was) CGColorRelease(d->was); if (d->now) CGColorRelease(d->now); d->was = CGColorRetain(was); d->now = CGColorRetain(n); }
+    } else if ((n = thin <= 1.5f && !stroke ? dk_line(was) : dk_shape(was)) != was && (!dark(d) || taken(d, (CGPoint){r.origin.x + w / 2, r.origin.y + h / 2}))) n = was;
+    if (n == was) return 0;
+    CGColorRetain(was); if (stroke) CGContextSetStrokeColorWithColor(c, n); else CGContextSetFillColorWithColor(c, n); return was;
+}
+static void end_own(CGContextRef c, CGColorRef was, BOOL stroke) { if (was) { if (stroke) CGContextSetStrokeColorWithColor(c, was); else CGContextSetFillColorWithColor(c, was); CGColorRelease(was); } }
+#define OWN(c, rect, stroke, call) CGContextRef x = c; CGColorRef o = start_own(x, rect, stroke); call; end_own(x, o, stroke)
+SWAP(void, UIRectFill, DK_APPS, CGRect r) { OWN(UIGraphicsGetCurrentContext(), r, NO, old_UIRectFill(r)); }
+SWAP(void, UIRectFillUsingBlendMode, DK_APPS, CGRect r, int m) { OWN(UIGraphicsGetCurrentContext(), r, NO, old_UIRectFillUsingBlendMode(r, m)); }
+SWAP(void, CGContextFillRect, DK_APPS | DK_TEXT, CGContextRef c, CGRect r) { OWN(c, r, NO, old_CGContextFillRect(c, r)); }
+SWAP(void, CGContextFillRects, DK_APPS | DK_TEXT, CGContextRef c, const CGRect *r, size_t n) { for (size_t i = 0; i < n; i++) new_CGContextFillRect(c, r[i]); }
+SWAP(void, CGContextFillEllipseInRect, DK_APPS | DK_TEXT, CGContextRef c, CGRect r) { OWN(c, r, NO, old_CGContextFillEllipseInRect(c, r)); }
+SWAP(void, CGContextStrokeEllipseInRect, DK_APPS | DK_TEXT, CGContextRef c, CGRect r) { OWN(c, r, YES, old_CGContextStrokeEllipseInRect(c, r)); }
+SWAP(void, CGContextStrokeRect, DK_APPS | DK_TEXT, CGContextRef c, CGRect r) { OWN(c, r, YES, old_CGContextStrokeRect(c, r)); }
+SWAP(void, CGContextStrokeRectWithWidth, DK_APPS | DK_TEXT, CGContextRef c, CGRect r, float w) { OWN(c, r, YES, old_CGContextStrokeRectWithWidth(c, r, w)); }
+SWAP(void, CGContextFillPath, DK_APPS | DK_TEXT, CGContextRef c) { OWN(c, CGContextGetPathBoundingBox(c), NO, old_CGContextFillPath(c)); }
+SWAP(void, CGContextEOFillPath, DK_APPS | DK_TEXT, CGContextRef c) { OWN(c, CGContextGetPathBoundingBox(c), NO, old_CGContextEOFillPath(c)); }
+SWAP(void, CGContextStrokePath, DK_APPS | DK_TEXT, CGContextRef c) { OWN(c, CGContextGetPathBoundingBox(c), YES, old_CGContextStrokePath(c)); }
+SWAP(void, CGContextStrokeLineSegments, DK_APPS | DK_TEXT, CGContextRef c, const CGPoint *p, size_t n) { OWN(c, dk_rect(p->x, p->y, 0, 0), YES, old_CGContextStrokeLineSegments(c, p, n)); }
+SWAP(void, CGContextDrawPath, DK_APPS | DK_TEXT, CGContextRef c, int mode) {
+    CGRect r = CGContextGetPathBoundingBox(c); CGColorRef f = mode != 2 ? start_own(c, r, NO) : 0, s = mode > 1 ? start_own(c, r, YES) : 0; old_CGContextDrawPath(c, mode); end_own(c, f, NO); end_own(c, s, YES);
+}
+HOOK(void, fill, "UIBezierPath", "fill", "v@:") { OWN(UIGraphicsGetCurrentContext(), [self bounds], NO, old_fill(self, _cmd)); }
+HOOK(void, stroke, "UIBezierPath", "stroke", "v@:") { OWN(UIGraphicsGetCurrentContext(), [self bounds], YES, old_stroke(self, _cmd)); }
+HOOK(void, fillmode, "UIBezierPath", "fillWithBlendMode:alpha:", "v@:if", int m, float a) { OWN(UIGraphicsGetCurrentContext(), [self bounds], NO, old_fillmode(self, _cmd, m, a)); }
+HOOK(void, strokemode, "UIBezierPath", "strokeWithBlendMode:alpha:", "v@:if", int m, float a) { OWN(UIGraphicsGetCurrentContext(), [self bounds], YES, old_strokemode(self, _cmd, m, a)); }
+HOOK(void, icon, "UIImage", "drawInRect:blendMode:alpha:", "v@:{CGRect}if", CGRect r, int m, float a) {
+    struct draw *d = pthread_getspecific(g_key); UIImage *i = d && d->own && d->ctx == UIGraphicsGetCurrentContext() ? dk_glyph((UIImage *)self) : (UIImage *)self;
+    if (i != self && (!dark(d) || taken(d, (CGPoint){r.origin.x + r.size.width / 2, r.origin.y + r.size.height / 2}))) i = (UIImage *)self;
+    old_icon(i, _cmd, r, m, a);
+}
+SWAP(void, CGContextDrawPDFPage, DK_APPS, CGContextRef c, void *page) {      // draws dark on the paper it finds: that has to be the app's again
+    struct draw *d = drawing(c); if (d && d->painted) { CGContextSaveGState(c); CGContextSetFillColorWithColor(c, d->was); old_CGContextFillRect(c, CGContextGetClipBoundingBox(c)); CGContextRestoreGState(c); d->painted = 0; d->paints = DK_KEEP; }
+    old_CGContextDrawPDFPage(c, page);
+}

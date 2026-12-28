@@ -257,6 +257,7 @@ def patch_locationd(stage):
     return True
 
 def configure(inputs, stock, donor, release, ipsw, cellular=False, packages=None, brightness=False):
+    import roots
     import staging
     import tweaks
 
@@ -273,6 +274,7 @@ def configure(inputs, stock, donor, release, ipsw, cellular=False, packages=None
     patch_locationd(stage)
     wifid = stage / "usr/sbin/wifid"
     wifid.write_bytes(d10_fixes.patch_wifid(wifid.read_bytes()))
+    print(f"Adding {roots.add(stage)} current root certificates...", flush=True)
     if cellular:
         from cellular import add_cellular
         print("Adding cellular support...", flush=True)

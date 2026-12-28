@@ -710,6 +710,11 @@ typedef struct H6Stream {
     uint32_t             frame_count;
 #ifdef SKEUSE_D10
     unsigned             pending_af;
+    uint32_t             pending_window; /* New focus window: x, y, width, height; a byte each, 250 = all. */
+    unsigned             af_running, af_age; /* iOS 6 waits for a focus run: 1 asked for, 2 seen. */
+    struct {
+        int32_t focus_status, focus_stable, focus_position, focus_score, exposure_ready, iso, exposure_us, unused;
+    } report; /* What the camera said about the current frame. */
     unsigned             pending_torch;
     unsigned             torch_milli;
     unsigned             pending_still; /* 0 idle; 1 off; 2 on; 3 auto. */
@@ -1095,6 +1100,77 @@ static void choose_isp_preset(uint32_t ch, uint32_t out_w, uint32_t out_h, H6ISP
 
 #endif
 
+#ifdef SKEUSE_D10
+#define H6_REAR_FNUMBER 1.8
+#define H6_FRONT_FNUMBER 2.2
+#define H6_REAR_FOCAL 3.99
+#define H6_FRONT_FOCAL 2.87
+/* A tap: iOS 6 gives the spot in thousandths of its picture, which can be a wide part of the camera's 4:3 one. */
+static void d10_focus_window(H6Stream *st, CFTypeRef value) {
+    static const char *const names[] = {"hStart", "vStart", "width", "height"};
+    int32_t v[4] = {0};
+    if (!value || p_CFGetTypeID(value) != p_CFDictionaryGetTypeID())
+        return;
+    for (int i = 0; i < 4; i++) {
+        CFStringRef k = p_CFStringCreateWithCString(NULL, names[i], kCFStringEncodingUTF8);
+        CFTypeRef n = k ? p_CFDictionaryGetValue((CFDictionaryRef)value, k) : NULL;
+        if (n) cf_to_i32(n, &v[i]);
+        if (k) p_CFRelease(k);
+    }
+    for (int i = 0; i < 2 && st->out_w && st->out_h; i++) {
+        uint32_t kept = i ? 1000 * 4 * st->out_h / (3 * st->out_w) : 1000 * 3 * st->out_w / (4 * st->out_h);
+        if (kept < 1000) {
+            v[i] = (int32_t)(500 + (v[i] - 500) * (int32_t)kept / 1000);
+            v[i + 2] = v[i + 2] * (int32_t)kept / 1000;
+        }
+    }
+    uint32_t packed = 0;
+    for (int i = 0; i < 4; i++) {
+        int32_t start = i < 2 ? 0 : v[i - 2];
+        if (v[i] < 0) v[i] = 0;
+        if (v[i] > 1000 - start) v[i] = 1000 - start;
+        if (i >= 2 && v[i] < 4) return;
+        packed = packed << 8 | (uint32_t)v[i] / 4;
+    }
+    __atomic_store_n(&st->pending_window, packed, __ATOMIC_RELEASE);
+}
+/* iOS 6 decides from these when to focus again, so they must be the camera's real values. */
+static void d10_focus_metadata(H6Stream *st, CFMutableDictionaryRef m) {
+    CFStringRef limits = p_CFStringCreateWithCString(NULL, "AELimitsReached", kCFStringEncodingUTF8);
+    CFStringRef peaks = p_CFStringCreateWithCString(NULL, "FocusPeakSumArray", kCFStringEncodingUTF8);
+    bool front = st->channel != 0;
+    if (p_kFigCaptureStreamMetadata_AEStable)
+        dict_set_i32(m, *p_kFigCaptureStreamMetadata_AEStable, front || st->report.exposure_ready || st->frame_count > 45);
+    if (limits)
+        dict_set_i32(m, limits, 0);
+    if (p_kFigCaptureStreamMetadata_AFStatus)
+        dict_set_i32(m, *p_kFigCaptureStreamMetadata_AFStatus, front ? 4 : st->report.focus_status);
+    if (p_kFigCaptureStreamMetadata_AFStable)
+        dict_set_i32(m, *p_kFigCaptureStreamMetadata_AFStable, front || st->report.focus_stable);
+    if (!front && p_kFigCaptureStreamMetadata_CurrentFocusPosition && st->report.focus_position >= 0)
+        dict_set_i32(m, *p_kFigCaptureStreamMetadata_CurrentFocusPosition, st->report.focus_position);
+    CFMutableArrayRef list = front ? NULL : p_CFArrayCreateMutable(NULL, 1, p_kCFTypeArrayCallBacks);
+    int32_t score = st->report.focus_score;
+    CFNumberRef number = list ? p_CFNumberCreate(NULL, kCFNumberSInt32Type, &score) : NULL;
+    if (number && peaks) {
+        p_CFArrayAppendValue(list, number);
+        p_CFDictionarySetValue(m, peaks, list);
+    }
+    if (number) p_CFRelease(number);
+    if (list) p_CFRelease(list);
+    if (limits) p_CFRelease(limits);
+    if (peaks) p_CFRelease(peaks);
+    if (p_kFigCaptureStreamMetadata_ExposureTime)
+        dict_set_f64(m, *p_kFigCaptureStreamMetadata_ExposureTime, st->report.exposure_us > 0 ? st->report.exposure_us / 1e6 : 0.033);
+    if (p_kFigCaptureStreamMetadata_ISOSpeedRating)
+        dict_set_i32(m, *p_kFigCaptureStreamMetadata_ISOSpeedRating, st->report.iso > 0 ? st->report.iso : 100);
+}
+#else
+#define H6_REAR_FNUMBER 2.2
+#define H6_FRONT_FNUMBER 2.4
+#define H6_REAR_FOCAL 4.15
+#define H6_FRONT_FOCAL 2.15
+#endif
 static CFMutableDictionaryRef build_frame_metadata(H6Stream *st) {
     CFMutableDictionaryRef m = dict_create();
     if (!m) return NULL;
@@ -1102,6 +1178,13 @@ static CFMutableDictionaryRef build_frame_metadata(H6Stream *st) {
     if (p_kFigCaptureStreamMetadata_SensorID)
         dict_set_i32(m, *p_kFigCaptureStreamMetadata_SensorID, reported_sid);
 
+#ifdef SKEUSE_D10
+    if (p_kFigCaptureStreamMetadata_AWBStable)
+        dict_set_i32(m, *p_kFigCaptureStreamMetadata_AWBStable, 1);
+    if (p_kFigCaptureStreamMetadata_FullyExposed)
+        dict_set_i32(m, *p_kFigCaptureStreamMetadata_FullyExposed, 1);
+    d10_focus_metadata(st, m);
+#else
     if (p_kFigCaptureStreamMetadata_AEStable)
         dict_set_i32(m, *p_kFigCaptureStreamMetadata_AEStable, 1);
     if (p_kFigCaptureStreamMetadata_AWBStable)
@@ -1122,10 +1205,11 @@ static CFMutableDictionaryRef build_frame_metadata(H6Stream *st) {
         dict_set_f64(m, *p_kFigCaptureStreamMetadata_ExposureTime, 0.033);
     if (p_kFigCaptureStreamMetadata_ISOSpeedRating)
         dict_set_i32(m, *p_kFigCaptureStreamMetadata_ISOSpeedRating, 100);
+#endif
     if (p_kFigCaptureStreamMetadata_Fnumber)
-        dict_set_f64(m, *p_kFigCaptureStreamMetadata_Fnumber, (st->channel == 0) ? 2.2 : 2.4);
+        dict_set_f64(m, *p_kFigCaptureStreamMetadata_Fnumber, (st->channel == 0) ? H6_REAR_FNUMBER : H6_FRONT_FNUMBER);
     if (p_kFigCaptureStreamMetadata_FocalLength)
-        dict_set_f64(m, *p_kFigCaptureStreamMetadata_FocalLength, (st->channel == 0) ? 4.15 : 2.15);
+        dict_set_f64(m, *p_kFigCaptureStreamMetadata_FocalLength, (st->channel == 0) ? H6_REAR_FOCAL : H6_FRONT_FOCAL);
     return m;
 }
 
@@ -2179,6 +2263,13 @@ static OSStatus h6_stream_set_property(CMBaseObjectRef obj, CFStringRef key, CFT
         return 0;
     }
 #endif
+#ifdef SKEUSE_D10
+    if (strcmp(kname, "AFWindowParams") == 0) {
+        if (!st->channel)
+            d10_focus_window(st, value);
+        return 0;
+    }
+#endif
     if (st->channel == 0 && st->dev && strcmp(kname, "AFWindowParams") == 0) {
         pthread_mutex_lock(&st->lock);
         st->focus_window_changed = true;
@@ -2188,8 +2279,11 @@ static OSStatus h6_stream_set_property(CMBaseObjectRef obj, CFStringRef key, CFT
 
     if (key_eq(key, p_kFigCaptureStreamProperty_AutoFocusNow)) {
 #ifdef SKEUSE_D10
-        if (!st->channel)
+        /* The camera needs about a second; pump() tells iOS 6 when it is done. */
+        if (!st->channel && st->running) {
             __atomic_store_n(&st->pending_af, 1, __ATOMIC_RELEASE);
+            return 0;
+        }
 #else
         if (st->channel == 0 && st->dev) {
             pthread_mutex_lock(&st->lock);

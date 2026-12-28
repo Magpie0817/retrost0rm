@@ -52,6 +52,83 @@ static int set_torch(Base *base, P rear, float level) {
     return error;
 }
 
+/* What the camera reports with a frame; HDISP.mediacapture passes it on to iOS 6's focus logic. */
+typedef struct {
+    int32_t focus_status, focus_stable, focus_position, focus_score, exposure_ready, iso, exposure_us, unused;
+} Report;
+static int64_t number(P dict, const char *name, int64_t missing) {
+    P (*get)(P, P) = dlsym(RTLD_DEFAULT, "CFDictionaryGetValue");
+    P (*string)(P, const char *, unsigned) = dlsym(RTLD_DEFAULT, "CFStringCreateWithCString");
+    unsigned long (*type)(P) = dlsym(RTLD_DEFAULT, "CFGetTypeID");
+    unsigned long (*number_type)(void) = dlsym(RTLD_DEFAULT, "CFNumberGetTypeID");
+    int (*value)(P, int, P) = dlsym(RTLD_DEFAULT, "CFNumberGetValue");
+    void (*release)(P) = dlsym(RTLD_DEFAULT, "CFRelease");
+    P key = string(0, name, 0x08000100), n = key ? get(dict, key) : 0;
+    double v = (double)missing;
+    if (n && type(n) == number_type())
+        value(n, 13, &v);
+    if (key)
+        release(key);
+    return (int64_t)(v * (name[0] == 'E' ? 1e6 : 1));
+}
+static void read_report(P frame, Report *r) {
+    P *key = dlsym(RTLD_DEFAULT, "kFigCaptureSampleBufferAttachmentKey_MetadataDictionary");
+    P (*attachment)(P, P, unsigned *) = dlsym(RTLD_DEFAULT, "CMGetAttachment");
+    P d = key && *key && attachment ? attachment(frame, *key, 0) : 0;
+    if (!d)
+        return;
+    Report old = *r;
+    /* iOS 6 calculates with 32 bits and expects smaller sharpness values. */
+    int64_t score = number(d, "AverageFocusScore", 0) >> 6;
+    r->focus_status = (int32_t)number(d, "AFStatus", 4);
+    r->focus_stable = (int32_t)number(d, "AFStable", 1);
+    r->focus_position = (int32_t)number(d, "CurrentFocusPosition", -1);
+    r->focus_score = (int32_t)(score > 50000000 ? 50000000 : score);
+    r->exposure_ready = number(d, "AEStable", 1) || number(d, "AELimitsReached", 0);
+    r->iso = (int32_t)number(d, "ISOSpeedRating", 0);
+    r->exposure_us = (int32_t)number(d, "ExposureTime", 0);
+    /* Of a scan's skipped frames the sharpest one counts. */
+    if (r->unused && old.focus_status == 2 && r->focus_status == 2 && old.focus_stable &&
+        (!r->focus_stable || old.focus_score > r->focus_score)) {
+        r->focus_stable = 1;
+        r->focus_position = old.focus_position;
+        r->focus_score = old.focus_score;
+    }
+    r->unused = 1;
+}
+/* Focus on one part of the picture, given in thousandths: x, y and width, height. */
+static int set_window(Base *base, P rear, const uint32_t req[3]) {
+    const char *names[] = {"kFigCapturePropertyValue_hStart", "kFigCapturePropertyValue_vStart",
+                           "kFigCapturePropertyValue_width", "kFigCapturePropertyValue_height",
+                           "kFigCapturePropertyValue_weight"};
+    int v[] = {req[1] >> 16, req[1] & 0xffff, req[2] >> 16, req[2] & 0xffff, 1};
+    P (*create)(P, long, P, P) = dlsym(RTLD_DEFAULT, "CFDictionaryCreateMutable");
+    void (*put)(P, P, P) = dlsym(RTLD_DEFAULT, "CFDictionarySetValue");
+    P (*num)(P, int, P) = dlsym(RTLD_DEFAULT, "CFNumberCreate");
+    void (*release)(P) = dlsym(RTLD_DEFAULT, "CFRelease");
+    P *key = dlsym(RTLD_DEFAULT, "kFigCaptureStreamProperty_AFWindowParams");
+    P d = create(0, 0, dlsym(RTLD_DEFAULT, "kCFTypeDictionaryKeyCallBacks"),
+                 dlsym(RTLD_DEFAULT, "kCFTypeDictionaryValueCallBacks"));
+    if (!d || !key || !*key || v[0] + v[2] > 1000 || v[1] + v[3] > 1000 || !v[2] || !v[3])
+        return -1;
+    int error = 0;
+    for (int i = 0; i < 5 && !error; i++) {
+        P *k = dlsym(RTLD_DEFAULT, names[i]), n = num(0, 3, &v[i]);
+        if (k && *k && n)
+            put(d, *k, n);
+        else
+            error = -1;
+        if (n)
+            release(n);
+    }
+    if (!error)
+        error = base->set(rear, *key, d);
+    release(d);
+    if (error)
+        fprintf(stderr, "H9 focus window failed (%d)\n", error);
+    return error;
+}
+
 static int read_request(long (*read)(int, void *, long), uint32_t req[3]) {
     unsigned char *p = (unsigned char *)req;
     long left = 3 * sizeof(*req);
@@ -98,8 +175,9 @@ static int serve(P queue, int pipefd, P rear, Base *base) {
     FN(P, malloc, (long));
     FN(void, free, (P));
     unsigned char *out = malloc(1920 * 1440 * 4);
-    /* SNEL preview, SNEM focus, SNEF flash, SNEA auto-flash, SNET torch. */
+    /* SNEL preview, SNEM focus, SNEW focus window, SNEF flash, SNEA auto-flash, SNET torch. */
     uint32_t req[3] = {0};
+    Report report = {4, 1, -1, 0, 1, 0, 0, 0};
     int served = 0, failed = 0;
     float torch = 0.0f;
     int last_luma = 128;
@@ -112,6 +190,13 @@ static int serve(P queue, int pipefd, P rear, Base *base) {
                 failed = 1;
                 break;
             }
+            if (!write_data(write, pipefd, req, sizeof req))
+                break;
+            continue;
+        }
+        if (req[0] == 0x534e4557) {
+            if (rear)
+                set_window(base, rear, req);
             if (!write_data(write, pipefd, req, sizeof req))
                 break;
             continue;
@@ -150,12 +235,15 @@ static int serve(P queue, int pipefd, P rear, Base *base) {
                 failed = 1;
             break;
         }
+        report.unused = 0;
+        read_report(sb, &report);
         for (int drain = 0; drain < 4; drain++) {
             P more = CMBufferQueueDequeueAndRetain(queue);
             if (!more)
                 break;
             CFRelease(sb);
             sb = more;
+            read_report(sb, &report);
         }
         if (fire_flash && set_torch(base, rear, torch)) {
             CFRelease(sb);
@@ -214,6 +302,7 @@ static int serve(P queue, int pipefd, P rear, Base *base) {
         CFRelease(sb);
         uint32_t header[3] = {req[0], ow, oh};
         if (!write_data(write, pipefd, header, sizeof header) ||
+            !write_data(write, pipefd, &report, sizeof report) ||
             !write_data(write, pipefd, out, 4 * ow * oh))
             break;
         served++;

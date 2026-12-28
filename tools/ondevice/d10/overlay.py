@@ -4,6 +4,7 @@ import io
 import os
 from pathlib import Path
 import plistlib
+import struct
 import subprocess
 import sys
 import tarfile
@@ -13,6 +14,7 @@ HERE = Path(__file__).resolve().parent
 DATA = "private/var/db/skeuse-d10-camera"
 CACHE = "System/Library/Caches/com.apple.dyld/dyld_shared_cache_armv7s"
 AUDIO = "Library/Audio/Plug-Ins/HAL/VirtualAudio.plugin/VirtualAudio"
+SPEECH = "Library/Audio/Tunings/N69/VAD/N41_bottom_mic_voice_recognition.austrip"
 MEDIA = "System/Library/LaunchDaemons/com.apple.mediaserverd.plist"
 ISP = "System/Library/PrivateFrameworks/H9ISPServices.framework"
 CELLULAR = "466c3a2b3c6c82ddb9cdde9501fccbc713179c63c3b242cc41eb820ec1897583"
@@ -47,9 +49,26 @@ def audio_plugin(path):
         (0x1810D6, bytes.fromhex("00f063b8")),
         (0x1811CA, bytes.fromhex("0121")),
         (0x1811D0, bytes.fromhex("e5f6faf8")),
+        # Recording without playback (Voice Memos, Siri): the "Codec" device, not "Voice", which has no
+        # input sources on this phone, and without the iPhone 5's audio path setup.
+        (0x184520, bytes.fromhex("2e")),
+        (0x1846F4, bytes.fromhex("00bf00bf")),
+        # Speech recognition: no two-microphone beam, it is tuned to where the iPhone 5 has its microphones.
+        (0x0756D8, bytes.fromhex("01207047")),
     ):
         data[offset:offset + len(value)] = value
     return data
+
+def speech_tuning(path):
+    """The iPhone 5 amplifies speech in its audio chip. Here that is up to the tuning's equalizer: 24 dB."""
+    strip = plistlib.loads(path.read_bytes())
+    preset = strip["strips"][0]["effects"][0]["aupreset"]
+    data = bytearray(preset["data"])
+    if struct.unpack_from(">If", data, 12) != (0, 0.0):
+        raise ValueError(f"unexpected tuning: {path}")
+    struct.pack_into(">f", data, 16, 24.0)
+    preset["data"] = bytes(data)
+    return plistlib.dumps(strip)
 
 def camera_cache(path):
     data = bytearray(path.read_bytes())
@@ -130,6 +149,7 @@ def build(stage, donor, output):
                 add(archive, f"{DATA}/{binary}", (tmp / binary).read_bytes(), 0o755)
             add(archive, "usr/lib/libSkeuseSpeaker.dylib", (tmp / "Gain").read_bytes(), 0o755)
             add(archive, AUDIO, (tmp / "VirtualAudio").read_bytes(), 0o755)
+            add(archive, SPEECH, speech_tuning(stage / SPEECH))
             plugin = "HDISP.mediacapture"
             add(archive, f"System/Library/MediaCapture/{plugin}", (tmp / plugin).read_bytes(), 0o755)
             add(archive, "Library/LaunchDaemons/com.skeuse.speakerlevel.plist", (HERE / "level.plist").read_bytes())

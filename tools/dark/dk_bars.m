@@ -63,7 +63,7 @@ static UIColor **tool_tint(id b) { static ptrdiff_t at; if (!at) { Ivar i = clas
 static BOOL plain_tool(UIToolbar *b) { BOOL o = NO; return ![b _currentCustomBackgroundRespectOversize:&o] && ![b _canDrawContent]; }
 struct dress { int on; UIColor *tint; };
 static struct dress dress(UIToolbar *b) {
-    unsigned short *f = tool_flags(b); UIColor **t = tool_tint(b); struct dress d = {0, 0}; if (!f || !t || !plain_tool(b)) return d;
+    unsigned short *f = tool_flags(b); UIColor **t = tool_tint(b); struct dress d = {0, 0}; if (!b || !f || !t || !plain_tool(b)) return d;      // Safari makes buttons without a bar
     d.on = 1 + !(*f & 3); d.tint = *t; *f |= !(*f & 3); *t = dk_map(low, *t); return d;
 }
 static void undress(UIToolbar *b, struct dress d) { if (d.on) *tool_tint(b) = d.tint; if (d.on == 2) *tool_flags(b) &= ~3; }

@@ -32,7 +32,15 @@ HOOK(id, page, "UITableViewBackgroundView", "initWithFrame:", "@@:{CGRect}", CGR
 }
 SURFACE("UITableViewBackgroundView", DK_DARK)
 
-// Plain tables: the strip of a section header, the grey selection, the letters at the edge, the scroll indicators.
+// Plain tables: lines below rows are views of their own (the core maps them); those below the last row are drawn here.
+@interface UITableViewCell : UIView - (id)_tableView; @end
+HOOK(void, lines, "_UITableViewSeparatorView", "drawRect:", "v@:{CGRect}", CGRect r) {
+    static Ivar cell, table, colour; if (!colour) { cell = class_getInstanceVariable(objc_getClass("_UITableViewSeparatorView"), "_tableCell"); table = class_getInstanceVariable(objc_getClass("_UITableViewSeparatorView"), "_table"); colour = class_getInstanceVariable(objc_getClass("UITableView"), "_separatorColor"); }
+    id c = cell ? object_getIvar(self, cell) : 0, t = c ? [c _tableView] : table ? object_getIvar(self, table) : 0; UIColor *was = t && colour ? object_getIvar(t, colour) : 0; BOOL dark = was && dk_on_dark(self);
+    if (dark) object_setIvar(t, colour, dk_map(dk_line, was)); old_lines(self, _cmd, r); if (dark) object_setIvar(t, colour, was); if (was) dk_drawn(self, dark);
+}
+
+// The strip of a section header, the grey selection, the letters at the edge, the scroll indicators.
 ART("UISectionListHeaderBackground.png", .38f, 1.5f) ART("UISectionListHeaderBackgroundOpaque.png", .38f, 1.5f) ART("UITableSelectionGray.png", .45f, 1.5f)
 ART_ON_DARK("UIScrollerIndicatorDefault.png", "UIScrollerIndicatorWhite.png")
 HOOK(void, letters, "UITableViewIndex", "drawRect:", "v@:{CGRect}", CGRect r) {      // some of them are pictures in the colour of the letters

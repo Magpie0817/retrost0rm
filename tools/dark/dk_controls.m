@@ -6,7 +6,11 @@ ART("UISegmentButton.png", .34f, 1.7f) ART("UISegmentDivider.png", .3f, 1.7f) AR
 ART("UIStepper.png", .34f, 1.7f) ART("UIStepperPressed.png", .26f, 1.7f) ART("UIStepperMiddle.png", .34f, 1.7f) ART("UIStepperMiddleLeftPressed.png", .3f, 1.7f) ART("UIStepperMiddleRightPressed.png", .3f, 1.7f)
 ART("UISliderWhite.png", .2f, 2.5f) ART("UISliderHandle.png", .7f, 1.3f) ART("UISliderHandleDown.png", .7f, 1.3f)
 ART("UIProgressBarOuter_Default.png", .2f, 2.5f)
-ART("UISwitchShapeMask.png", .2f, 2.5f) ART("UISwitchThumb.png", .7f, 1.3f) ART("UISwitchThumbPressed.png", .7f, 1.3f) ART_AS("UISwitchButtonOff.png", "UISwitchButtonWhiteOff.png")
+ART("UISwitchShapeMask.png", .2f, 2.5f) ART("UISwitchThumb.png", .7f, 1.3f) ART("UISwitchThumbPressed.png", .7f, 1.3f)
+HOOK(UIImage *, onoff, "_UISwitchInternalView", "_labelImage", "@@:") {      // UIKit writes a white OFF by itself if the app has given that side a dark colour
+    static ptrdiff_t at; if (!at) { Ivar i = class_getInstanceVariable(objc_getClass("_UISwitchInternalView"), "_tintColor"); if (!i) return old_onoff(self, _cmd); at = ivar_getOffset(i); }
+    UIColor **t = (UIColor **)((char *)self + at), *was = *t; if (!was) *t = dk_ui(dk_rgb(60, 62, 68, 1)); UIImage *i = old_onoff(self, _cmd); *t = was; return i;
+}
 ART_ON_DARK("UIButtonBarInfoDark.png", "UIButtonBarInfo.png")
 static void sign(uint32_t *px, int w, int h) {           // dark with a light edge below: light with a dark edge above
     for (int y = 0; y < h / 2; y++) for (int x = 0; x < w; x++) { uint32_t t = px[y * w + x]; px[y * w + x] = px[(h - 1 - y) * w + x]; px[(h - 1 - y) * w + x] = t; }

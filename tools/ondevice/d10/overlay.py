@@ -4,6 +4,7 @@ import io
 import os
 from pathlib import Path
 import plistlib
+import struct
 import subprocess
 import sys
 import tarfile
@@ -13,6 +14,7 @@ HERE = Path(__file__).resolve().parent
 DATA = "private/var/db/skeuse-d10-camera"
 CACHE = "System/Library/Caches/com.apple.dyld/dyld_shared_cache_armv7s"
 AUDIO = "Library/Audio/Plug-Ins/HAL/VirtualAudio.plugin/VirtualAudio"
+SPEECH = "Library/Audio/Tunings/N69/VAD/N41_bottom_mic_voice_recognition.austrip"
 MEDIA = "System/Library/LaunchDaemons/com.apple.mediaserverd.plist"
 ISP = "System/Library/PrivateFrameworks/H9ISPServices.framework"
 CELLULAR = "466c3a2b3c6c82ddb9cdde9501fccbc713179c63c3b242cc41eb820ec1897583"
@@ -47,9 +49,26 @@ def audio_plugin(path):
         (0x1810D6, bytes.fromhex("00f063b8")),
         (0x1811CA, bytes.fromhex("0121")),
         (0x1811D0, bytes.fromhex("e5f6faf8")),
+        # Recording without playback (Voice Memos, Siri): the "Codec" device, not "Voice", which has no
+        # input sources on this phone, and without the iPhone 5's audio path setup.
+        (0x184520, bytes.fromhex("2e")),
+        (0x1846F4, bytes.fromhex("00bf00bf")),
+        # Speech recognition: no two-microphone beam, it is tuned to where the iPhone 5 has its microphones.
+        (0x0756D8, bytes.fromhex("01207047")),
     ):
         data[offset:offset + len(value)] = value
     return data
+
+def speech_tuning(path):
+    """The iPhone 5 amplifies speech in its audio chip. Here that is up to the tuning's equalizer: 24 dB."""
+    strip = plistlib.loads(path.read_bytes())
+    preset = strip["strips"][0]["effects"][0]["aupreset"]
+    data = bytearray(preset["data"])
+    if struct.unpack_from(">If", data, 12) != (0, 0.0):
+        raise ValueError(f"unexpected tuning: {path}")
+    struct.pack_into(">f", data, 16, 24.0)
+    preset["data"] = bytes(data)
+    return plistlib.dumps(strip)
 
 def camera_cache(path):
     data = bytearray(path.read_bytes())
@@ -96,6 +115,22 @@ def hardware_files(archive, tmp, donor, stage):
                     if wav[:4] != b"RIFF" or wav[8:12] != b"WAVE" or len(wav) > 8192:
                         raise ValueError(f"bad waveform: {name}")
                     add(archive, f"{DATA}/ButtonHaptics/{name}", wav)
+    # The player in Haptic.c has the names. Each wave has a header of 44 bytes.
+    for shape in ("Micro", "Mini", "Full"):
+        for tone in (80, 100, 125, 150, 200, 230, 270, 300):
+            name = f"{shape}Tap_{tone:03d}Hz_Maggie_Ct_48kSPS.wav"
+            wav = (donor / "Library/Audio/Tunings/D10/Haptics" / name).read_bytes()
+            if wav[:4] != b"RIFF" or wav[36:40] != b"data" or len(wav) > 8192:
+                raise ValueError(f"bad waveform: {name}")
+            add(archive, f"{DATA}/Haptics/{name}", wav)
+    haptics, folder = HERE.parents[1] / "haptics", "Library/MobileSubstrate/DynamicLibraries"
+    subprocess.run(["bash", str(haptics / "build.sh")], cwd=tmp, check=True)
+    add(archive, f"{folder}/SkeuseHaptics.dylib", (tmp / "SkeuseHaptics.dylib").read_bytes(), 0o755)
+    add(archive, f"{folder}/SkeuseHaptics.plist", (haptics / "SkeuseHaptics.plist").read_bytes())
+    dark = HERE.parents[1] / "dark"
+    subprocess.run(["bash", str(dark / "build_dark.sh"), str((tmp / "SkeuseDark.dylib").resolve())], check=True)
+    add(archive, f"{folder}/SkeuseDark.dylib", (tmp / "SkeuseDark.dylib").read_bytes(), 0o755)
+    add(archive, f"{folder}/SkeuseDark.plist", (dark / "SkeuseDark.plist").read_bytes())
     add(archive, "usr/libexec/skeuse-heartbeat", (tmp / "heartbeat").read_bytes(), 0o755)
     add(archive, "usr/libexec/skeuse-watch-ui", (HERE / "watch-ui").read_bytes(), 0o755)
     add(archive, "usr/libexec/skeuse-recover-ui", (HERE / "recover-ui").read_bytes(), 0o755)
@@ -130,6 +165,7 @@ def build(stage, donor, output):
                 add(archive, f"{DATA}/{binary}", (tmp / binary).read_bytes(), 0o755)
             add(archive, "usr/lib/libSkeuseSpeaker.dylib", (tmp / "Gain").read_bytes(), 0o755)
             add(archive, AUDIO, (tmp / "VirtualAudio").read_bytes(), 0o755)
+            add(archive, SPEECH, speech_tuning(stage / SPEECH))
             plugin = "HDISP.mediacapture"
             add(archive, f"System/Library/MediaCapture/{plugin}", (tmp / plugin).read_bytes(), 0o755)
             add(archive, "Library/LaunchDaemons/com.skeuse.speakerlevel.plist", (HERE / "level.plist").read_bytes())

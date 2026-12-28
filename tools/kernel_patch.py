@@ -482,6 +482,58 @@ def apply_d10(k: K):
     }, "mmap_fourk_misphase_cave")
     k.patch(0xfffffff0073d9d14, bl(0xfffffff0073d9d14, VM_MAP_ENTER), bl(0xfffffff0073d9d14, c_mmap_b), "mmap_fourk_hook")
 
+    # iOS 6's files are laid out for 4K pages, so nearly every library is mapped through
+    # vm_map_enter_fourk, which never lets go of what it creates. Without the following,
+    # every program that starts leaves about 16 kernel objects behind for good, until the
+    # kernel runs out after some ten thousand starts and begins to kill services.
+    VM_OBJECT_DEALLOCATE = 0xfffffff00717e5ec
+    FOURK_CREATE = 0xfffffff0071bfad8
+    FOURK_MAP = 0xfffffff0071bf704
+    FOURK_DEALLOCATE = 0xfffffff0071bec68
+
+    # The copy object already comes with the one reference its map entry needs: no second one.
+    k.patch(0xfffffff00716c774, 0xb4000175, 0xaa1503e8, "fourk_copy_ref")
+    k.patch(0xfffffff00716c778, 0xaa1503e0, 0x1400000a, "fourk_copy_ref_skip")
+
+    # Mark the new pager as mapped and hand the creator's reference back, as the kernel does
+    # for its other pagers. Then the pager ends with the last mapping.
+    c_fourk_new = tx_cave.put_asm("""
+        stp  x19, x30, [sp, #-16]!
+        .inst CREATE
+        mov  x19, x0
+        cbz  x0, 1f
+        .inst MAP
+        mov  x0, x19
+        .inst RELEASE
+    1:
+        mov  x0, x19
+        ldp  x19, x30, [sp], #16
+        ret
+    """, {
+        "CREATE":  lambda pc: bl(pc, FOURK_CREATE),
+        "MAP":     lambda pc: bl(pc, FOURK_MAP),
+        "RELEASE": lambda pc: bl(pc, FOURK_DEALLOCATE),
+    }, "fourk_new_cave")
+    k.patch(0xfffffff00716c6e8, bl(0xfffffff00716c6e8, FOURK_CREATE), bl(0xfffffff00716c6e8, c_fourk_new), "fourk_new_hook")
+
+    # The pager takes its own references to the file, so the caller's is left over on success.
+    c_fourk_done = tx_cave.put_asm("""
+        cbnz w27, 1f
+        cbz  x24, 1f
+        mov  x0, x24
+        .inst RELEASE
+    1:
+        mov  x0, x27
+        .inst BACK
+    """, {
+        "RELEASE": lambda pc: bl(pc, VM_OBJECT_DEALLOCATE),
+        "BACK":    lambda pc: b(pc, 0xfffffff00716caa0),
+    }, "fourk_done_cave")
+    k.patch(0xfffffff00716ca9c, 0xaa1b03e0, b(0xfffffff00716ca9c, c_fourk_done), "fourk_done_hook")
+    # That spare reference also protected a page-in from a piece being replaced under it. Replacing
+    # one is rare, so the replaced piece's reference stays instead.
+    k.patch(0xfffffff00716ca00, 0x540000e3, 0x14000007, "fourk_replaced_ref")
+
     k.patch(0xfffffff0073f8bdc, 0xf9400a61, 0xd2800001, "gettimeofday_copyout")
     k.patch(0xfffffff0073f89c4, 0xf9400a68, 0xd2800008, "gettimeofday_earlyout")
     k.patch(0xfffffff00744aa50, 0xb9403127, 0x52800007, "bsdthread_register_tsd")

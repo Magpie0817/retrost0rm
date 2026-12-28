@@ -2,14 +2,21 @@
 
 **iOS 6.1.4 on the iPhone 7.** This guide takes you from a stock iPhone 7 to a working iOS 6, step by step. The script downloads Apple's original firmware and Skeuse's ready-made files, puts iOS 6 together on your own Mac, installs it and starts it.
 
-This is a fork of [epf78tv/retrora1n](https://github.com/epf78tv/retrora1n), which brought [Skeuse](https://github.com/KiwiOnGit/Skeuse) from the iPhone SE to the iPhone 7. The fork adds Skeuse's cellular support (by KiwiOnGit and erhoof), WPA2/WPA3 mixed Wi-Fi, a repaired Home button click with a setting for it, saving the phone's activation files, tweaks for today's services, and a brightness slider in the app switcher.
+This is a fork of [epf78tv/retrora1n](https://github.com/epf78tv/retrora1n), which brought [Skeuse](https://github.com/KiwiOnGit/Skeuse) from the iPhone SE to the iPhone 7. The fork adds:
+- Skeuse's cellular support (by KiwiOnGit and erhoof), working mobile data and APN settings
+- WPA2/WPA3 mixed Wi-Fi
+- taps from the Taptic Engine all over the system, vibration, and a repaired Home button click
+- a dark mode that keeps the look of iOS 6
+- a working microphone, and a camera that stops refocusing all the time
+- your iCloud Reminders, with the help of your Mac
+- saving the phone's activation files, tweaks for today's services, and a brightness slider in the app switcher
 
 > [!WARNING]
-> **Work in progress.** This is a first version of the guide, and [some parts](#what-works) don't work or haven't been tested yet. Steps 1 and 3 have never run on a real phone in their current form, and no build with the tweaks has been installed on one yet. Unless you want to help with testing, wait for the first release.
+> **Work in progress.** This is a first version of the guide, and [some parts](#what-works) don't work or haven't been tested yet. Steps 1 and 3 have never run on a real phone in their current form, and neither has the newest build: its parts were tested one by one on a running phone, the fix in the kernel only on a computer. Unless you want to help with testing, wait for the first release.
 >
 > Installing **erases the phone**. And iOS 6 only starts with help from your Mac: after every restart you have to [boot it](#4-boot) again.
 
-**Contents:** [What works](#what-works) · [What you need](#what-you-need) · [1. Save your activation files](#1-save-your-activation-files) · [2. Build](#2-build) · [3. Install](#3-install) · [4. Boot](#4-boot) · [5. Set up](#5-set-up) · [6. Cellular](#6-cellular-experimental) · [Everyday use](#everyday-use) · [Problems](#problems) · [Back to iOS 15](#back-to-ios-15)
+**Contents:** [What works](#what-works) · [What you need](#what-you-need) · [1. Save your activation files](#1-save-your-activation-files) · [2. Build](#2-build) · [3. Install](#3-install) · [4. Boot](#4-boot) · [5. Set up](#5-set-up) · [6. Cellular](#6-cellular-experimental) · [iCloud](#icloud) · [Everyday use](#everyday-use) · [Problems](#problems) · [Back to iOS 15](#back-to-ios-15)
 
 ## What works
 Tested on an iPhone 7 A1660 (`iPhone9,1`), unless it says otherwise. ✅ works, 🧪 needs more testing, ❌ doesn't work yet.
@@ -18,11 +25,18 @@ Tested on an iPhone 7 A1660 (`iPhone9,1`), unless it says otherwise. ✅ works, 
 |---|---|
 | ✅ Wi-Fi | WPA, WPA2 and WPA2/WPA3 mixed. Networks that only allow WPA3 can't be joined. |
 | ✅ Home button click | Three strengths, like on iOS 10. |
+| ✅ Haptics and vibration | Taps for switches, pickers, sliders, icons, the passcode and more. The phone vibrates again for calls and messages. |
+| ✅ Microphone | Recordings, video and Siri. In calls it hasn't been tested yet. |
 | ✅ App Store | Works without extra tweaks. |
 | 🧪 Signal and carrier name | Works on `iPhone9,1`. Not tested on `iPhone9,3`. |
-| 🧪 SMS and mobile data | Work with Skeuse on the iPhone SE. Not tested here yet. |
+| ✅ Mobile data | Works over LTE on `iPhone9,1`, also with your own APN. Not tested on `iPhone9,3`. |
+| 🧪 SMS | Works with Skeuse on the iPhone SE. Not tested here yet. |
 | 🧪 Calls (VoLTE) | The phone now registers with the carrier for calls and texts over LTE. No call has been tested yet, so sound may be missing. |
-| ❌ Siri | Being worked on. It stops because the phone's activation certificate is missing. Step 1 saves it, but Siri with it hasn't been tested yet. |
+| 🧪 Camera | No longer refocuses all the time. Only tested in a dark room so far. |
+| 🧪 Dark mode | Looks right in Settings, Messages, Mail, Safari, Phone, Contacts, Calendar, Notes, Reminders, Clock and Music. A few details are still light, and other apps may have more of them. |
+| 🧪 iCloud | See [iCloud](#icloud). |
+| 🧪 Long running times | Programs used to leave memory of the kernel behind, until iOS closed apps and services after some days of use. This is fixed now, but not yet tested on a phone. |
+| ❌ Siri and iMessage | Being worked on. They stop because the phone's activation certificate is missing. Step 1 saves it, but neither has been tested with it yet. |
 | ❌ Bluetooth headphones | [Reported](https://github.com/epf78tv/retrora1n/issues/9) to disconnect right after connecting. |
 
 ## What you need
@@ -46,7 +60,7 @@ The screen stays black. If the Apple logo or a cable shows up, try again. The sc
 If Finder offers to update or restore the phone during any of the steps, click **Cancel**. Restoring erases the phone.
 
 ## 1. Save your activation files
-**Do this before you install.** Siri and cellular need two files that Apple makes for your phone when it is activated: an activation certificate and a modem ticket. iOS 6 can't get them on its own, and installing erases them. Without them iOS 6 still runs, but Siri and cellular can't.
+**Do this before you install.** Siri, iMessage and cellular need two files that Apple makes for your phone when it is activated: an activation certificate and a modem ticket. iOS 6 can't get them on its own, and installing erases them. Without them iOS 6 still runs, but Siri, iMessage and cellular don't.
 
 > [!IMPORTANT]
 > **Everybody has to save their own files.** They are made for one single phone, so files from someone else are useless on yours. They also identify your phone, so never upload or share them.
@@ -118,16 +132,41 @@ This needs a build with cellular from step 2, and the files from step 1. Finish 
    ```sh
    /usr/libexec/skeuse-cellular enable
    ```
-   For mobile data, also run `/usr/libexec/skeuse-cellular data-enable`. Your carrier may charge for it.
+   For mobile data, also run `/usr/libexec/skeuse-cellular data-enable`. Your carrier may charge for it. To turn only mobile data off again, use `data-disable`.
 4. Turn the phone off with the slider and [boot](#4-boot) it again.
 
 `/usr/libexec/skeuse-cellular disable` turns everything off at the next boot.
 
 **APN:** some carriers, mostly resellers, need their own. Set it in **Settings > General > Cellular > Cellular Data Network**. It applies within a few seconds once mobile data is on. Leave the field empty to go back to your carrier's.
 
+## iCloud
+Sign in under **Settings > iCloud** with your Apple ID and password. If Apple sends you a six-digit code, sign in once more and type the code directly after the password, in the same field. This follows Apple's rules for old devices and hasn't been tested on this phone yet.
+
+| Service | On iOS 6 |
+|---|---|
+| Contacts, Calendar | Apple's servers still offer what iOS 6 needs. |
+| Mail | Works with the tweak iCloudMailFix, see [Tweaks](#tweaks). |
+| Reminders | iCloud stores them in a new format that iOS 6 can't read. Your Mac can pass them on, see below. |
+| Notes | Only notes that are kept in your mail account. iOS 6 can't read the new format. |
+| Messages | iMessage needs your phone's own activation certificate from [step 1](#1-save-your-activation-files). Not tested yet. Messages in iCloud came later than iOS 6 and can't work. |
+| Photo Stream, documents, backup | Switched off by Apple for iOS 6. |
+
+### Reminders from iCloud
+A small program on your Mac passes your reminders on to the iPhone, in both directions: lists, dates, repeats, places, priorities and notes. You need macOS 14 or newer, and the Mac has to use the same iCloud account.
+
+1. Double-click **reminders.command** in the project folder. Click **Allow** when the Mac asks about your reminders.
+2. On the iPhone, in the same Wi-Fi, open the address it shows in Safari.
+3. Type the six-digit code and tap **Install**. Your lists appear in the Reminders app.
+
+The iPhone syncs whenever it can reach the Mac, so leave the Mac on. Nothing goes through other servers. Subtasks, tags and attachments don't show up on the iPhone, and neither do reminders you completed more than 30 days ago. In **Settings > iCloud**, leave Reminders off, so that you don't get a second, empty list.
+
+To connect another iPhone or to remove it, double-click **reminders.command** again. This has been tested with sample data, but not with a real iCloud account yet.
+
 ## Everyday use
 - **Restarting:** turn the phone off with the slider, enter DFU mode and press **3**. Don't force it off if you can avoid it, because that can damage files, most of all right after installing something.
 - **Home button:** choose how strong the click feels in **Settings > General > Home Button**.
+- **Dark mode:** **Settings > Dark Mode**. It keeps the textures and the shine of iOS 6. Apps in the background are closed when you switch, so they start with the new look. Websites and the pictures in designed emails stay as they are.
+- **Haptics:** **Settings > Sounds**, at the end. *Keyboard Haptics* is off at first.
 - **More options** are in **Settings > Skeuse**.
 - **Keep the project folder.** `inputs` holds the files that start *your* phone, and your activation files. Without it you have to install again. To use a newer version of this project, move `inputs` into the new folder.
 
@@ -161,8 +200,7 @@ python3 build.py fix-var   # set up the phone's storage again, erases all data o
 
 ## Plans
 - Testing calls over VoLTE
-- Siri with the phone's own activation certificate
-- A dark mode that keeps the look of iOS 6
+- Siri and iMessage with the phone's own activation certificate
 - Turning cellular on without Terminal
 - Linux
 

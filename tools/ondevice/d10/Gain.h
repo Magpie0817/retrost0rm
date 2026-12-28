@@ -11,6 +11,18 @@ extern int CFStringGetCString(P, char *, long, U);
 extern void CFRelease(P);
 extern uint64_t mach_absolute_time(void);
 typedef struct {
+    U channels, bytes;
+    void *data;
+} Buffer;
+typedef struct {
+    U count;
+    Buffer b[1];
+} List;
+typedef struct {
+    double rate;
+    U format, flags, bpp, fpp, bpf, channels, bits, reserved;
+} Format;
+typedef struct {
     volatile U magic, tick, level, media, ring, updates, starts, ends;
     volatile U fmt, flags, bits, channels, callbacks, frames, applied, nonzero, changes;
     char uid[48];
@@ -18,7 +30,7 @@ typedef struct {
 } State;
 #define FLAG 0xd1070102u
 #define TARGET "/private/var/db/skeuse-d10-camera/speaker.state"
-static State *mapState(void) {
+__attribute__((unused)) static State *mapState(void) {
     int (*op)(const char *, int, ...) = dlsym(RTLD_DEFAULT, "open");
     P (*map)(P, unsigned, int, int, int, int64_t) = dlsym(RTLD_DEFAULT, "mmap");
     if (!op || !map)

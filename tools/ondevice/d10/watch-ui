@@ -12,9 +12,9 @@ while /bin/sleep 20; do
             [ "$misses" -ge 3 ] || continue
             armed=0
             misses=0
-            /bin/date
             /usr/libexec/skeuse-recover-ui --after-hang
             echo "Recovery status $?"
+            /bin/date
             /bin/sleep 600
             ;;
         *) misses=0 ;;

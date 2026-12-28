@@ -144,6 +144,8 @@ def profiles(stage, donor, cellular):
         "validValues": [1, 2, 3], "validTitles": ["1", "2", "3"], "PostNotification": "com.skeuse.homebtn",
         "staticTextMessage": "From light (1) to strong (3). Press the Home button to feel it."})
     general.write_bytes(plistlib.dumps(prefs, fmt=plistlib.FMT_BINARY))
+    haptic_switches(stage / "Applications/Preferences.app/Sounds.plist")
+    dark_switch(stage / "Applications/Preferences.app")
 
     bkd_job = {
         "Label": "com.skeuse.biometrickitd10",
@@ -176,6 +178,27 @@ def profiles(stage, donor, cellular):
     shutil.copytree(donor / "Library/Audio/Tunings/D10/ButtonHaptics", tunings / "ButtonHaptics")
     (stage / "Library/Audio/Tunings/D101").symlink_to("D10")
     replace_board(stage / (CACHE + "armv7s"), (0x0165CC5E, 0x017770E1))
+
+def haptic_switches(path):
+    """Settings > Sounds, at the end. The player in tools/ondevice/d10/Haptic.c reads them."""
+    prefs = plistlib.loads(path.read_bytes())
+    prefs["items"].append({"cell": "PSGroupCell", "label": "Haptics",
+                           "footerText": "Taps from the Taptic Engine for controls and actions."})
+    for label, key, default in (("System Haptics", "systemHaptics", True), ("Keyboard Haptics", "keyboardHaptics", False)):
+        prefs["items"].append({"cell": "PSSwitchCell", "label": label, "key": key, "default": default,
+                               "defaults": "com.skeuse.enhancements", "PostNotification": "com.skeuse.haptic.settings"})
+    path.write_bytes(plistlib.dumps(prefs, fmt=plistlib.FMT_BINARY))
+
+def dark_switch(app):
+    """Settings, below Wallpapers. The library in tools/dark reads it; off unless switched on."""
+    prefs = plistlib.loads((app / "Settings.plist").read_bytes())
+    wallpaper = [item.get("id") for item in prefs["items"]].index("Wallpaper")
+    prefs["items"].insert(wallpaper + 1, {
+        "cell": "PSSwitchCell", "label": "Dark Mode", "icon": "DarkMode.png", "key": "darkMode", "default": False,
+        "defaults": "com.skeuse.enhancements", "PostNotification": "com.skeuse.darkmode"})
+    (app / "Settings.plist").write_bytes(plistlib.dumps(prefs, fmt=plistlib.FMT_BINARY))
+    for icon in ("DarkMode.png", "DarkMode@2x.png"):
+        shutil.copyfile(Path(__file__).with_name("dark") / icon, app / icon)
 
 def relink_helper(source, target, shim, relink_script):
     source, target = Path(source), Path(target)
@@ -246,6 +269,7 @@ def patch_locationd(stage):
     return True
 
 def configure(inputs, stock, donor, release, ipsw, cellular=False, packages=None, brightness=False):
+    import roots
     import staging
     import tweaks
 
@@ -262,6 +286,7 @@ def configure(inputs, stock, donor, release, ipsw, cellular=False, packages=None
     patch_locationd(stage)
     wifid = stage / "usr/sbin/wifid"
     wifid.write_bytes(d10_fixes.patch_wifid(wifid.read_bytes()))
+    print(f"Adding {roots.add(stage)} current root certificates...", flush=True)
     if cellular:
         from cellular import add_cellular
         print("Adding cellular support...", flush=True)

@@ -107,10 +107,26 @@ static void d10_set_standalone_torch(H6Stream *st, unsigned milli) {
     snprintf(level, sizeof level, "%u", milli > 1000 ? 1000 : milli);
     spawn_h9(&st->torch_child, &st->torch_fd, "t", level, false);
 }
+/* Tells iOS 6 that the focus run is over. Not on this thread: the listeners may set properties, and
+   h6_stream_stop() holds the lock while it waits for pump(). */
+static void tell_focus_done(void *stream) {
+    p_CMNotificationCenterPostNotification(p_FigCaptureDeviceGetNotificationCenter(),
+                                           *p_kFigCaptureStreamNotification_AFOperationCompleted,
+                                           stream, NULL);
+    p_CFRelease(stream);
+}
+static void finish_focus(H6Stream *st) {
+    void (*later)(void *, void *, void (*)(void *)) = dlsym(RTLD_DEFAULT, "dispatch_async_f");
+    void *(*queue)(long, unsigned long) = dlsym(RTLD_DEFAULT, "dispatch_get_global_queue");
+    if (!later || !queue || !p_kFigCaptureStreamNotification_AFOperationCompleted)
+        return;
+    h6log("[D10] focus done after %u frames, position %d\n", st->af_age, st->report.focus_position);
+    later(queue(0, 0), (void *)p_CFRetain(st->self_ref), tell_focus_done);
+}
 static void *pump(void *arg) {
     H6Stream *st = arg;
     unsigned w = st->out_w, h = st->out_h;
-    /* SNEL preview, SNEM focus, SNEF flash, SNEA auto-flash, SNET torch. */
+    /* SNEL preview, SNEM focus, SNEW focus window, SNEF flash, SNEA auto-flash, SNET torch. */
     uint32_t req[] = {0x534e454c, w, h}, header[3];
     CFMutableDictionaryRef attrs = dict_create(), props = dict_create();
     if (!attrs || !props) {
@@ -131,6 +147,14 @@ static void *pump(void *arg) {
                 tack[0] != treq[0] || tack[1] != treq[1] || tack[2] != treq[2])
                 break;
         }
+        uint32_t win = st->channel ? 0 : __atomic_exchange_n(&st->pending_window, 0, __ATOMIC_ACQ_REL);
+        if (win) {
+            uint32_t wreq[3] = {0x534e4557, (win >> 24) * 4 << 16 | (win >> 16 & 255) * 4,
+                                (win >> 8 & 255) * 4 << 16 | (win & 255) * 4}, wack[3];
+            if (write_data(st->fd, wreq, sizeof wreq) || read_data(st->fd, wack, sizeof wack) ||
+                wack[0] != wreq[0])
+                break;
+        }
         if (p_CMBufferQueueGetBufferCount(st->preview_queue) >= 4 &&
             !__atomic_load_n(&st->pending_still, __ATOMIC_ACQUIRE)) {
             usleep(20000);
@@ -143,12 +167,15 @@ static void *pump(void *arg) {
             req[0] = 0x534e4546;
         else if (fl == 2)
             req[0] = 0x534e4541;
-        else
-            req[0] = __atomic_exchange_n(&st->pending_af, 0, __ATOMIC_ACQ_REL)
-                         ? 0x534e454d : 0x534e454c;
+        else if (__atomic_exchange_n(&st->pending_af, 0, __ATOMIC_ACQ_REL)) {
+            req[0] = 0x534e454d;
+            st->af_running = 1;
+            st->af_age = 0;
+        } else
+            req[0] = 0x534e454c;
         if (write_data(st->fd, req, sizeof req) || read_data(st->fd, header, sizeof header) ||
             header[0] != req[0] ||
-            header[1] != w || header[2] != h)
+            header[1] != w || header[2] != h || read_data(st->fd, &st->report, sizeof st->report))
             break;
         CVPixelBufferRef out_pb = NULL;
         if (p_CVPixelBufferCreate(NULL, w, h, 0x42475241, attrs, &out_pb) || !out_pb)
@@ -184,7 +211,15 @@ static void *pump(void *arg) {
         timing.decodeTimeStamp = *p_kCMTimeInvalid;
 
         CFMutableDictionaryRef meta = build_frame_metadata(st);
-
+        if (st->af_running) {
+            st->af_age++;
+            if (st->report.focus_status == 2)
+                st->af_running = 2;
+            if (st->af_running == 2 ? st->report.focus_status != 2 || st->af_age > 120 : st->af_age > 15) {
+                st->af_running = 0;
+                finish_focus(st);
+            }
+        }
         if (p_CMBufferQueueGetBufferCount(st->preview_queue) < 5) {
             CMSampleBufferRef sbuf = NULL;
             OSStatus err = p_CMSampleBufferCreateForImageBuffer(
@@ -232,6 +267,8 @@ static void *pump(void *arg) {
         p_CFRelease(out_pb);
         usleep(24000);
     }
+    if (st->af_running || __atomic_exchange_n(&st->pending_af, 0, __ATOMIC_ACQ_REL))
+        finish_focus(st);
     p_CFRelease(attrs);
     shutdown(st->fd, 2);
     h6log("[D10] stream %u finished after %u frames\n", st->channel, st->frame_count);
@@ -269,6 +306,11 @@ static OSStatus h6_stream_start(FigCaptureStreamRef ref) {
     st->frame_count = 0;
     __atomic_store_n(&st->pending_still, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&st->pending_af, !st->channel, __ATOMIC_RELEASE);
+    st->af_running = 0;
+    memset(&st->report, 0, sizeof st->report);
+    st->report.focus_status = 4;
+    st->report.focus_stable = 1;
+    st->report.focus_position = -1;
     d10_stop_torch_child(st);
     if (st->child > 1)
         reap_child(&st->child, &st->fd, 0);

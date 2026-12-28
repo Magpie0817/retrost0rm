@@ -177,8 +177,18 @@ static int sendAPNs(void) {
     return 1;
 }
 
+// Ask for the Internet service, not for context 0: the iOS 10 CommCenter then
+// starts whatever else shares that context, but not the Internet connection. With
+// an APN of its own, nothing shares it and CommCenter does nothing at all.
+enum { INTERNET = 1 };
+static Obj service(const char *request) {
+    Obj m = message(request);
+    xpc_dictionary_set_int64(m, "kPacketServiceType", INTERNET);
+    return m;
+}
+
 static int getActive(int *active) {
-    Obj r = packet("kPacketGetActiveById");
+    Obj r = send(service("kPacketGetActiveByService"));
     if (!r) return 0;
     Obj value = xpc_dictionary_get_value(r, "kPacketStatus");
     int valid = value && xpc_get_type(value) == dlsym(RTLD_DEFAULT, "_xpc_type_int64");
@@ -190,8 +200,7 @@ static int getActive(int *active) {
 // iOS 6 sends this command one-way. Only a subsequent status query
 // can confirm that the modem actually activated the context.
 static void setActive(int enable) {
-    Obj m = message("kPacketSetActiveById");
-    xpc_dictionary_set_int64(m, "kPacketContextIdentifer", 0);
+    Obj m = service("kPacketSetActiveByService");
     xpc_dictionary_set_int64(m, "kPacketStatus", enable);
     xpc_connection_send_message(client, m);
     xpc_release(m);

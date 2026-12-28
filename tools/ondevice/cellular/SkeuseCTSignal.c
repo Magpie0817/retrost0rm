@@ -44,6 +44,89 @@ static CFDictionaryRef copyCurrentData(void) {
     return info;
 }
 
+// The SIM's state. iOS 6 takes event 55 for "SIM status changed" and its first number for the new
+// status. iOS 10 sends data channel changes as event 55, with the channel's number first. Channel 0
+// then looked like "no SIM" and channel 3 like a SIM lock: "This iPhone must be used with an
+// approved SIM." The real event is 62. So never believe the status in a notification, ask for it.
+typedef void (*SetStatus)(void *, void *, CFStringRef);
+typedef void (*UpdateStatus)(void *, void *, CFStringRef, CFDictionaryRef);
+static SetStatus nativeSetStatus;
+static UpdateStatus nativeUpdateStatus;
+static CFStringRef simStatus;
+static CFStringRef telephonyName(const char *symbol) {
+    CFStringRef *name = dlsym(RTLD_DEFAULT, symbol);
+    return name ? *name : NULL;
+}
+// SpringBoard compares these by address, so always return CoreTelephony's own strings. The first ten
+// states have the same numbers in both systems. iOS 6 misnames the later ones.
+static CFStringRef rightName(CFStringRef status) {
+    static const char *const names[][2] = {
+        {"kCTSIMSupportSIMStatusFixedDialingLocked", "kCTSIMSupportSIMStatusPUKLocked"},
+        {"kCTSIMSupportSIMStatusNotReady", "kCTSIMSupportSIMStatusFixedDialingLocked"},
+        {"kCTSIMSupportSIMStatusBlacklisted", "kCTSIMSupportSIMStatusNotReady"},
+    };
+    for (unsigned i = 0; status && i < sizeof(names) / sizeof(*names); i++)
+        if (status == telephonyName(names[i][0]))
+            return telephonyName(names[i][1]);
+    return status;
+}
+static void setStatus(void *manager, void *selector, CFStringRef status) {
+    CFStringRef (*ask)(void) = dlsym(RTLD_DEFAULT, "CTSIMSupportGetSIMStatus");
+    CFStringRef real = simStatus ? simStatus : ask ? rightName(ask()) : NULL;
+    nativeSetStatus(manager, selector, real ? real : status);
+}
+static void updateStatus(void *manager, void *selector, CFStringRef name, CFDictionaryRef info) {
+    // "New SIM" is the one notification after which SpringBoard asks for the status itself.
+    CFStringRef again = telephonyName("kCTSIMSupportSIMNewInsertionNotification");
+    nativeUpdateStatus(manager, selector, again ? again : name, again ? NULL : info);
+}
+static void installStatus(void) {
+    void *(*getClass)(const char *) = dlsym(RTLD_DEFAULT, "objc_getClass");
+    void *(*selector)(const char *) = dlsym(RTLD_DEFAULT, "sel_registerName");
+    void *(*instanceMethod)(void *, void *) = dlsym(RTLD_DEFAULT, "class_getInstanceMethod");
+    const char *(*encoding)(void *) = dlsym(RTLD_DEFAULT, "method_getTypeEncoding");
+    void *(*replace)(void *, void *) = dlsym(RTLD_DEFAULT, "method_setImplementation");
+    if (nativeSetStatus || !getClass || !selector || !instanceMethod || !encoding || !replace)
+        return;
+    void *manager = getClass("SBTelephonyManager"), *lock = getClass("SBSIMLockManager");
+    void *set = manager ? instanceMethod(manager, selector("_setSIMStatus:")) : NULL;
+    void *update = lock ? instanceMethod(lock, selector("_updateSIMStatus:withOptions:")) : NULL;
+    if (!set || !update || strcmp(encoding(set), "v12@0:4@8") ||
+        strcmp(encoding(update), "v16@0:4^{__CFString=}8^{__CFDictionary=}12"))
+        return;
+    nativeSetStatus = (SetStatus)replace(set, setStatus);
+    nativeUpdateStatus = (UpdateStatus)replace(update, updateStatus);
+}
+static void refreshStatus(void) {
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW, 0), ^{
+      typedef struct { int domain, code; } Result;
+      void *(*create)(void *, void (*)(void), void *) = dlsym(RTLD_DEFAULT, "_CTServerConnectionCreate");
+      Result (*read)(void *, CFStringRef *) = dlsym(RTLD_DEFAULT, "_CTServerConnectionGetSIMStatus");
+      void *connection = create && read ? create(NULL, ignoreEvent, NULL) : NULL;
+      if (!connection)
+          return;
+      CFStringRef status = NULL;
+      Result result = read(connection, &status);
+      CFRelease(connection);
+      status = rightName(status);
+      if (result.domain || result.code || !status)
+          return;
+      dispatch_async(dispatch_get_main_queue(), ^{
+        void *(*getClass)(const char *) = dlsym(RTLD_DEFAULT, "objc_getClass");
+        void *(*selector)(const char *) = dlsym(RTLD_DEFAULT, "sel_registerName");
+        void *send = dlsym(RTLD_DEFAULT, "objc_msgSend");
+        installStatus();
+        if (!nativeSetStatus || !send)
+            return;
+        simStatus = status;
+        void *manager = ((void *(*)(void *, void *))send)(getClass("SBTelephonyManager"),
+                                                          selector("sharedTelephonyManager"));
+        if (manager)
+            nativeSetStatus(manager, selector("_setSIMStatus:"), status);
+      });
+    });
+}
+
 // SpringBoard periodically resets the modem type and calls its parser with
 // nil to re-read shared CT state. After early startup that lookup can fail
 // even while a separate connection reports an active bearer. Keep one
@@ -228,6 +311,10 @@ static int subscribe(void) {
       case 43: key = *cell; break;
       case 45: key = *name; break;
       case 47: key = *reg; break;
+      case 62: // SIM status
+      case 71: // new SIM
+          refreshStatus();
+          return;
       case 55:
           refreshData(dataStatus ? *dataStatus : NULL, copyData);
           return;
@@ -257,10 +344,10 @@ static int subscribe(void) {
     xpc_dictionary_set_string(who, "kProgName", "SkeuseCTSignal");
     xpc_connection_send_message(c, who);
     xpc_release(who);
-    // iOS 10 wire IDs for signal, cell, registration and operator name.
+    // iOS 10 wire IDs for signal, cell, registration, operator name, data, SIM status and new SIM.
     // Registration data status is event 55 on iOS 10 and event 48 on iOS 6.
     // Preserve the carrier's indicator and override fields verbatim.
-    const int ids[] = {16, 43, 47, 45, 55};
+    const int ids[] = {16, 43, 47, 45, 55, 62, 71};
     for (unsigned i = 0; i < sizeof(ids) / sizeof(*ids); i++) {
         xo m = xpc_dictionary_create(NULL, NULL, 0);
         xpc_dictionary_set_string(m, "kRequest", "kRegisterNotification");
@@ -268,6 +355,7 @@ static int subscribe(void) {
         xpc_connection_send_message(c, m);
         xpc_release(m);
     }
+    refreshStatus();
     // The packet route can change without a matching registration event.
     // Register once per SpringBoard process, including across CT reconnects.
     static int watching;
@@ -326,6 +414,7 @@ static void retry(void) {
 __attribute__((constructor)) static void install(void) {
     if (kCFCoreFoundationVersionNumber >= 800 || strcmp(getprogname(), "SpringBoard"))
         return;
+    installStatus();
     queue = dispatch_queue_create("org.skeuse.signal", NULL);
     if (queue)
         dispatch_async(queue, ^{

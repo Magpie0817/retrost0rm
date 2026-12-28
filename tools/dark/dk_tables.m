@@ -32,13 +32,16 @@ HOOK(id, page, "UITableViewBackgroundView", "initWithFrame:", "@@:{CGRect}", CGR
 }
 SURFACE("UITableViewBackgroundView", DK_DARK)
 
-// Plain tables: lines below rows are views of their own (the core maps them); those below the last row are drawn here.
+// Plain tables: lines below rows are often views of their own (the core maps those with a flat colour); the others are drawn in the colour of the table,
+// here or by cells that draw themselves.
 @interface UITableViewCell : UIView - (id)_tableView; @end
+static Ivar line_colour(void) { static Ivar i; if (!i) i = class_getInstanceVariable(objc_getClass("UITableView"), "_separatorColor"); return i; }
+static UIColor *put_line(id table, UIView *on) { UIColor *was = table && line_colour() ? object_getIvar(table, line_colour()) : 0; if (!was || !dk_on_dark(on)) return 0; object_setIvar(table, line_colour(), dk_map(dk_line, was)); return was; }      // returns what to put back
 HOOK(void, lines, "_UITableViewSeparatorView", "drawRect:", "v@:{CGRect}", CGRect r) {
-    static Ivar cell, table, colour; if (!colour) { cell = class_getInstanceVariable(objc_getClass("_UITableViewSeparatorView"), "_tableCell"); table = class_getInstanceVariable(objc_getClass("_UITableViewSeparatorView"), "_table"); colour = class_getInstanceVariable(objc_getClass("UITableView"), "_separatorColor"); }
-    id c = cell ? object_getIvar(self, cell) : 0, t = c ? [c _tableView] : table ? object_getIvar(self, table) : 0; UIColor *was = t && colour ? object_getIvar(t, colour) : 0; BOOL dark = was && dk_on_dark(self);
-    if (dark) object_setIvar(t, colour, dk_map(dk_line, was)); old_lines(self, _cmd, r); if (dark) object_setIvar(t, colour, was); if (was) dk_drawn(self, dark);
+    static Ivar cell, table; if (!table) { cell = class_getInstanceVariable(objc_getClass("_UITableViewSeparatorView"), "_tableCell"); table = class_getInstanceVariable(objc_getClass("_UITableViewSeparatorView"), "_table"); }
+    id c = cell ? object_getIvar(self, cell) : 0, t = c ? [c _tableView] : table ? object_getIvar(self, table) : 0; UIColor *was = put_line(t, self); old_lines(self, _cmd, r); if (was) object_setIvar(t, line_colour(), was); dk_drawn(self, was != 0);
 }
+HOOK(void, cell_line, "UITableViewCell", "_drawSeparatorInRect:", "v@:{CGRect}", CGRect r) { id t = [(UITableViewCell *)self _tableView]; UIColor *was = put_line(t, self); old_cell_line(self, _cmd, r); if (was) object_setIvar(t, line_colour(), was); }
 
 // The strip of a section header, the grey selection, the letters at the edge, the scroll indicators.
 ART("UISectionListHeaderBackground.png", .38f, 1.5f) ART("UISectionListHeaderBackgroundOpaque.png", .38f, 1.5f) ART("UITableSelectionGray.png", .45f, 1.5f)

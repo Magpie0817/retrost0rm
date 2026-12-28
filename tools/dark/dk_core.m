@@ -275,6 +275,8 @@ static UIImage *named_of(UIImage *i, NSString *name, id bundle, UIImage *(^other
 }
 HOOK(UIImage *, named, "UIImage", "+imageNamed:", "@@:@", NSString *name) { return named_of(old_named(self, _cmd, name), name, [objc_getClass("NSBundle") mainBundle], ^(NSString *o) { return old_named(self, _cmd, o); }); }
 HOOK(UIImage *, named_in, "UIImage", "+imageNamed:inBundle:", "@@:@@", NSString *name, id bundle) { return named_of(old_named_in(self, _cmd, name, bundle), name, bundle, ^(NSString *o) { return old_named_in(self, _cmd, o, bundle); }); }
+HOOK(UIImage *, named_size, "UIImage", "+_deviceSpecificImageNamed:", "@@:@", NSString *name) { return named_of(old_named_size(self, _cmd, name), name, [objc_getClass("NSBundle") mainBundle], ^(NSString *o) { return old_named_size(self, _cmd, o); }); }      // for the size of the screen
+HOOK(UIImage *, named_size_in, "UIImage", "+_deviceSpecificImageNamed:inBundle:", "@@:@@", NSString *name, id bundle) { return named_of(old_named_size_in(self, _cmd, name, bundle), name, bundle, ^(NSString *o) { return old_named_size_in(self, _cmd, o, bundle); }); }
 static id same_pixels(id new, UIImage *from) {           // stretchable versions & co. of a dark picture are dark; those of one with a light twin have one, too
     UIImage *g; if (!new || new == from) return new; if (objc_getAssociatedObject(from, k_dark)) objc_setAssociatedObject(new, k_dark, new, OBJC_ASSOCIATION_ASSIGN);
     else if ((g = objc_getAssociatedObject(from, &k_glyph)) && g != from && [(UIImage *)new _isResizable] && ![g _isResizable]) objc_setAssociatedObject(new, &k_glyph, [g resizableImageWithCapInsets:[(UIImage *)new capInsets] resizingMode:[(UIImage *)new resizingMode]], OBJC_ASSOCIATION_RETAIN);

@@ -104,7 +104,7 @@ UIImage *dk_image(UIImage *i, float white, float gamma);                // the s
 // ART_AS("UISearchBarDefaultBackground.png", "UISearchBarBlackBackground.png")     UIKit gets the second picture, Apple's own dark one, instead of the first.
 // ART_ON_DARK("UIButtonBarInfoDark.png", "UIButtonBarInfo.png")     image views on a dark surface show the second picture instead of the first (also stretched versions of it).
 // ART_BY("UIStepperPlus.png", function)     UIKit gets what the function makes of it: a new picture, remembered by the function.
-// ART_OF("ChatKit", "PhotoButton", .3f, 2), ART_OF_BY(...), ART_OF_ON_DARK(...)     the same for a picture that one of Apple's apps or frameworks (name of its folder, without .app or .framework) loads by its name, here without .png.
+// ART_OF("ChatKit", "PhotoButton", .3f, 2), ART_OF_AS(...), ART_OF_BY(...), ART_OF_ON_DARK(...)     the same for a picture that one of Apple's apps or frameworks (name of its folder, without .app or .framework) loads by its name, here without .png.
 struct dk_art { const char *name; float white, gamma; NSString *as; int pair; UIImage *(*by)(UIImage *); const char *of; };
 #define DK_ART(...) static struct dk_art DK_CAT(dk_art_, __COUNTER__) __attribute__((used, section("__DATA,__dkart"))) = {__VA_ARGS__};
 #define ART(name_, white_, gamma_) DK_ART(name_, white_, gamma_, 0, 0)
@@ -113,6 +113,7 @@ struct dk_art { const char *name; float white, gamma; NSString *as; int pair; UI
 #define ART_BY(name_, by_) DK_ART(name_, 0, 0, 0, 0, by_)
 #define ART_OF(of_, name_, white_, gamma_) DK_ART(name_, white_, gamma_, 0, 0, 0, of_)
 #define ART_OF_BY(of_, name_, by_) DK_ART(name_, 0, 0, 0, 0, by_, of_)
+#define ART_OF_AS(of_, name_, as_) DK_ART(name_, 0, 0, @as_, 0, 0, of_)
 #define ART_OF_ON_DARK(of_, name_, as_) DK_ART(name_, 0, 0, @as_, 1, 0, of_)
 UIImage *dk_redrawn(UIImage *i, void (*with)(uint32_t *px, int w, int h));     // a copy with changed pixels (premultiplied, alpha in the top byte), counts as made dark, remembered with the image
 // TONES(function, {0, 0,0,0}, {221, 62,64,70}, {255, 98,101,108})     makes a function for ART_BY and ART_OF_BY: luminance 0 becomes the first colour, 221 the second and so on, what is between is mixed. Alpha stays.

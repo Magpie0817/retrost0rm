@@ -18,8 +18,9 @@ int skeuse_enh_disabled(const char *key, const char *tmp_off) {
     if (!key)
         return 0;
 
+    /* Reading a preference asks notifyd. A restarted notifyd would wait for itself here, and every other program for it. */
     const char *prog = getprogname();
-    if (prog && (!strcmp(prog, "sshd") || !strcmp(prog, "launchd") || !strcmp(prog, "launchctl") || !strcmp(prog, "launchproxy")))
+    if (prog && (!strcmp(prog, "sshd") || !strcmp(prog, "launchd") || !strcmp(prog, "launchctl") || !strcmp(prog, "launchproxy") || !strcmp(prog, "notifyd")))
         return 1;
 
     typedef void *(*cfstr_fn)(void *, const char *, uint32_t);

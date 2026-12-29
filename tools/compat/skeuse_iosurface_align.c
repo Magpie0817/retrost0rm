@@ -12,6 +12,7 @@
 #define RENDERER_PATH "/System/Library/Extensions/AppleMetalGLRenderer.bundle/AppleMetalGLRenderer"
 #define BACKGROUND_BIND_RETURN 0x79e8u
 #define MTLPixelFormatRGBA8Unorm 70u
+#define MTLPixelFormatBGRA8Unorm 80u   /* also stands for ARGB, the driver swaps the bytes when it draws */
 #define MTLTextureUsageShaderRead 1u
 
 typedef const void *Surface;
@@ -131,11 +132,18 @@ static Surface copy_surface(Surface source)
 
 /* The chip only reads surfaces whose lines are a multiple of 16 bytes. The driver asks for that number first and leaves the
    texture empty if a line doesn't fit: such a picture shows garbage or another picture. But CoreAnimation makes surfaces
-   from an app's RGBA pictures as they are, in any width. So let them through here, bind_background copies them. */
+   from an app's RGBA and ARGB pictures as they are, in any width. So let them through here, bind_background copies them. */
 static unsigned row_alignment(void *device, void *selector)
 {
     (void)device; (void)selector;
     return 4;
+}
+
+/* An app's picture as CoreAnimation hands it over: four bytes a pixel, colours first or alpha first. */
+static bool is_picture(void *descriptor)
+{
+    unsigned format = property(descriptor, format_selector);
+    return format == MTLPixelFormatRGBA8Unorm || format == MTLPixelFormatBGRA8Unorm;
 }
 
 static void *bind_background(void *device, void *selector, void *descriptor,
@@ -150,7 +158,7 @@ static void *bind_background(void *device, void *selector, void *descriptor,
         surface_api.planes(surface) || surface_api.format(surface) ||
         surface_api.element(surface) != 4 ||
         property(descriptor, usage_selector) != (odd_row ? MTLTextureUsageShaderRead : 0) ||
-        property(descriptor, format_selector) != MTLPixelFormatRGBA8Unorm)
+        !is_picture(descriptor))
         return odd_row ? NULL : original_bind(device, selector, descriptor, surface, plane);
 
     Surface aligned = copy_surface(surface);

@@ -7,6 +7,8 @@ This is a fork of [epf78tv/retrora1n](https://github.com/epf78tv/retrora1n), whi
 - WPA2/WPA3 mixed Wi-Fi
 - taps from the Taptic Engine all over the system, vibration, and a repaired Home button click
 - a dark mode that keeps the look of iOS 6
+- Apple's own Siri, with the certificate of your phone
+- swiping back from the left edge, like on newer iPhones
 - a working microphone, and a camera that stops refocusing all the time
 - your iCloud Reminders, with the help of your Mac
 - Safari with a current engine, by [WebKit6](https://github.com/aronsz26/WebKit6)
@@ -36,9 +38,10 @@ Tested on an iPhone 7 A1660 (`iPhone9,1`), unless it says otherwise. ✅ works, 
 | 🧪 SMS | Works with Skeuse on the iPhone SE. Not tested here yet. |
 | ✅ Calls (VoLTE) | Work over LTE on `iPhone9,1`, on the earpiece and the loudspeaker. Not tested on `iPhone9,3`. |
 | 🧪 Camera | No longer refocuses all the time. Only tested in a dark room so far. |
-| 🧪 Dark mode | Looks right in Settings, Messages, Mail, Safari, Phone, Contacts, Calendar, Notes, Reminders, Clock and Music, on the keyboard, and while an app opens. Each app can keep its light look. A few details are still light, and other apps may have more of them. |
+| ✅ Dark mode | In Apple's apps, in Cydia, on the keyboard, and from the first moment while an app opens. Each app can keep its light look. Apps with a theme of their own stay as they are: Maps, Calculator, Compass, Voice Memos, Stocks and Game Center. Other apps may have details that are still light. |
 | ✅ Swipe from the left edge to go back | Like in newer versions of iOS: the page follows your finger and glides on at its speed. |
-| 🧪 Modern websites in Safari | WebKit6 replaces the engine under Apple's Safari. Not tested on an iPhone 7 yet. |
+| ✅ Modern websites in Safari | WebKit6 replaces the engine under Apple's Safari. Tested with eleven big sites, for example Wikipedia, Reddit, Amazon and OpenStreetMap. If you leave Safari while a page is still saving something, iOS may close it, and the page loads again the next time. |
+| ✅ Emoji keyboard | The bar with the categories used to be empty. Fixed, along with other pictures that stayed blank because of their width. |
 | 🧪 iCloud | See [iCloud](#icloud). |
 | ✅ Long running times | Programs used to leave memory of the kernel behind, until iOS closed apps and services after some days of use. Fixed: 12,000 program starts in a row leave nothing behind. |
 | 🧪 Siri | Apple's own Siri signs in and answers, with your phone's activation certificate from step 1. It knows the time, dates and jokes, and looks up most other questions in Safari. Apple's server doesn't answer questions about stocks for iOS 6 anymore. The sound of the answers was distorted. A fix is in, but not confirmed yet. |
@@ -172,14 +175,14 @@ To connect another iPhone or to remove it, double-click **reminders.command** ag
 ## Everyday use
 - **Restarting:** turn the phone off with the slider, enter DFU mode and press **3**. Don't force it off if you can avoid it, because that can damage files, most of all right after installing something.
 - **Home button:** choose how strong the click feels in **Settings > General > Home Button**.
-- **Dark mode:** **Settings > Dark Mode**, with a switch for everything and one for each app. It keeps the textures and the shine of iOS 6. Apps in the background are closed when you switch, so they start with the new look. Websites and the pictures in designed emails stay as they are.
+- **Dark mode:** **Settings > Dark Mode**, with a switch for everything and one for each app. It keeps the textures and the shine of iOS 6. Apps in the background are closed when you switch, so they start with the new look. Websites in Safari and the pictures in designed emails stay as they are.
 - **Haptics:** **Settings > Sounds**, at the end. *Keyboard Haptics* is off at first.
 - **Go back:** swipe from the left edge to the right, in apps with a back button at the top. Switch it off in **Settings > Skeuse** if an app doesn't get along with it. Safari's pages aren't part of it.
 - **More options** are in **Settings > Skeuse**.
 - **Keep the project folder.** `inputs` holds the files that start *your* phone, and your activation files. Without it you have to install again. To use a newer version of this project, move `inputs` into the new folder.
 
 ## Problems
-- **It stops at "Booting...":** this used to happen in about half of the starts or more, before iOS 6 is even touched. This version contains a fix that still has to prove itself on more starts. If it hangs anyway, look at the thin line at the lower end of the screen, enter DFU mode again and keep trying. Nothing on the phone gets lost. The colour of the line says how far it came: none, grey, blue or orange = it hung before the kernel, green or yellow = the kernel was started, with a second line above it = the kernel ran into an error right away.
+- **It stops at "Booting...":** this used to happen in about half of the starts or more, before iOS 6 is even touched. This version contains a fix that still has to prove itself on more starts. If it hangs anyway, look at the thin line at the lower end of the screen, enter DFU mode again and keep trying. Nothing on the phone gets lost. The colour of the line says how far it came: none, grey, blue or orange = it hung before the kernel, green, yellow or red = the kernel was started, with a second line above it = the kernel ran into an error right away.
 - **The screen is black, but the script keeps waiting for DFU mode:** the Mac's USB connection can get stuck. Unplug the cable at the Mac and plug it back in. The phone stays in DFU mode, and the script finds it right away.
 - **The phone doesn't enter DFU mode:** use another cable or another port, and connect it directly instead of through a hub or display. Timing matters, so just try again.
 - **It hangs while installing or booting:** a part of the process fails often on this chip. The script notices it and asks for DFU mode again. Several tries are normal.

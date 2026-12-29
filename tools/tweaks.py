@@ -45,7 +45,10 @@ PACKAGES = (
             "cbefdb716ce02cb6a6bfad3223a6ca542f5797c6d36b50466403a234a4a5c0fe"),
 )
 
+skipped = []
+
 def skip(name, reason):
+    skipped.append(name)
     print(f"WARNING: {name} won't be installed: {reason}", flush=True)
 
 def unpack(deb):

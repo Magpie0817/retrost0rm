@@ -88,7 +88,7 @@ Installing puts the files back by itself, but only on the phone they came from. 
 ## 2. Build
 Press **1**. The script asks two questions and then builds iOS 6. The first time, it also downloads Apple's firmware (iOS 6.1.4 for the iPhone 5 and iOS 10.2.1 for the iPhone 7, about 3.5 GB) and the tools it needs. The questions:
 
-- **Extra apps and features?** Yes installs all of the [extras](#extras), and No leaves iOS 6 as it is. **Customize** shows a list where you take out what you don't want: move with the arrow keys, switch with the space bar, and press Return when you're done.
+- **Extra apps and features?** Yes installs all of the [extras](#extras), and No leaves iOS 6 as it is. **Customize** shows a list where you take out what you don't want: move with the arrow keys, switch with the space bar, and press Return when you're done. Decide on dark mode, the swipe and the brightness slider now. You can turn them off on the phone, but adding them later takes a new installation, which erases the phone.
 - **Cellular?** Only say yes if you saved your files in step 1. It stays off until you [turn it on](#6-cellular-experimental).
 
 If you have the firmware files already, put them into the folder `inputs/ipsw` inside the project folder before you build. Create it if it isn't there yet:
@@ -115,7 +115,7 @@ SSH works over the USB cable only, not over Wi-Fi. The password is `alpine`.
 ### Extras
 These are the extras from step 2.
 
-- **Modern Safari:** today's websites in Apple's own Safari. [WebKit6](https://github.com/aronsz26/WebKit6) puts a current WebKit engine under it, and the rest of the app stays the same. Options are in **Settings > WebKit6**, also for websites in other apps. Safari asks once if it may send crash details to the developer of WebKit6. Google doesn't let you sign in with it. It needs about 120 MB.
+- **Modern Safari:** today's websites in Apple's own Safari. [WebKit6](https://github.com/aronsz26/WebKit6) puts a current WebKit engine under it, and the rest of the app stays the same. Options are in **Settings > WebKit6**, also for websites in other apps. Safari asks once if it may send a small report to the developer of WebKit6 every day: the iPhone model, versions, free space and the number of crashes, with a random number instead of a name. You can change that in **Settings > WebKit6**. Google doesn't let you sign in with it. It needs about 120 MB.
 - **Dark mode** and **Swipe to go back:** see [Everyday use](#everyday-use).
 - **Brightness slider:** in the app switcher, in place of the volume slider. Double-click the Home button and swipe right twice. The volume buttons work as before.
 - **Veteris:** a store with old app versions. Get YouTube and other apps there.
@@ -124,7 +124,7 @@ These are the extras from step 2.
 - **iCloudMailFix:** iCloud Mail and Notes. You have to add the mail account by hand, see **Settings > iCloud Mail Fix > Instructions**.
 - **Retranslate, PinterestFix, FixMyFriends:** for the Google Translate, Pinterest and Find My Friends apps.
 
-All but dark mode and the swipe are Cydia packages, so you can remove them in Cydia. To add one later, use the Cydia sources `https://repo.victorlobe.me/` and `https://cydia.preloading.dev/`, or the [releases of WebKit6](https://github.com/aronsz26/WebKit6/releases). Don't add tweaks that repair the App Store, Maps, Weather, Stocks or secure connections. That is built in already, and a second fix can break it.
+All but dark mode and the swipe are Cydia packages, so you can remove them in Cydia. To add one of the others later, use the Cydia sources `https://repo.victorlobe.me/` and `https://cydia.preloading.dev/`, or the [releases of WebKit6](https://github.com/aronsz26/WebKit6/releases). Dark mode, the swipe and the brightness slider are only in the build. Don't add tweaks that repair the App Store, Maps, Weather, Stocks or secure connections. That is built in already, and a second fix can break it.
 
 ## 6. Cellular (experimental)
 This needs a build with cellular from step 2, and the files from step 1. Finish the iOS 6 setup first.

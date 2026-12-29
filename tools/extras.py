@@ -43,6 +43,10 @@ def text(chosen):
 def packages(chosen):
     return [name for extra in EXTRAS if extra.key in chosen for name in extra.packages]
 
+def titles(names):
+    """The extras these packages belong to, for messages."""
+    return [extra.title for extra in EXTRAS if set(extra.packages) & set(names)]
+
 class Checklist:
     """What the list looks like and what the keys do, without a terminal."""
 
@@ -65,20 +69,33 @@ class Checklist:
         elif key in ("esc", "q", "Q", "\x03", "\x04", ""):
             self.done = False
 
-    def lines(self, width):
+    def lines(self, width, height):
+        """The keys, and as many rows as fit around the marked one."""
         title = max(len(extra.title) for extra in EXTRAS)
-        rows = ["Up/Down: move   Space: on or off   A: all or none   Return: done   Esc: cancel"]
+        rows = []
         for index, extra in enumerate(EXTRAS):
             mark = "x" if extra.key in self.chosen else " "
             rows.append(f"{'>' if index == self.at else ' '} [{mark}] {extra.title:<{title}}  {extra.about}")
-        return [row[:max(width - 1, 1)] for row in rows]
+        room = max(height - 2, 1)
+        first = min(max(self.at - room // 2, 0), max(len(rows) - room, 0))
+        keys = "Space: on or off   Return: done   Up/Down: move   A: all or none   Esc: cancel"
+        return [row[:max(width - 1, 1)] for row in [keys, *rows[first:first + room]]]
 
 def read_key(fd):
-    key = os.read(fd, 1).decode("latin-1")
-    if key != "\x1b" or not select.select([fd], [], [], .05)[0]:
-        return "esc" if key == "\x1b" else key
-    rest = os.read(fd, 8).decode("latin-1")
-    return {"[A": "up", "OA": "up", "[B": "down", "OB": "down"}.get(rest, "other")
+    """One key and not more, because several can arrive at once. An arrow is Esc, [ or O, and a letter."""
+    key = os.read(fd, 1)
+    while key == b"\x1b":
+        if not select.select([fd], [], [], .05)[0]:
+            return "esc"
+        key = os.read(fd, 1)
+        if key in (b"[", b"O"):
+            key = os.read(fd, 1)
+            while key and not b"@" <= key <= b"~":
+                key = os.read(fd, 1)
+            return {b"A": "up", b"B": "down", b"": ""}.get(key, "other")
+        if key and key != b"\x1b":
+            return "other"
+    return key.decode("latin-1")
 
 def customize(out):
     """The list in the Terminal. None if it was cancelled."""
@@ -91,7 +108,8 @@ def customize(out):
         tty.setraw(fd)
         out.write("\x1b[?25l")
         while page.done is None:
-            rows = page.lines(os.get_terminal_size(fd).columns or 80)
+            size = os.get_terminal_size(fd)
+            rows = page.lines(size.columns or 80, size.lines or 24)
             out.write((f"\x1b[{shown}A" if shown else "") + "".join(f"\r\x1b[K{row}\r\n" for row in rows) + "\x1b[J")
             out.flush()
             shown = len(rows)

@@ -50,11 +50,22 @@ static uint32_t launch_tones(const struct launch_tone *t, int n, int y) {
 static const struct launch_tone launch_paper[] = {{0, 0,0,0}, {90, 18,16,10}, {150, 35,29,19}, {205, 41,34,22}, {235, 49,41,27}, {255, 57,48,33}}, launch_card[] = {{0, 0,0,0}, {200, 30,31,34}, {238, 43,44,48}, {255, 60,62,67}},
     launch_ground[] = {{0, 0,0,0}, {60, 15,16,19}, {88, 27,28,32}, {112, 38,40,45}, {255, 90,94,102}}, launch_keys[] = {{0, 0,0,0}, {107, 7,7,8}, {177, 14,15,17}, {224, 43,45,50}, {243, 55,56,63}, {255, 77,79,88}};
 
+// Marks also what hangs together with the marked fields and is at least lo and below hi.
+static void launch_spread(uint8_t *mark, const uint8_t *s, int lo, int hi, int a, int b, int *todo) {
+    int n = 0; for (int i = 0; i < a * b; i++) if (mark[i]) todo[n++] = i;
+    while (n) { int i = todo[--n], x = i % a, y = i / a; const int next[] = {x ? i - 1 : i, x < a - 1 ? i + 1 : i, y ? i - a : i, y < b - 1 ? i + a : i}; for (int k = 0; k < 4; k++) { int e = next[k]; if (!mark[e] && s[e] >= lo && s[e] < hi) { mark[e] = 1; todo[n++] = e; } } }
+}
+
 static void launch_look(uint32_t *p, int w, int h, int kind) {
-    int n = w * h, z = (w < h ? w : h) >= 640 ? 2 : 1, from = 0, to = h; if (w < 64 || h < 64) return;
+    int n = w * h, z = (w < h ? w : h) >= 640 ? 2 : 1, from = 0, to = h; if (w < 64 || h < 128) return;
+    if (kind == LAUNCH_ANY) {                                                   // a page has one light tone nearly everywhere; a drawing, a photo or a logo stays as it is
+        int much[256] = {0}, most = 0; for (int i = 0; i < n; i++) much[launch_y(p[i])]++;
+        for (int i = 150; i < 248; i++) { int k = 0; for (int j = 0; j < 9; j++) k += much[i + j]; if (k > most) most = k; } if (most < n / 100 * 40) return;
+    }
     // Status bar, bars above and below.
     if (h == 568 * z || (h == 480 * z && w == 320 * z)) {                       // the picture has the strip of the status bar, too: black above a black bar
-        uint32_t q = launch_row(p + 10 * z * w, w); if (launch_blue(q) || launch_y(q) > 128) { for (int i = 0; i < 20 * z * w; i++) p[i] = 255u << 24; } from = 20 * z;
+        int top = 0; while (top < 80 * z && (launch_blue(p[top * w + 1]) || top < 2)) top++;
+        if (top < 42 * z || top >= 62 * z) { uint32_t q = launch_row(p + 10 * z * w, w); if (launch_blue(q) || launch_y(q) > 128) for (int i = 0; i < 20 * z * w; i++) p[i] = 255u << 24; from = 20 * z; }      // else its bar begins at the very top
     }
     int first = from, run = 0; while (first + run < h && run < 80 * z && (launch_blue(p[(first + run) * w + 1]) || run < 2)) run++;
     if (run >= 42 * z && run < 80 * z && launch_y(p[(first + 4 * z) * w + 1]) - launch_y(p[(first + run - 4 * z) * w + 1]) > 40) { launch_bar(p, w, first, run, z, 0); from = first + run; }
@@ -64,23 +75,28 @@ static void launch_look(uint32_t *p, int w, int h, int kind) {
     if (run == 44 * z && launch_y(p[(last + 4 * z) * w + 1]) - launch_y(p[(h - 2) * w + 1]) > 40) { launch_bar(p, w, last, 44 * z, z, 1); to = last; } else if (kind == LAUNCH_MUSIC && launch_y(launch_row(p + (h - 20 * z) * w, w)) > 150) { launch_gloss(p, w, h - 49 * z, 49 * z); to = h - 49 * z; }
 
     // How light is it around a pixel? The lightest of each field of 4 x 4 points; then small dark things in light surroundings (letters) are filled up, a dark area isn't.
-    int f = 2 * z, a = (w + f - 1) / f, b = (h + f - 1) / f, m = a * b; uint8_t *mem = calloc(m, 3), *s = mem, *t = mem + m, *u = mem + 2 * m; if (!mem) return;
+    int f = 2 * z, a = (w + f - 1) / f, b = (h + f - 1) / f, m = a * b; int *todo = calloc(m, sizeof(int) + 5); if (!todo) return; uint8_t *s = (uint8_t *)(todo + m), *t = s + m, *u = t + m, *big = u + m, *bar = big + m;
     int green = 0; for (int y = from; y < to; y++) for (int x = 0; x < w; x++) { uint32_t q = p[y * w + x]; uint8_t l = launch_y(q), *c = s + y / f * a + x / f; if (l > *c) *c = l; green += (int)(q >> 8 & 255) - (int)(q & 255) > 60 && (int)(q >> 8 & 255) - (int)(q >> 16 & 255) > 60; }
     #define LAUNCH_PASS(in, out, r, op, off) for (int y = 0; y < b; y++) for (int x = 0; x < a; x++) { uint8_t v = in[y * a + x]; for (int j = -r; j <= r; j++) { int e = x + j; uint8_t q = e < 0 || e >= a ? off : in[y * a + e]; if (q op v) v = q; } u[y * a + x] = v; } \
         for (int y = 0; y < b; y++) for (int x = 0; x < a; x++) { uint8_t v = u[y * a + x]; for (int j = -r; j <= r; j++) { int e = y + j; uint8_t q = e < 0 || e >= b ? off : u[e * a + x]; if (q op v) v = q; } out[y * a + x] = v; }
-    LAUNCH_PASS(s, t, 3, >, 0) LAUNCH_PASS(t, s, 3, <, 0) LAUNCH_PASS(s, t, 1, <, 255)
+    LAUNCH_PASS(s, t, 3, >, 0) LAUNCH_PASS(t, t, 3, <, 0) LAUNCH_PASS(t, t, 1, <, 255)
+    // Only what hangs together with a light square of 26 points is a page: white logos, and icons in black bars, aren't. And what hangs together with a dark
+    // area belongs to that and is no letter: the gap between two white fields in a black bar.
+    LAUNCH_PASS(s, big, 6, <, 255) for (int i = 0; i < m; i++) big[i] = big[i] >= 150; launch_spread(big, s, 128, 256, a, b, todo); LAUNCH_PASS(big, big, 3, >, 0) LAUNCH_PASS(big, big, 3, <, 255)
+    for (int i = 0; i < m; i++) bar[i] = s[i] < 100 && t[i] < 150; launch_spread(bar, s, 0, 100, a, b, todo); LAUNCH_PASS(bar, bar, 1, >, 0)
     #undef LAUNCH_PASS
     int dial = kind == LAUNCH_PHONE && green > n / 60; uint32_t mid = launch_row(p + (from + (to - from) / 3) * w, w); int mr = mid >> 16 & 255, mb = mid & 255, my = launch_y(mid), striped = mb - mr >= 8 && mb - mr <= 26 && my > 185 && my < 236;      // the striped page behind boxes
     float page[256][3]; for (int y = 0; y < 256; y++) { float v = y / 255.f, o = striped ? .28f * v * v * v * v : .123f * v * sqrtf(v), k = y ? o / v : 0; page[y][0] = k * .96f; page[y][1] = k * .99f; page[y][2] = k * 1.1f; }
     uint32_t same = 0, so = 0; int around = -1;                                    // most pixels are like the one before
     for (int y = from; y < to; y++) for (int x = 0; x < w; x++) {
-        uint32_t *o = p + y * w + x, q = *o; if (q == same && around == t[y / f * a + x / f]) { *o = so; continue; } same = so = q; around = t[y / f * a + x / f];
-        int r = q >> 16 & 255, g = q >> 8 & 255, c = q & 255, l = launch_y(q), top = r > g ? r > c ? r : c : g > c ? g : c, least = r < g ? r < c ? r : c : g < c ? g : c, sp = top - least, round = around;
+        uint32_t *o = p + y * w + x, q = *o; int here = y / f * a + x / f; here = !big[here] ? 512 : t[here] + 256 * bar[here]; if (q == same && around == here) { *o = so; continue; } same = so = q; around = here;
+        int r = q >> 16 & 255, g = q >> 8 & 255, c = q & 255, l = launch_y(q), top = r > g ? r > c ? r : c : g > c ? g : c, least = r < g ? r < c ? r : c : g < c ? g : c, sp = top - least, round = around & 255, letters = around < 256 && kind != LAUNCH_CLOCK;      // Clock's pictures have none
         if (kind == LAUNCH_NOTES) { if (y >= from + 44 * z) *o = so = launch_tones(launch_paper, 6, l); continue; }                                  // below its brown bar everything is paper
         if (kind == LAUNCH_CLOCK && c >= g && g >= r && sp > 12 && l < 170) { *o = so = launch_tones(launch_ground, 5, l); continue; }
         if (dial && c > g && c - r > 30) { float k = .34f * powf(l / 255.f, .4f); *o = so = launch_px(r * k, g * k, c * k); continue; }                 // the display above the keys
+        if (around > 511) continue;                                                                                                                  // not on a page
         int pale = sp * 4 <= top, yellow = !pale && r >= g && g > c && (r - g) * 8 <= r && l > 128; if (!pale && !yellow) continue;                 // colours stay
-        uint32_t light; int in = round >= 150, ground = in && l < round - round / 12 ? round : l; if (!in && l < 128) continue;                                 // dark by design
+        uint32_t light; int in = round >= 150 && (letters || l >= 128), ground = in && letters && l < round - round / 12 ? round : l; if (!in && l < 128) continue;                                 // dark by design
         if (yellow) light = launch_tones(launch_paper, 6, l);
         else if (kind == LAUNCH_REMINDERS) light = launch_tones(launch_card, 4, ground);
         else if (dial) light = launch_tones(launch_keys, 6, ground);
@@ -89,5 +105,5 @@ static void launch_look(uint32_t *p, int w, int h, int kind) {
         if (ink > 0) { if (ink > 1) ink = 1; float i = 225 * ink; ink = 1 - ink; light = launch_px((light >> 16 & 255) * ink + i, (light >> 8 & 255) * ink + i, (light & 255) * ink + i * 1.02f); }
         *o = so = light;
     }
-    free(mem);
+    free(todo);
 }

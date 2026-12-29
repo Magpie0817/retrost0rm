@@ -37,7 +37,7 @@ static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;           // colours:
 #define SETTINGS "/var/mobile/Library/Preferences/com.skeuse.enhancements.plist"
 static const char *const g_never[] = {     // bundle ids that begin so: no bars and lists to darken, dark by design, or a service that draws content (SpringBoard & co. are no apps, see wanted())
     "com.apple.camera", "com.apple.purplebuddy", "com.apple.calculator", "com.apple.compass", "com.apple.stocks", "com.apple.weather", "com.apple.gamecenter", "com.apple.Shoebox", "com.apple.VoiceMemos", "com.apple.fieldtest",
-    "com.apple.quicklook", "com.apple.TextInput", "com.apple.AdSheet" };
+    "com.apple.quicklook", "com.apple.TextInput", "com.apple.AdSheet", "com.apple.webapp" };
 
 CFDictionaryRef dk_settings(void) {
     int f = open(SETTINGS, O_RDONLY); if (f < 0) return 0;                                 // read directly: CFPreferences looks inside the container of an App Store app

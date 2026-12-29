@@ -89,6 +89,9 @@ def build(cache, offline, output, cellular=False, chosen=frozenset(extras.KEYS))
             checksum = firmware.digest(src).hex()
         os.link(candidate, output)
         print(f"Built {output}\nSHA-256: {checksum}")
+        if tweaks.skipped:
+            missing = extras.titles(tweaks.skipped) or tweaks.skipped
+            print(f"WARNING: this build is without {', '.join(missing)}. The reason is further up.")
 
 def check(path):
     kind = firmware.check_archive(path)

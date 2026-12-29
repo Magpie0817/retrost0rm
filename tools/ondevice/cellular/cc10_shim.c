@@ -21,6 +21,7 @@
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdlib.h>
+#include <sys/stat.h>
 #include <sys/ucontext.h>
 #include <arpa/inet.h>
 #include <mach/mach.h>
@@ -32,13 +33,40 @@
     __attribute__((used)) static struct { const void *r; const void *e; } _interpose_##_e \
     __attribute__((section("__DATA,__interpose"))) = { (const void *)&_r, (const void *)&_e };
 
-static int g_fd = -1;
+static int g_fd = -1, g_all;
 
-static void out(const char *s, size_t n) {
+static int log_open(const char *path) {     /* only for the modem service itself and root */
+    int fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0600);
+    if (fd >= 0) fchmod(fd, 0600);
+    return fd;
+}
+
+/* iOS 10 keeps private things out of its log, and this one sees them all: phone numbers, the numbers of the phone and
+ * its SIM, the text of messages (in hex). So of a number with 7 or more digits only the last two stay, and nothing of hex
+ * that is too long for an address. With SKEUSE_SHIM_LOG=path in its environment the service writes everything. */
+static int is_digit(char c) { return c >= '0' && c <= '9'; }
+static int is_hex(char c) { return is_digit(c) || ((c | 32) >= 'a' && (c | 32) <= 'f'); }
+static void hide(char *s, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        size_t a = i, digits = 0;
+        while (i < n && is_hex(s[i])) digits += is_digit(s[i++]);
+        int prefix = a > 1 && s[a - 1] == 'x' && s[a - 2] == '0';
+        if (i - a > 12 && (prefix || digits < i - a)) { memset(s + a, '#', i - a); continue; }
+        if (prefix) continue;
+        for (size_t k = a; k < i; k++) {
+            size_t b = k;
+            while (k < i && is_digit(s[k])) k++;
+            if (k - b >= 7) memset(s + b, '#', k - b - 2);
+        }
+    }
+}
+
+static void out(char *s, size_t n) {
     if (g_fd < 0) return;
+    if (!g_all) hide(s, n);
     if (write(g_fd, s, n) > 0 && lseek(g_fd, 0, SEEK_CUR) > (16 << 20)) {  /* keep <= 2 x 16 MB */
         rename(LOG_PATH, LOG_PATH ".old");
-        int fd = open(LOG_PATH, O_WRONLY | O_CREAT | O_APPEND, 0644), old = g_fd;
+        int fd = log_open(LOG_PATH), old = g_fd;
         g_fd = fd;
         close(old);
     }
@@ -758,7 +786,8 @@ static void xpc_accept_v3(void) {
 
 __attribute__((constructor)) static void cc10_init(void) {
     const char *lp = getenv("SKEUSE_SHIM_LOG");
-    g_fd = open(lp ? lp : LOG_PATH, O_WRONLY | O_CREAT | O_APPEND, 0644);
+    g_all = lp != 0;
+    g_fd = log_open(lp ? lp : LOG_PATH);
     outf("--- cc10 start pid=%d\n", getpid());
     struct sigaction sa;
     memset(&sa, 0, sizeof sa);

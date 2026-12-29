@@ -49,6 +49,10 @@ def audio_plugin(path):
         (0x1810D6, bytes.fromhex("00f063b8")),
         (0x1811CA, bytes.fromhex("0121")),
         (0x1811D0, bytes.fromhex("e5f6faf8")),
+        # Calls: iOS 6 gets no codec details from CommCenter and falls back to 8000 Hz, but the modem's
+        # audio link runs at 16000 Hz. Earpiece, then loudspeaker.
+        (0x15DCB6, bytes.fromhex("cf")),
+        (0x1C8916, bytes.fromhex("cf")),
         # Recording without playback (Voice Memos, Siri): the "Codec" device, not "Voice", which has no
         # input sources on this phone, and without the iPhone 5's audio path setup.
         (0x184520, bytes.fromhex("2e")),

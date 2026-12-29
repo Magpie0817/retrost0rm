@@ -36,6 +36,7 @@ Tested on an iPhone 7 A1660 (`iPhone9,1`), unless it says otherwise. ✅ works, 
 | 🧪 Calls (VoLTE) | Outgoing calls over LTE connect and stay up on `iPhone9,1`. Incoming calls haven't been tested yet. For the sound, see Microphone. |
 | 🧪 Camera | No longer refocuses all the time. Only tested in a dark room so far. |
 | 🧪 Dark mode | Looks right in Settings, Messages, Mail, Safari, Phone, Contacts, Calendar, Notes, Reminders, Clock and Music. A few details are still light, and other apps may have more of them. |
+| 🧪 Swipe from the left edge to go back | Like in newer versions of iOS: the page follows your finger. Not tested on an iPhone yet. |
 | 🧪 iCloud | See [iCloud](#icloud). |
 | ✅ Long running times | Programs used to leave memory of the kernel behind, until iOS closed apps and services after some days of use. Fixed: 12,000 program starts in a row leave nothing behind. |
 | 🧪 Siri | Apple's own Siri answers, with your phone's activation certificate from step 1. The sound of the answers is distorted, being worked on. |
@@ -170,6 +171,7 @@ To connect another iPhone or to remove it, double-click **reminders.command** ag
 - **Home button:** choose how strong the click feels in **Settings > General > Home Button**.
 - **Dark mode:** **Settings > Dark Mode**. It keeps the textures and the shine of iOS 6. Apps in the background are closed when you switch, so they start with the new look. Websites and the pictures in designed emails stay as they are.
 - **Haptics:** **Settings > Sounds**, at the end. *Keyboard Haptics* is off at first.
+- **Go back:** swipe from the left edge to the right, in apps with a back button at the top. Switch it off in **Settings > Skeuse** if an app doesn't get along with it. Safari's pages aren't part of it.
 - **More options** are in **Settings > Skeuse**.
 - **Keep the project folder.** `inputs` holds the files that start *your* phone, and your activation files. Without it you have to install again. To use a newer version of this project, move `inputs` into the new folder.
 

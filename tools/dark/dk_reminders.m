@@ -27,5 +27,13 @@ HOOK(id, deep, "RemindersColor", "+deepRedColor", "@@:") { return dk_ui(dk_rgb(2
 extern CGContextRef UIGraphicsGetCurrentContext(void); extern void CGContextSetAlpha(CGContextRef, float);
 HOOK(void, box, "RemindersDetailCellBackgroundView", "drawRect:", "v@:{CGRect}", CGRect r) { CGContextSetAlpha(UIGraphicsGetCurrentContext(), .5f); old_box(self, _cmd, r); }      // its lines get as light as symbols
 
+// "Delete" below the details: a light grey frame that the app fills in itself, and light pink inside while it is pressed.
+static void trash_px(uint32_t *p, int w, int h) { for (int i = 0; i < w * h; i++) if (p[i] >> 24 > 250) p[i] = (p[i] >> 16 & 255) > (p[i] >> 8 & 255) + 10 ? 0xff5e2630 : 0xff737377; }
+@interface NSObject (DKTrash) - (id)tableView; - (UIView *)tableFooterView; - (UIImage *)backgroundImageForState:(unsigned)s; - (void)setBackgroundImage:(UIImage *)i forState:(unsigned)s; @end
+HOOK(void, trash, "EKReminderEditor", "setupDeleteButton", "v@:") {
+    old_trash(self, _cmd); NSArray *a = [[[self tableView] tableFooterView] subviews];
+    for (NSUInteger i = 0; i < [a count]; i++) for (unsigned s = 0; s < 2; s++) { id b = [a objectAtIndex:i]; UIImage *g = [b isKindOfClass:objc_getClass("UIButton")] ? [b backgroundImageForState:s] : 0; if (g) [b setBackgroundImage:dk_redrawn(g, trash_px) forState:s]; }
+}
+
 // The strip above the lists of an account has black letters on a grey one can hardly tell from them.
 ART_OF("Reminders", "listHeader", .8f, 1)

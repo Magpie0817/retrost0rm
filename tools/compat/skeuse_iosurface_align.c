@@ -12,6 +12,7 @@
 #define RENDERER_PATH "/System/Library/Extensions/AppleMetalGLRenderer.bundle/AppleMetalGLRenderer"
 #define BACKGROUND_BIND_RETURN 0x79e8u
 #define MTLPixelFormatRGBA8Unorm 70u
+#define MTLTextureUsageShaderRead 1u
 
 typedef const void *Surface;
 typedef void *(*BindTexture)(void *, void *, void *, Surface, unsigned);
@@ -26,6 +27,7 @@ static struct {
     void *(*base)(Surface);
     size_t (*width)(Surface), (*height)(Surface), (*stride)(Surface);
     size_t (*element)(Surface), (*planes)(Surface), (*allocation)(Surface);
+    size_t (*plane_stride)(Surface, size_t);
     uint32_t (*format)(Surface);
     int (*lock)(Surface, uint32_t, uint32_t *), (*unlock)(Surface, uint32_t, uint32_t *);
     const void *keys[5];
@@ -105,7 +107,7 @@ static Surface copy_surface(Surface source)
     if (from && (uintptr_t)from == (uintptr_t)client[2] + offset &&
         width && height && width <= stride / 4 && stride <= (32u << 20) / height &&
         offset <= alloc && (height - 1) * stride + width * 4 <= alloc - offset) {
-        aligned = create_aligned(width, height, stride);
+        aligned = create_aligned(width, height, (stride + 15) & ~(size_t)15);
     }
 
     bool copied = false;
@@ -127,16 +129,29 @@ static Surface copy_surface(Surface source)
     return NULL;
 }
 
+/* The chip only reads surfaces whose lines are a multiple of 16 bytes. The driver asks for that number first and leaves the
+   texture empty if a line doesn't fit: such a picture shows garbage or another picture. But CoreAnimation makes surfaces
+   from an app's RGBA pictures as they are, in any width. So let them through here, bind_background copies them. */
+static unsigned row_alignment(void *device, void *selector)
+{
+    (void)device; (void)selector;
+    return 4;
+}
+
 static void *bind_background(void *device, void *selector, void *descriptor,
                              Surface surface, unsigned plane)
 {
     uintptr_t caller = (uintptr_t)__builtin_return_address(0) & ~(uintptr_t)1;
-    if (!surface || plane || !((uintptr_t)surface_api.base(surface) & 15) ||
-        !background_bind(caller) || !access(DISABLE_FILE, F_OK) ||
-        surface_api.planes(surface) || surface_api.format(surface) ||
-        surface_api.element(surface) != 4 || property(descriptor, usage_selector) ||
-        property(descriptor, format_selector) != MTLPixelFormatRGBA8Unorm)
+    bool odd_row = surface && (surface_api.plane_stride(surface, plane) & 15);
+    bool odd_base = surface && !plane && ((uintptr_t)surface_api.base(surface) & 15);
+    if (!odd_row && !odd_base)
         return original_bind(device, selector, descriptor, surface, plane);
+    if (plane || !background_bind(caller) || !access(DISABLE_FILE, F_OK) ||
+        surface_api.planes(surface) || surface_api.format(surface) ||
+        surface_api.element(surface) != 4 ||
+        property(descriptor, usage_selector) != (odd_row ? MTLTextureUsageShaderRead : 0) ||
+        property(descriptor, format_selector) != MTLPixelFormatRGBA8Unorm)
+        return odd_row ? NULL : original_bind(device, selector, descriptor, surface, plane);
 
     Surface aligned = copy_surface(surface);
     if (!aligned) return NULL;
@@ -163,6 +178,7 @@ static bool load_surface_api(void)
         { (void **)&surface_api.width, "IOSurfaceGetWidth" },
         { (void **)&surface_api.height, "IOSurfaceGetHeight" },
         { (void **)&surface_api.stride, "IOSurfaceGetBytesPerRow" },
+        { (void **)&surface_api.plane_stride, "IOSurfaceGetBytesPerRowOfPlane" },
         { (void **)&surface_api.element, "IOSurfaceGetBytesPerElement" },
         { (void **)&surface_api.planes, "IOSurfaceGetPlaneCount" },
         { (void **)&surface_api.allocation, "IOSurfaceGetAllocSize" },
@@ -219,7 +235,11 @@ static void install_background_bind(void *context)
     usage_selector = selector_named("usage");
     format_selector = selector_named("pixelFormat");
     original_bind = implementation(method);
-    if (original_bind) replace(class, selector, bind_background, encoding(method));
+    if (!original_bind) return;
+    replace(class, selector, bind_background, encoding(method));
+    selector = selector_named("iosurfaceReadOnlyTextureAlignmentBytes");
+    method = instance_method(class, selector);
+    if (method) replace(class, selector, (BindTexture)row_alignment, encoding(method));
 }
 
 __attribute__((constructor))

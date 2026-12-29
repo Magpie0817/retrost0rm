@@ -20,7 +20,9 @@ static CGImageRef look(CGImageRef i, UIView *v, BOOL plane) {      // the pictur
     void *rgb = CGColorSpaceCreateDeviceRGB(); CGContextRef c = CGBitmapContextCreate(p, w, h, 8, w * 4, rgb, 2 | 2 << 12); CGColorSpaceRelease(rgb); if (!c) { free(p); return 0; }
     CGContextDrawImage(c, dk_rect(0, 0, w, h), i);
     if (plane) {
-        NSArray *a = [[(id)v keyplane] keys]; for (NSUInteger k = 0; k < [a count]; k++) { CGRect f = [(UIKBTree *)[a objectAtIndex:k] paddedFrame]; key_one(p, (int)w, (int)h, (int)(f.origin.x * z + .5f), (int)(f.origin.y * z + .5f), (int)(f.size.width * z + .5f), (int)(f.size.height * z + .5f), z); }
+        NSArray *a = [[(id)v keyplane] keys]; for (NSUInteger k = 0; k < [a count]; k++) { CGRect f = [(UIKBTree *)[a objectAtIndex:k] paddedFrame]; int y = f.origin.y * z + .5f, n = f.size.height * z + .5f;
+            static const struct dk_tone area[] = {{0, 0,0,0}, {225, 25,26,28}, {255, 37,38,41}}; if (f.size.height > 90 && f.size.width * z > w - 2 && y >= 0 && y + n <= (int)h) dk_tones(p + y * w, (int)w * n, area, 3); else      // what is behind the emoji is one big key
+            key_one(p, (int)w, (int)h, (int)(f.origin.x * z + .5f), (int)(f.origin.y * z + .5f), (int)(f.size.width * z + .5f), (int)(f.size.height * z + .5f), z); }
     } else { CGSize f = [[(id)v key] paddedFrame].size; if (fabsf(f.width - b.width) < 1.5f && fabsf(f.height - b.height) < 1.5f) key_one(p, (int)w, (int)h, 0, 0, (int)w, (int)h, z); else key_popup(p, (int)w, (int)h, z); }
     CGImageRef n = CGBitmapContextCreateImage(c); CGContextRelease(c); free(p); return n;
 }
@@ -53,3 +55,22 @@ HOOK(void, plane_draw, "UIKBKeyplaneView", "drawRect:", "v@:{CGRect}", CGRect r)
 // The microphone that takes the place of the keys.
 HOOK(void, mic_back, "UIKeyboardDicationBackgroundGradientView", "drawRect:", "v@:{CGRect}", CGRect r) { old_mic_back(self, _cmd, r); [dk_ui(dk_rgb(0, 0, 0, .78f)) setFill]; CGContextFillRect(UIGraphicsGetCurrentContext(), [self bounds]); }
 HOOK(UIImage *, mic_done, "UIDictationView", "endpointButtonImageWithRect:pressed:", "@@:{CGRect}c", CGRect r, BOOL down) { return dk_image(old_mic_done(self, _cmd, r, down), 1, down ? 1.6f : 2.4f); }
+
+// The emoji keyboard makes more pictures itself: the categories below, the lines between them, the dots of the pages and the field behind an emoji under a finger.
+static void tab_px(uint32_t *p, int w, int h) {
+    static const struct dk_tone t[] = {{0, 214,217,222}, {84, 200,203,209}, {178, 36,37,41}, {236, 60,62,67}, {246, 20,21,23}, {255, 14,15,17}}; int top = 0;
+    while (top < 3 && top < h && (p[top * w] >> 8 & 255) < 150) top++;                 // the edge above, dark in the usual one, too
+    dk_tones(p, w * h, t, sizeof t / sizeof *t); for (int k = 0; k < top * w; k++) p[k] = 0xff080809;
+}
+static UIImage *tab(UIImage *i) { return dk_redrawn(i, tab_px); }
+TONES(tab_line, {0, 0,0,0}, {135, 12,13,15}, {190, 22,23,26}, {255, 40,42,46})
+TONES(dot, {0, 150,152,158}, {255, 150,152,158})
+TONES(dot_now, {0, 232,234,238}, {255, 232,234,238})
+TONES(held, {0, 0,0,0}, {150, 52,54,59}, {195, 78,80,87}, {255, 46,47,52})
+#define EMOJI(name, sel, how) HOOK(UIImage *, name, "UIKeyboardEmojiGraphics", sel, "@@:@", id x) { return how(old_##name(self, _cmd, x)); }
+HOOK(UIImage *, emoji_tab, "UIKeyboardEmojiGraphics", "categoryWithSymbol:pressed:", "@@:@@", NSString *s, NSNumber *down) { UIImage *i = old_emoji_tab(self, _cmd, s, down); return [down boolValue] ? i : tab(i); }
+HOOK(UIImage *, emoji_held, "UIKeyboardEmojiGraphics", "emojiPressedGenerator:rect:", "@@:@{CGRect}", id x, CGRect r) { return held(old_emoji_held(self, _cmd, x, r)); }
+EMOJI(emoji_line, "dividerGenerator:", tab_line)
+EMOJI(emoji_end, "darkDividerGenerator:", tab_line)
+EMOJI(emoji_dot, "pageIndicatorGenerator:", dot)
+EMOJI(emoji_dot_now, "pageIndicatorCurrentGenerator:", dot_now)

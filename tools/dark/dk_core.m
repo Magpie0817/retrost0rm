@@ -425,7 +425,7 @@ void dk_settle(UIView *v) { if (state(v) & BACK) settle(v, dk_left_alone(v)); } 
 static void check(UIView *v, BOOL leave) {               // are the answers still right for v and everything in it?
     int s = state(v); leave = leave || leave_it(v);
     if (s & BACK) settle(v, leave);
-    if (s & DRAWN && !dk_on_dark(v) != !(s & DRAWN_DARK)) {
+    if (dk_is_page(v)) dk_page_ground(v, !leave && dk_on_dark(v)); else if (s & DRAWN && !dk_on_dark(v) != !(s & DRAWN_DARK)) {
         UIImageView *i = [v isKindOfClass:objc_getClass("UIImageView")] ? (UIImageView *)v : 0; if (!i) [v setNeedsDisplay]; else { if ([i isAnimating]) { [i stopAnimating]; [i startAnimating]; } [i _updateState]; }
     }
     NSArray *a = [v subviews]; for (NSUInteger i = 0, n = [a count]; i < n; i++) check([a objectAtIndex:i], leave);

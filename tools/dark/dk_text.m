@@ -4,6 +4,7 @@
 #include "dk.h"
 #include <pthread.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include <math.h>
 
@@ -15,7 +16,7 @@ extern CGAffineTransform CGContextGetCTM(CGContextRef), CGContextGetTextMatrix(C
 @interface UILabel : UIView - (UIColor *)textColor; - (UIColor *)shadowColor; - (CGSize)shadowOffset; @end
 @interface UIBezierPath : NSObject - (CGRect)bounds; @end
 
-struct draw { UIView *view; CGContextRef ctx; char web, asked, dark, own, painted, paints, turned, paper; CGColorRef was, now, edge; };     // the view being drawn on this thread
+struct draw { UIView *view; CGContextRef ctx; char web, asked, dark, own, painted, paints, turned, paper, step; CGColorRef was, now, edge; };     // the view being drawn on this thread. paper: 1 = dk_paper's DK_DARK, 2 = DK_NONE
 static pthread_key_t g_key;
 START { pthread_key_create(&g_key, 0); }
 
@@ -53,7 +54,7 @@ int dk_paper_surface(UIView *v, CGColorRef *was, CGColorRef *now) { if (dk_paper
 // ---- which view is being drawn
 enum { LAYER, TEXT, WEB };
 static void draw(UIView *v, CGContextRef c, void (*go)(id, SEL, CGContextRef), id layer, SEL s, int kind) {
-    struct draw d = {v, c, kind == WEB}; d.paper = kind == WEB && dk_paper(v) == DK_DARK; void *up = pthread_getspecific(g_key); BOOL main = pthread_main_np(); int draws = kind ? 0 : dk_draws_itself(v); if (draws && dk_left_alone(v)) draws = 0; d.own = draws == 2;
+    struct draw d = {v, c, kind == WEB}; int paper = kind == WEB ? dk_paper(v) : 0; d.paper = paper == DK_DARK ? 1 : paper == DK_NONE ? 2 : 0; d.painted = d.paper > 1; void *up = pthread_getspecific(g_key); BOOL main = pthread_main_np(); int draws = kind ? 0 : dk_draws_itself(v); if (draws && dk_left_alone(v)) draws = 0; d.own = draws == 2;
     if (main) dk_settle(v); pthread_setspecific(g_key, &d); go(layer, s, c); pthread_setspecific(g_key, up);
     if (d.asked && kind != TEXT) dk_drawn(v, d.dark);
     if (draws && main) dk_painted(v, painted(&d), d.was, d.now);      // counts for the labels on it
@@ -62,10 +63,37 @@ static void draw(UIView *v, CGContextRef c, void (*go)(id, SEL, CGContextRef), i
 HOOK(void, layer, "CALayer", "drawInContext:", "v@:^{CGContext}", CGContextRef c) {
     id v = [self delegate]; if ([v isKindOfClass:objc_getClass("UIView")]) draw(v, c, old_layer, self, _cmd, LAYER); else old_layer(self, _cmd, c);
 }
+@interface CALayer (DKChip) - (void)setAcceleratesDrawing:(BOOL)y; @end
 static UIView *view_of(CALayer *l) { for (; l; l = [l superlayer]) if ([[l delegate] isKindOfClass:objc_getClass("UIView")]) return [l delegate]; return 0; }
 HOOK(void, textlayer, "CATextLayer", "drawInContext:", "v@:^{CGContext}", CGContextRef c) { UIView *v = view_of(self); if (v) draw(v, c, old_textlayer, self, _cmd, TEXT); else old_textlayer(self, _cmd, c); }
 HOOK(void, tile, "TileLayer", "drawInContext:", "v@:^{CGContext}", CGContextRef c) {      // WebKit's, for web pages, but also for text views and fields being edited
     UIView *v = view_of(self); if (v && dk_surface(v) != DK_LEAVE) draw(v, c, old_tile, self, _cmd, WEB); else old_tile(self, _cmd, c);
+}
+static UIView *seen_through(CALayer *l) { UIView *v = view_of(l); return v && dk_paper(v) == DK_NONE ? v : 0; }      // for parts of a page with a layer of their own
+HOOK(void, part, "WebLayer", "display", "v@:") { if (seen_through((CALayer *)self)) [(CALayer *)self setAcceleratesDrawing:NO]; old_part(self, _cmd); }
+HOOK(void, partdraw, "WebLayer", "drawInContext:", "v@:^{CGContext}", CGContextRef c) { UIView *v = seen_through((CALayer *)self); if (v) draw(v, c, old_partdraw, self, _cmd, WEB); else old_partdraw(self, _cmd, c); }
+
+// ---- web pages one sees through, on something dark (dk_web.m). Pale boxes get dark, like those of tables (dk_tables.m); boxes in other colours, gradients and pictures stay as they are, with everything that is on them.
+static BOOL theirs(struct draw *d, CGPoint p) {          // is something of the page's own there, light or coloured? (what lies outside of the tile being painted goes by the nearest place in it)
+    CGContextRef c = d->ctx; if (CGContextGetType(c) != 4) return NO; int n = 0, w = (int)CGBitmapContextGetWidth(c), h = (int)CGBitmapContextGetHeight(c); CGPoint q = through(CGContextGetCTM(c), p); int x = (int)q.x, y = h - 1 - (int)q.y;
+    int right = x < 3 ? 3 - x : x > w - 10 ? w - 10 - x : 0, down = y < 11 ? 11 - y : y > h - 4 ? h - 4 - y : 0;
+    for (int i = 0; i < 9; i++) { uint32_t k = pixel(c, p, right + i % 3 * 6 - 3, down + 3 - i / 3 * 7); int r = k >> 16 & 255, g = k >> 8 & 255, b = k & 255; n += light(k) || abs(r - g) > 40 || abs(g - b) > 40; } return n > 4;
+}
+static float luma(const float *v) { return .299f * v[0] + .587f * v[1] + .114f * v[2]; }
+static CGColorRef on_page(struct draw *d, CGColorRef was, CGRect r, BOOL stroke) {    // what gets filled: boxes; lines and middle greys (the frames of boxes), which get quiet; bullets, like text; white symbols
+    d->step = 0; float v[4], o[4], w = r.size.width, h = r.size.height, y; BOOL line = stroke || w <= 3 || h <= 3, small = w <= 12 && h <= 12, grey; CGColorRef n; if (!dk_parts(was, v)) return was;
+    if ((line || small) && theirs(d, (CGPoint){r.origin.x + w / 2, r.origin.y + h / 2})) return was; y = luma(v); if (y > .9f && (stroke || (small && !line))) return was;
+    grey = fmaxf(v[0], fmaxf(v[1], v[2])) - fminf(v[0], fminf(v[1], v[2])) < .15f; if (line ? grey || y > .78f : grey && !small && y > .4f && y <= .78f) return dk_rgb(92 - 46 * y, 95 - 47 * y, 104 - 52 * y, v[3]);
+    if (y > .78f && (n = dk_back(was)) != was && dk_parts(n, o)) return dk_rgb(o[0] * 390, o[1] * 390, o[2] * 390, v[3]);      // white = 46,48,53
+    return line || small ? dk_ink(was) : was;
+}
+SWAP(void, CGContextSetShadowWithColor, DK_TEXT, CGContextRef c, CGSize z, float blur, CGColorRef k) {      // to paint a sharp shadow, WebKit takes it off again, writes the text in its colour, then the real one, and sets it again
+    struct draw *d = drawing(c); if (d) d->step = k ? !blur && d->step != 4 : d->step == 1 ? 2 : 0; old_CGContextSetShadowWithColor(c, z, blur, k);
+}
+SWAP(void, CGContextDrawImage, DK_TEXT, CGContextRef c, CGRect r, CGImageRef i) {      // arrows and other symbols
+    struct draw *d = drawing(c); if (d && d->paper > 1 && i && r.size.width <= 60 && r.size.height <= 60 && !theirs(d, (CGPoint){r.origin.x + r.size.width / 2, r.origin.y + r.size.height / 2}))
+        i = [dk_glyph([[[objc_getClass("UIImage") alloc] initWithCGImage:i scale:2 orientation:0] autorelease]) CGImage];
+    old_CGContextDrawImage(c, r, i);
 }
 
 // ---- glyphs, and engraving: a light edge below dark letters becomes a dark edge above light ones
@@ -74,12 +102,12 @@ static CGColorRef engraved(CGColorRef c) { CGColorRef w = c ? dk_line(c) : c; re
 struct text { CGColorRef was; void *style; };           // what to put back
 static BOOL g_edges; void dk_white_edges(BOOL on) { g_edges = on; }
 static struct text start_text(CGContextRef c, BOOL moved, float x, float y) {      // where the first glyph goes: moved = x, y from the text matrix
-    struct text t = {0, 0}; struct draw *d = drawing(c); CGColorRef was = d ? CGContextGetFillColorAsColor(c) : 0, n; if (!was) return t;
+    struct text t = {0, 0}; struct draw *d = drawing(c); CGColorRef was = d ? CGContextGetFillColorAsColor(c) : 0, n; if (!was) return t; BOOL page = d->paper > 1, edge = page && d->step == 2; if (page && (edge || d->step == 3)) d->step++;
     void *style = CGContextGetStyle(c); CGColorRef e = CGStyleGetType(style) == 1 ? engraved(CGStyleGetColor(style)) : 0; float o[4], g[4], v[4];
-    BOOL white = dk_parts(was, v) && fminf(v[0], fminf(v[1], v[2])) > .9f && (d->web || g_edges || (d->painted && d->was && dk_parts(d->was, o) && fminf(o[0], fminf(o[1], o[2])) > .8f && dk_parts(d->now, g)));     // white on what was light: only an edge drawn as a string of its own
-    n = white ? dk_rgb(0, 0, 0, v[3] * .8f) : dk_ink_on(was, 2); if ((n == was && !e) || (d->edge && CGColorEqualToColor(was, d->edge)) || !dark(d)) return t;
+    BOOL white = dk_parts(was, v) && fminf(v[0], fminf(v[1], v[2])) > .9f && (page ? edge : d->web || g_edges || (d->painted && d->was && dk_parts(d->was, o) && fminf(o[0], fminf(o[1], o[2])) > .8f && dk_parts(d->now, g)));     // white on what was light: only an edge drawn as a string of its own
+    n = white ? dk_rgb(0, 0, 0, v[3] * .8f) : dk_ink_on(was, 2); if ((n == was && !e) || (d->edge && CGColorEqualToColor(was, d->edge)) || !dark(d) || (edge && !white)) return t;
     if (!white && (d->painted || d->dark < 2) && (n = dk_ink(was)) == was && !e) return t;
-    CGPoint p = {x, y}; if (moved) p = through(CGContextGetTextMatrix(c), p); if (white && g_edges ? under(c, p, NO, 0) > 4 : white && !d->web ? under(c, p, NO, g) < 5 : taken(d, p)) return t;
+    CGPoint p = {x, y}; if (moved) p = through(CGContextGetTextMatrix(c), p); if (white && g_edges ? under(c, p, NO, 0) > 4 : white && !d->web ? under(c, p, NO, g) < 5 : page ? theirs(d, p) : taken(d, p)) return t;
     if (n != was) { t.was = CGColorRetain(was); CGContextSetFillColorWithColor(c, n); }
     if (e) { float f[7]; memcpy(f, CGStyleGetData(style), sizeof f); f[2] += f[2] < 180 ? 180 : -180; void *s = CGStyleCreateShadowWithColor(f, e); t.style = CGStyleRetain(style); CGContextSetStyle(c, s); CGStyleRelease(s); }     // f[2] = direction in degrees
     return t;
@@ -110,7 +138,7 @@ static CGColorRef start_own(CGContextRef c, CGRect r, BOOL stroke) {
         CGColorRef o = g_sheet && !stroke && pthread_main_np() ? CGContextGetFillColorAsColor(c) : 0, m = o ? dk_back(o) : 0; if (m == o) return 0; CGColorRetain(o); CGContextSetFillColorWithColor(c, m); return o;
     }
     CGColorRef was = stroke ? CGContextGetStrokeColorAsColor(c) : CGContextGetFillColorAsColor(c), n = was; CGRect b = [d->view bounds]; float w = r.size.width, h = r.size.height, thin = w < h ? w : h; if (!was) return 0;
-    if (d->paper) {                                     // its ground; bullets like text; rules and borders, where greys turn around: a light one is meant to be faint
+    if (d->paper > 1) n = on_page(d, was, r, stroke); else if (d->paper) {     // its ground; bullets like text; rules and borders, where greys turn around: a light one is meant to be faint
         float v[4]; if (!stroke && thin > 3 && CGColorGetAlpha(was) > .9f && (n = dk_back(was)) != was) d->painted = 1;
         else if (!d->painted) return 0;
         else if (thin > 3 || !dk_parts(was, v) || fmaxf(v[0], fmaxf(v[1], v[2])) - fminf(v[0], fminf(v[1], v[2])) > .15f) n = dk_ink(was);

@@ -79,6 +79,7 @@ struct dk_image_name { const char *name; };
 void dk_mark(UIView *v, int surface, CGColorRef was, CGColorRef now);   // the same for one view, stays until the next call; was / now may be 0
 int dk_surface(UIView *v);                                              // what v itself paints
 int dk_on_dark(UIView *v);                                              // not 0 if what is really behind the content of v was made dark by us, 2 on a raised control, which is lighter (on threads other than the main one: the answer v was last drawn with)
+CGColorRef dk_was(UIView *v);                                           // its background colour as the app has set it; 0 = none
 BOOL dk_left_alone(UIView *v);                                          // YES if v is a DK_LEAVE view or in one
 UIColor *dk_edge(UIView *v, UIColor *c);                                // for classes that draw an engraved edge as a second string: c = its colour. Returns what to use while v is drawn on a dark surface: a light edge
                                                                         // gets dark (then turn its offset around: it belongs on the other side), a dark one stays; strings in this colour don't get lighter

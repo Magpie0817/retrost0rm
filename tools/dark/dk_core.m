@@ -411,6 +411,7 @@ void dk_drawn(UIView *v, BOOL dark) {
 
 // ---- background colours
 extern bool CGColorEqualToColor(CGColorRef, CGColorRef);
+CGColorRef dk_was(UIView *v) { return state(v) & BACK ? (CGColorRef)objc_getAssociatedObject(v, &k_back) : own_back(v); }
 HOOK(CGColorRef, get, "UIView", "_backgroundCGColor", "^{CGColor}@:") { return state(self) & BACK ? (CGColorRef)objc_getAssociatedObject(self, &k_back) : old_get(self, _cmd); }     // the app's getters get their own colour back
 static CGColorRef own_back(UIView *v) { return old_get ? old_get(v, @selector(_backgroundCGColor)) : 0; }
 static void (*old_set)(id, SEL, CGColorRef, id);
@@ -436,10 +437,12 @@ static void settle(UIView *v, BOOL leave) {
     paint(v, was, [v _backgroundColorSystemColorName], leave); if ((up = [v superview]) && [v window]) above(v, [v frame], up, NO);
 }
 void dk_settle(UIView *v) { if (state(v) & BACK) settle(v, dk_left_alone(v)); }      // just before v is drawn: now everything around it has its place
+static BOOL store(UIView *v);
+static BOOL dark_itself(UIView *v) { float k[4]; CGColorRef c = own_back(v); return c && dk_parts(c, k) && k[3] > .9f && k[0] * .299f + k[1] * .587f + k[2] * .114f < .35f; }      // by its own colour
 static void check(UIView *v, BOOL leave) {               // are the answers still right for v and everything in it?
     int s = state(v); leave = leave || leave_it(v);
     if (s & BACK) settle(v, leave);
-    if (dk_is_page(v)) dk_page_ground(v, !leave && dk_on_dark(v)); else if (s & DRAWN && !dk_on_dark(v) != !(s & DRAWN_DARK)) {
+    if (dk_is_page(v)) dk_page_ground(v, !leave && (dk_on_dark(v) || (store(v) && dark_itself(v)))); else if (s & DRAWN && !dk_on_dark(v) != !(s & DRAWN_DARK)) {
         UIImageView *i = [v isKindOfClass:objc_getClass("UIImageView")] ? (UIImageView *)v : 0; if (!i) [v setNeedsDisplay]; else { if ([i isAnimating]) { [i stopAnimating]; [i startAnimating]; } [i _updateState]; }
     }
     NSArray *a = [v subviews]; for (NSUInteger i = 0, n = [a count]; i < n; i++) check([a objectAtIndex:i], leave);
@@ -497,8 +500,11 @@ HOOK(UIImage *, show, "UIImageView", "_cachedPretiledImageForImage:", "@@:@", UI
 }
 
 // A web page on its own paper is content. A transparent one is text on what is behind it; text views and fields being edited have such a page inside, too.
-static int page(UIView *v, CGColorRef *was, CGColorRef *now) { return [(UIWebTiledView *)v tilesOpaque] ? DK_LEAVE : DK_AUTO; }
-static int web(UIView *v, CGColorRef *was, CGColorRef *now) { return [[v layer] isOpaque] ? DK_LEAVE : DK_AUTO; }
+// The pages of the App Store and the iTunes Store are the app itself, though they come from Apple's servers. Some have a dark ground of their own, for the
+// colours of one app. For those Apple sends white text on boxes that are light, which nobody can read, so there the boxes get dark as well.
+static BOOL store(UIView *v) { Class c = objc_getClass("SUWebView"); for (int i = 0; c && v && i < 3; i++, v = [v superview]) if ([v isKindOfClass:c]) return YES; return NO; }
+static int page(UIView *v, CGColorRef *was, CGColorRef *now) { return [(UIWebTiledView *)v tilesOpaque] && !store(v) ? DK_LEAVE : DK_AUTO; }
+static int web(UIView *v, CGColorRef *was, CGColorRef *now) { return [[v layer] isOpaque] && !store(v) ? DK_LEAVE : DK_AUTO; }
 SURFACE_BY("UIWebDocumentView", page) SURFACE_BY("UIWebView", web) SURFACE("MKMapView", DK_LEAVE) SURFACE("UIStatusBar", DK_LEAVE)
 SURFACE("UIKeyboard", DK_LEAVE) SURFACE("UIKeyboardLayout", DK_LEAVE) SURFACE("UIAlertView", DK_LEAVE) SURFACE("UIActionSheet", DK_LEAVE) SURFACE("UIPickerView", DK_LEAVE) SURFACE("UISwitch", DK_LEAVE)
 SURFACE("UITableViewCellSelectedBackground", DK_NONE)

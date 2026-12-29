@@ -90,10 +90,51 @@ static CGColorRef on_page(struct draw *d, CGColorRef was, CGRect r, BOOL stroke)
 SWAP(void, CGContextSetShadowWithColor, DK_TEXT, CGContextRef c, CGSize z, float blur, CGColorRef k) {      // to paint a sharp shadow, WebKit takes it off again, writes the text in its colour, then the real one, and sets it again
     struct draw *d = drawing(c); if (d) d->step = k ? !blur && d->step != 4 : d->step == 1 ? 2 : 0; old_CGContextSetShadowWithColor(c, z, blur, k);
 }
-SWAP(void, CGContextDrawImage, DK_TEXT, CGContextRef c, CGRect r, CGImageRef i) {      // arrows and other symbols
-    struct draw *d = drawing(c); if (d && d->paper > 1 && i && r.size.width <= 60 && r.size.height <= 60 && !theirs(d, (CGPoint){r.origin.x + r.size.width / 2, r.origin.y + r.size.height / 2}))
-        i = [dk_glyph([[[objc_getClass("UIImage") alloc] initWithCGImage:i scale:2 orientation:0] autorelease]) CGImage];
-    old_CGContextDrawImage(c, r, i);
+// Pale gradients: what they have painted gets dark afterwards, in the picture itself. keep() notes what was there before, dim() turns down what is new and light.
+struct area { uint32_t *was, *px; int w, h, row; };
+static BOOL keep(CGContextRef c, struct area *a, CGRect r) {
+    char *px = CGContextGetType(c) == 4 && CGBitmapContextGetBitsPerPixel(c) == 32 ? CGBitmapContextGetData(c) : 0; if (!px) return NO;
+    int w = (int)CGBitmapContextGetWidth(c), h = (int)CGBitmapContextGetHeight(c); size_t row = CGBitmapContextGetBytesPerRow(c); float x0 = w, y0 = h, x1 = 0, y1 = 0; CGAffineTransform m = CGContextGetCTM(c);
+    for (int i = 0; i < 4; i++) { CGPoint p = through(m, (CGPoint){r.origin.x + (i & 1) * r.size.width, r.origin.y + (i >> 1) * r.size.height}); x0 = fminf(x0, p.x); x1 = fmaxf(x1, p.x); y0 = fminf(y0, p.y); y1 = fmaxf(y1, p.y); }
+    int l = x0 < 0 ? 0 : (int)x0, right = x1 > w ? w : (int)ceilf(x1), low = y0 < 0 ? 0 : (int)y0, up = y1 > h ? h : (int)ceilf(y1); if (l >= right || low >= up) return NO;
+    a->w = right - l; a->h = up - low; a->row = (int)(row / 4); a->px = (uint32_t *)(px + (h - up) * row) + l; if (!(a->was = malloc((size_t)a->w * a->h * 4))) return NO;
+    for (int y = 0; y < a->h; y++) memcpy(a->was + y * a->w, a->px + y * a->row, a->w * 4);
+    return YES;
+}
+static void dim(CGContextRef c, struct area *a) {
+    static unsigned char to[256]; if (!to[255]) for (int y = 0; y < 256; y++) { float f = y / 255.f; to[y] = f > .78f ? 26 + (f - .78f) * 100 : f * 33; }      // like on_page: white = 48; steady, so that the gradient stays one
+    BOOL opaque = CGBitmapContextGetAlphaInfo(c) == 0 || CGBitmapContextGetAlphaInfo(c) > 4;
+    for (int y = 0; y < a->h; y++) for (int x = 0; x < a->w; x++) {
+        uint32_t *p = a->px + y * a->row + x, q = *p, o = a->was[y * a->w + x]; if (q == o || (o >> 16 & 255) > 70 || (o >> 8 & 255) > 70 || (o & 255) > 80) continue;      // on something of the page's own, such as a photo, it stays
+        int k = opaque ? 255 : q >> 24, r = q >> 16 & 255, g = q >> 8 & 255, b = q & 255, l = (r * 77 + g * 150 + b * 29) >> 8, hi = r > g ? r > b ? r : b : g > b ? g : b, lo = r < g ? r < b ? r : b : g < b ? g : b; if (!k || l * 255 < k * 153 || (hi - lo) * 255 > k * 38) continue;      // only pale things
+        int n = to[l * 255 / k > 255 ? 255 : l * 255 / k] * k / 255; *p = (q & 0xff000000) | r * n / l << 16 | g * n / l << 8 | (b * n / l + n / 10 > k ? k : b * n / l + n / 10);
+    }
+    free(a->was);
+}
+SWAP(void, CGContextDrawLinearGradient, DK_TEXT, CGContextRef c, void *g, CGPoint from, CGPoint to, unsigned options) {
+    struct draw *d = drawing(c); struct area a; BOOL on = d && d->paper > 1 && keep(c, &a, CGContextGetClipBoundingBox(c)); old_CGContextDrawLinearGradient(c, g, from, to, options); if (on) dim(c, &a);
+}
+static UIImage *picture(CGImageRef i) { return [[[objc_getClass("UIImage") alloc] initWithCGImage:i scale:2 orientation:0] autorelease]; }
+SWAP(void, CGContextDrawTiledImage, DK_TEXT, CGContextRef c, CGRect r, CGImageRef i) {      // bars and rows in grey
+    struct draw *d = drawing(c); struct area a; BOOL on = NO; if (d && d->paper > 1 && i) { struct dk_look l = dk_look(picture(i)); on = l.colour < .1f && l.light > .6f && keep(c, &a, CGContextGetClipBoundingBox(c)); }
+    old_CGContextDrawTiledImage(c, r, i); if (on) dim(c, &a);
+}
+extern void CGContextDrawImage(CGContextRef, CGRect, CGImageRef); extern CGContextRef CGBitmapContextCreate(void *, size_t, size_t, size_t, size_t, void *, uint32_t); extern void *CGColorSpaceCreateDeviceRGB(void); extern void CGColorSpaceRelease(void *), CGContextRelease(CGContextRef), CGContextSetInterpolationQuality(CGContextRef, int);
+static BOOL drawn_ground(CGImageRef i) {                 // every column alike: a bar or a box somebody has drawn, never a photo or an icon. WebKit draws these as an ordinary picture when only a part of them changes.
+    enum { W = 9, H = 32 }; uint32_t px[W * H] = {0}; void *s = CGColorSpaceCreateDeviceRGB(); CGContextRef c = CGBitmapContextCreate(px, W, H, 8, W * 4, s, 0x2002); CGColorSpaceRelease(s); if (!c) return NO;
+    CGContextSetInterpolationQuality(c, 1); CGContextDrawImage(c, dk_rect(0, 0, W, H), i); CGContextRelease(c);
+    for (int y = 0; y < H; y++) for (int x = 2; x < W - 1; x++) for (int j = 0; j < 32; j += 8) if (abs((int)(px[y * W + x] >> j & 255) - (int)(px[y * W + 1] >> j & 255)) > 6) return NO;
+    return YES;
+}
+static BOOL blends_in(struct draw *d, CGRect r) {        // has the picture that was just drawn the colour of the page in all its corners? Then it's a part of the page, not a photo or an icon.
+    float v[4]; CGColorRef k = dk_was(d->view); if (!k || !dk_parts(k, v)) return NO;
+    for (int i = 0; i < 4; i++) { uint32_t q = pixel(d->ctx, (CGPoint){r.origin.x + (i & 1 ? r.size.width - 1.5f : 1.5f), r.origin.y + (i & 2 ? r.size.height - 1.5f : 1.5f)}, 0, 0); if (!q) return NO; for (int j = 0; j < 3; j++) if (fabsf((q >> (16 - 8 * j) & 255) - v[j] * 255) > 3) return NO; }
+    return YES;
+}
+SWAP(void, CGContextDrawImage, DK_TEXT, CGContextRef c, CGRect r, CGImageRef i) {
+    struct draw *d = drawing(c); struct area a; BOOL page = d && d->paper > 1 && i, small = r.size.width <= 60 && r.size.height <= 60;
+    if (page && small && !theirs(d, (CGPoint){r.origin.x + r.size.width / 2, r.origin.y + r.size.height / 2})) i = [dk_glyph(picture(i)) CGImage];      // arrows and other symbols
+    BOOL big = page && !small && keep(c, &a, r); old_CGContextDrawImage(c, r, i); if (big) { if (blends_in(d, r) || drawn_ground(i)) dim(c, &a); else free(a.was); }
 }
 
 // ---- glyphs, and engraving: a light edge below dark letters becomes a dark edge above light ones

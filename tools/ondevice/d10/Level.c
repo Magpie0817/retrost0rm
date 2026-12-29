@@ -7,11 +7,19 @@ int main(int argc, char **argv) {
     if (argc > 1) {
         printf("magic=%x age=%ums level=%u media=%u ring=%u updates=%u start=%u end=%u uid=%.47s "
                "format=%x flags=%x bits=%u ch=%u callbacks=%u frames=%u gain=%u activeBlocks=%u "
-               "changes=%u speaker=%u buffers=%u bytes=%u channels=%u\n",
+               "changes=%u speaker=%u loud=%u buffers=%u bytes=%u channels=%u\n",
                s->magic, ((U)mach_absolute_time() - s->tick) / 24000, s->level, s->media, s->ring,
                s->updates, s->starts, s->ends, s->uid, s->fmt, s->flags, s->bits, s->channels,
-               s->callbacks, s->frames, s->applied, s->nonzero, s->changes, s->speaker, s->nb,
+               s->callbacks, s->frames, s->applied, s->nonzero, s->changes, s->speaker, s->loud, s->nb,
                s->bytes, s->bufferchannels);
+        Meter *m = meter(s);
+        if (m->magic == METER) {
+            printf("earpiece: rate=%u calls=%u starts=%u dry=%u", m->rate, m->calls, m->starts, m->dry);
+            for (int i = 0; i < 8; i++)
+                if (m->b[i].channels)
+                    printf(" %s%d=%u/%u", i < 4 ? "in" : "out", i & 3, m->b[i].now, m->b[i].max);
+            printf("\n");
+        }
         return 0;
     }
     dlopen("/System/Library/Frameworks/Foundation.framework/Foundation", RTLD_NOW | RTLD_GLOBAL);
@@ -55,6 +63,7 @@ int main(int argc, char **argv) {
                               strstr(name, "AirPlay") || strstr(name, "LineOut") ||
                               strstr(name, "USB") || strstr(name, "HDMI");
                     speaker = ext ? 2 : 1;
+                    s->loud = !ext && strstr(name, "Speaker");
                 }
                 CFRelease(route);
             }
@@ -73,7 +82,7 @@ int main(int argc, char **argv) {
                     s->ring = level(ring_volume);
             }
         } else {
-            s->speaker = 0;
+            s->speaker = s->loud = 0;
         }
         msg(mini, sel("drain"));
         U callbacks = s->callbacks;

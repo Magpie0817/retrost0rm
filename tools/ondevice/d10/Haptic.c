@@ -80,17 +80,7 @@ static U actuator, stream, group;
 static int running;
 static uint64_t until;
 
-static int (*get)(U, const U *, U, const void *, U *, P), (*set)(U, const U *, U, const void *, U, const void *);
-static int (*startDevice)(U, P), (*stopDevice)(U, P);
-
-static int read32(U object, U selector, U scope, U *value) {
-    U a[3] = {selector, scope, 0}, size = 4;
-    return !get(object, a, 0, 0, &size, value) && size == 4;
-}
-static int write32(U object, U selector, U value) {
-    U a[3] = {selector, 'glob', 0};
-    return !set(object, a, 0, 0, 4, &value);
-}
+#include "device.h"
 
 // 750 Hz low-pass, second-order Butterworth
 static float soften(float in) {
@@ -175,79 +165,23 @@ static void load(void) {
         }
 }
 
-static P text(const char *s) { return CFStringCreateWithCString(0, s, 0x08000100); }
-// The engine cannot be opened directly, only as part of a group device. The plug-in 'aplg' makes one.
-static U make_group(void) {
-    P (*dictionary)(P, long, const void *, const void *) = dlsym(RTLD_DEFAULT, "CFDictionaryCreateMutable");
-    void (*put)(P, P, P) = dlsym(RTLD_DEFAULT, "CFDictionarySetValue");
-    P (*array)(P, P *, long, const void *) = dlsym(RTLD_DEFAULT, "CFArrayCreate");
-    P (*number)(P, long, const void *) = dlsym(RTLD_DEFAULT, "CFNumberCreate");
-    const void *k = dlsym(RTLD_DEFAULT, "kCFTypeDictionaryKeyCallBacks"), *v = dlsym(RTLD_DEFAULT, "kCFTypeDictionaryValueCallBacks"),
-               *a = dlsym(RTLD_DEFAULT, "kCFTypeArrayCallBacks");
-    if (!dictionary || !put || !array || !number || !k || !v || !a)
-        return 0;
-    int one = 1;
-    P part = dictionary(0, 0, k, v), whole = dictionary(0, 0, k, v), private = number(0, 3, &one);
-    put(part, text("uid"), text("Actuator"));
-    P parts = array(0, &part, 1, a), sets = array(0, &parts, 1, a);
-    put(whole, text("uid"), text("com.skeuse.haptics"));
-    put(whole, text("name"), text("Haptics"));
-    put(whole, text("master"), text("Actuator"));
-    put(whole, text("private"), private);
-    put(whole, text("subdevices"), sets);
-    U made = 0, what[3] = {'cagg', 'glob', 0}, class;
-    for (U id = 1; id < 400 && !made; id++) {
-        U size = 4;
-        if (read32(id, 'clas', 'glob', &class) && class == 'aplg' && get(id, what, 4, &whole, &size, &made))
-            made = 0;
-    }
-    CFRelease(whole);
-    return made;
-}
 static int prepare(void) {
-    U class, owner, active;
+    U active;
     if (!actuator) {
-        P core = dlopen("/System/Library/Frameworks/CoreAudio.framework/CoreAudio", RTLD_LAZY | RTLD_LOCAL);
-        int (*create)(U, P, P, P *) = core ? dlsym(core, "AudioDeviceCreateIOProcID") : 0;
-        if (!core || !create || !(get = dlsym(core, "AudioObjectGetPropertyData")) ||
-            !(set = dlsym(core, "AudioObjectSetPropertyData")) || !(startDevice = dlsym(core, "AudioDeviceStart")) ||
-            !(stopDevice = dlsym(core, "AudioDeviceStop")))
-            return 0;
-        U found = 0;
-        for (U id = 2; id < 400 && !found; id++) {
-            P uid = 0;
-            char name[32] = "";
-            if (!read32(id, 'clas', 'glob', &class) || class != 'rdev' || !read32(id, 'uid ', 'glob', (U *)&uid) || !uid)
-                continue;
-            CFStringGetCString(uid, name, sizeof name, 0x08000100);
-            CFRelease(uid);
-            if (!strcmp(name, "Actuator"))
-                found = id;
-        }
+        U found = open_audio() ? find_device("Actuator") : 0;
         if (!found || !read32(found, 'stm#', 'outp', &stream))
             return 0;
-        if (!group && !(group = make_group()))
+        if (!group && !(group = make_group("Actuator", "com.skeuse.haptics")))
             return 0;
-        // A new group needs a moment. Starting it before it has its format brings mediaserverd down.
-        for (int i = 0;; i++) {
-            U a[3] = {'sfmt', 'glob', 0}, size = sizeof(Format), out = 0;
-            Format f = {0};
-            if (read32(group, 'stm#', 'outp', &out) && !get(out, a, 0, 0, &size, &f) && f.rate == RATE &&
-                f.format == 'lpcm' && f.bits == 16 && f.channels == 1)
-                break;
-            if (i == 40)
-                return 0;
-            usleep(50000);
-        }
+        if (!group_ready(group, RATE, 1))
+            return 0;
         write32(group, 'fsiz', BUFFER);
-        if (create(group, render_engine, 0, &proc))
+        if (createProc(group, render_engine, 0, &proc))
             return 0;
         load();
         actuator = found;
     }
-    // Setting the owner twice would give the engine back
-    if (read32(actuator, 'oink', 'glob', &owner) && owner != (U)getpid())
-        write32(actuator, 'oink', getpid());
+    own(actuator);
     if (read32(stream, 'sact', 'glob', &active) && !active)
         write32(stream, 'sact', 1);
     return 1;

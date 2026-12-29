@@ -53,6 +53,15 @@ def audio_plugin(path):
         # audio link runs at 16000 Hz. Earpiece, then loudspeaker.
         (0x15DCB6, bytes.fromhex("cf")),
         (0x1C8916, bytes.fromhex("cf")),
+        # Calls on the loudspeaker: iOS 6 would play at 16000 Hz on a device that only runs at 48000 Hz, and
+        # take the microphone from "Voice". Here they go the way of the earpiece, and Earpiece.c plays them
+        # loudly. The handler's local copy of the output port gets "prec" for "pspk", in the space of the
+        # code for "pspk" that is never reached then. The rest: "Codec" for the microphone however many
+        # openings it has, and no loudspeaker reference, which that device doesn't have either.
+        (0x18B12C, bytes.fromhex("00f0acfb")),
+        (0x18B888, bytes.fromhex("47f26b0cc7f2730c624504bf46f26352c7f272020d920f917047")),
+        (0x18B34A, bytes.fromhex("00bf")),
+        (0x18C50E, bytes.fromhex("00f088b8")),
         # Recording without playback (Voice Memos, Siri): the "Codec" device, not "Voice", which has no
         # input sources on this phone, and without the iPhone 5's audio path setup.
         (0x184520, bytes.fromhex("2e")),

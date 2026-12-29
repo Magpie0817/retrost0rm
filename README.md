@@ -28,12 +28,12 @@ Tested on an iPhone 7 A1660 (`iPhone9,1`), unless it says otherwise. ✅ works, 
 | ✅ Wi-Fi | WPA, WPA2 and WPA2/WPA3 mixed. Networks that only allow WPA3 can't be joined. |
 | ✅ Home button click | Three strengths, like on iOS 10. |
 | ✅ Haptics and vibration | Taps for switches, pickers, sliders, icons, the passcode and more. The phone vibrates again for calls and messages. |
-| 🧪 Microphone | Recordings, video, Siri and calls. In calls, the other side heard you with gaps, and you didn't hear them. A fix is in, but not confirmed in a call yet. |
+| 🧪 Microphone | Recordings, video, Siri and calls. In calls, the other side now hears you better, without the gaps from before. |
 | ✅ App Store | Works without extra tweaks. |
 | 🧪 Signal and carrier name | Works on `iPhone9,1`, it can take a few minutes after a start. Not tested on `iPhone9,3`. |
 | ✅ Mobile data | Works over LTE on `iPhone9,1`, also with your own APN. Not tested on `iPhone9,3`. |
 | 🧪 SMS | Works with Skeuse on the iPhone SE. Not tested here yet. |
-| 🧪 Calls (VoLTE) | Outgoing calls over LTE connect and stay up on `iPhone9,1`. Incoming calls haven't been tested yet. For the sound, see Microphone. |
+| 🧪 Calls (VoLTE) | Outgoing calls over LTE connect and stay up on `iPhone9,1`. You couldn't hear the other side. A fix for the earpiece and the loudspeaker is in and passes a tone test, but isn't confirmed in a call yet. Incoming calls haven't been tested yet. |
 | 🧪 Camera | No longer refocuses all the time. Only tested in a dark room so far. |
 | 🧪 Dark mode | Looks right in Settings, Messages, Mail, Safari, Phone, Contacts, Calendar, Notes, Reminders, Clock and Music. A few details are still light, and other apps may have more of them. |
 | 🧪 Swipe from the left edge to go back | Like in newer versions of iOS: the page follows your finger. Not tested on an iPhone yet. |

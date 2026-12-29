@@ -1,6 +1,3 @@
-enum { GAIN_ONE = 65536, GAIN_FALLBACK = GAIN_ONE / 4, GAIN_RAMP_FRAMES = 240,
-       MAX_AUDIO_BYTES = 131072, LEVEL_TIMEOUT_TICKS = 72000000 };
-
 static U taper(U x) { return x >= GAIN_ONE ? GAIN_ONE : (U)(((uint64_t)x * x + GAIN_ONE / 2) >> 16); }
 static U render(List *l, U bits, U initial, U goal, U *active) {
     if ((bits != 16 && bits != 32) || !l || l->count < 1 || l->count > 2 || initial > GAIN_ONE ||

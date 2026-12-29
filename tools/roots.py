@@ -1,11 +1,13 @@
-"""Adds the roots in usr/share/skeuse/cacert.pem to iOS 6's own trust list."""
+"""Adds the roots in usr/share/skeuse/cacert.pem and Apple's own current ones to iOS 6's trust list."""
 import ctypes
 import hashlib
+from pathlib import Path
 import re
 import sqlite3
 import ssl
 
 STORE = "private/var/Keychains/TrustStore.sqlite3"
+APPLE = Path(__file__).with_name("apple_roots.pem")
 CERT = re.compile(r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", re.S)
 
 def subject(der):
@@ -34,7 +36,7 @@ def subject(der):
     return value[2 + (value[1] & 0x7f if value[1] & 0x80 else 0):]
 
 def add(stage):
-    bundle = (stage / "usr/share/skeuse/cacert.pem").read_text(errors="replace")
+    bundle = (stage / "usr/share/skeuse/cacert.pem").read_text(errors="replace") + APPLE.read_text()
     store = sqlite3.connect(stage / STORE)
     try:
         # Every root has the same settings: trusted for everything.

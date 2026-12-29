@@ -8,6 +8,7 @@ typedef struct {
     P client;
     P tag;
     U dev, bits, gain;
+    U first, buffers;
     U has_level, updates, live;
     uint64_t started, published;
     State *state;
@@ -44,12 +45,17 @@ static int output(U dev, const void *now, const List *in, const void *it, List *
             // Give Level three seconds to publish before using reduced-volume fallback.
             target = now - p->started < LEVEL_TIMEOUT_TICKS ? 0 : GAIN_FALLBACK;
         }
+        // Only the speaker's part of the list.
+        _Alignas(List) char room[sizeof(List) + sizeof(Buffer)] = {0};
+        List *own = (List *)room;
+        for (U i = p->first; i < out->count && own->count < p->buffers; i++)
+            own->b[own->count++] = out->b[i];
         s->nb = out->count;
-        if (out->count) {
-            s->bytes = out->b[0].bytes;
-            s->bufferchannels = out->b[0].channels;
+        if (own->count) {
+            s->bytes = own->b[0].bytes;
+            s->bufferchannels = own->b[0].channels;
         }
-        U active = 0, n = render(out, p->bits, p->gain, target, &active);
+        U active = 0, n = render(own, p->bits, p->gain, target, &active);
         if (n) {
             p->gain = target;
             p->has_level |= fresh;
@@ -66,6 +72,24 @@ static int property(P h, U dev, U selector, U scope, P data, U sz) {
     U attr[3] = {selector, scope, 0}, got = sz;
     return get && !get(dev, attr, 0, 0, &got, data) && got == sz;
 }
+// Every route gets a combined device of its own ("VAD Aggregate Device UID 1", 2, 3 ...). With the microphone in
+// it, the codec's one-channel stream comes first, and in a call the modem's. Only the speaker has two channels.
+static int speaker(P h, U dev, Format *f, U *first) {
+    int (*get)(U, U *, U, P, U *, P) = dlsym(h, "AudioObjectGetPropertyData");
+    U attr[3] = {'stm#', 'outp', 0}, streams[8], size = sizeof streams;
+    if (!get || get(dev, attr, 0, 0, &size, streams))
+        return 0;
+    *first = 0;
+    for (U i = 0; i < size / sizeof *streams; i++) {
+        if (!property(h, streams[i], 'sfmt', 'glob', f, sizeof *f))
+            return 0;
+        if (f->channels == 2)
+            return f->format == 'lpcm' && f->bits == 16 && (f->flags & 7) == 4 &&
+                   f->bpf == ((f->flags & 32) ? 2 : 4);
+        *first += (f->flags & 32) ? f->channels : 1;
+    }
+    return 0;
+}
 static State *state;
 int AudioDeviceCreateIOProcID(U dev, Proc proc, P arg, P *result) {
     P h = dlopen(core, RTLD_LAZY | RTLD_LOCAL);
@@ -81,41 +105,37 @@ int AudioDeviceCreateIOProcID(U dev, Proc proc, P arg, P *result) {
     if (s && proc && result && property(h, dev, 'uid ', 'glob', &uid, sizeof uid) && uid) {
         CFStringGetCString(uid, name, sizeof name, 0x08000100);
         CFRelease(uid);
-        if (!s->starts || !strcmp(name, "Speaker"))
-            memcpy(s->uid, name, sizeof name);
         s->starts++;
-        U stream = 0;
-        if ((!strcmp(name, "VAD Aggregate Device UID 1") || !strcmp(name, "Speaker")) &&
-            property(h, dev, 'stm#', 'outp', &stream, sizeof stream) &&
-            property(h, stream, 'sfmt', 'glob', &f, sizeof f)) {
+        U first = 0;
+        if ((!strncmp(name, "VAD Aggregate Device UID ", 25) || !strcmp(name, "Speaker")) &&
+            speaker(h, dev, &f, &first)) {
+            memcpy(s->uid, name, sizeof name);
             s->fmt = f.format;
             s->flags = f.flags;
             s->bits = f.bits;
             s->channels = f.channels;
-            if (f.format == 'lpcm' && f.rate == 48000 && !(f.flags & 2) &&
-                (f.channels == 1 || f.channels == 2) && f.bits == 16 && (f.flags & 5) == 4 &&
-                f.bpf == ((f.flags & 32) ? 1 : f.channels) * f.bits / 8) {
-                for (int i = 0; i < 8; i++) {
-                    Speaker *p = &speakers[i];
-                    if (!__sync_bool_compare_and_swap(&p->dev, 0, dev))
-                        continue;
-                    p->callback = proc;
-                    p->client = arg;
-                    p->bits = f.bits;
-                    p->gain = 0;
-                    p->has_level = 0;
-                    p->live = 0;
-                    p->started = mach_absolute_time();
-                    p->published = p->started;
-                    p->updates = s->updates;
-                    p->state = s;
-                    int rc = create(dev, output, p, result);
-                    if (rc)
-                        p->dev = 0;
-                    else
-                        p->tag = *result;
-                    return rc;
-                }
+            for (int i = 0; i < 8; i++) {
+                Speaker *p = &speakers[i];
+                if (!__sync_bool_compare_and_swap(&p->dev, 0, dev))
+                    continue;
+                p->callback = proc;
+                p->client = arg;
+                p->bits = f.bits;
+                p->first = first;
+                p->buffers = (f.flags & 32) ? 2 : 1;
+                p->gain = 0;
+                p->has_level = 0;
+                p->live = 0;
+                p->started = mach_absolute_time();
+                p->published = p->started;
+                p->updates = s->updates;
+                p->state = s;
+                int rc = create(dev, output, p, result);
+                if (rc)
+                    p->dev = 0;
+                else
+                    p->tag = *result;
+                return rc;
             }
         }
     }

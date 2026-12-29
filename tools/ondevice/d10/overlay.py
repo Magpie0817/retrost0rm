@@ -131,6 +131,10 @@ def hardware_files(archive, tmp, donor, stage):
     subprocess.run(["bash", str(haptics / "build.sh")], cwd=tmp, check=True)
     add(archive, f"{folder}/SkeuseHaptics.dylib", (tmp / "SkeuseHaptics.dylib").read_bytes(), 0o755)
     add(archive, f"{folder}/SkeuseHaptics.plist", (haptics / "SkeuseHaptics.plist").read_bytes())
+    swipe = HERE.parents[1] / "swipeback"
+    subprocess.run(["bash", str(swipe / "build.sh")], cwd=tmp, check=True)
+    add(archive, f"{folder}/SkeuseSwipeBack.dylib", (tmp / "SkeuseSwipeBack.dylib").read_bytes(), 0o755)
+    add(archive, f"{folder}/SkeuseSwipeBack.plist", (swipe / "SkeuseSwipeBack.plist").read_bytes())
     dark = HERE.parents[1] / "dark"
     subprocess.run(["bash", str(dark / "build_dark.sh"), str((tmp / "SkeuseDark.dylib").resolve())], check=True)
     add(archive, f"{folder}/SkeuseDark.dylib", (tmp / "SkeuseDark.dylib").read_bytes(), 0o755)

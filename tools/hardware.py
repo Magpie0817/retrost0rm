@@ -134,6 +134,7 @@ def profiles(stage, donor, cellular):
     if settings.is_file():
         prefs = plistlib.loads(settings.read_bytes())
         prefs["items"] = [item for item in prefs["items"] if item.get("key") != "safari"]
+        swipe_switch(prefs["items"])
         settings.write_bytes(plistlib.dumps(prefs, fmt=plistlib.FMT_BINARY))
     general = stage / "Applications/Preferences.app/General.plist"
     prefs = plistlib.loads(general.read_bytes())
@@ -199,6 +200,13 @@ def dark_switch(app):
     (app / "Settings.plist").write_bytes(plistlib.dumps(prefs, fmt=plistlib.FMT_BINARY))
     for icon in ("DarkMode.png", "DarkMode@2x.png"):
         shutil.copyfile(Path(__file__).with_name("dark") / icon, app / icon)
+
+def swipe_switch(items):
+    """Settings > Skeuse, above the one for tweaks. The library in tools/swipeback reads it; on unless switched off."""
+    tweaks = [i for i, item in enumerate(items) if item.get("key") == "tweaks"]
+    items.insert(tweaks[0] if tweaks else len(items), {
+        "cell": "PSSwitchCell", "label": "Swipe to Go Back", "key": "swipeBack", "default": True,
+        "defaults": "com.skeuse.enhancements", "PostNotification": "com.skeuse.swipeback"})
 
 def relink_helper(source, target, shim, relink_script):
     source, target = Path(source), Path(target)

@@ -1,0 +1,996 @@
+// Swipe from the left edge to go back, like iOS 7 and later: the page follows the finger, the one before it waits
+// underneath, and the bar's title and buttons change along with it, moving the way iOS 6 moves them.
+//
+// While the finger is down, the navigation controller doesn't change: this only moves views and shows pictures of the
+// bar. Going back is one ordinary popViewControllerAnimated:NO at the end, and letting go early leaves nothing behind.
+// Where something looks different than expected, there's no swipe, and the back button works as always.
+// It's built without an iOS SDK, so this declares what it uses.
+#include "swipe_logic.h"
+
+typedef signed char BOOL;
+typedef struct { float x, y; } CGPoint;
+typedef struct { float width, height; } CGSize;
+typedef struct { CGPoint origin; CGSize size; } CGRect;
+typedef struct { float top, left, bottom, right; } UIEdgeInsets;
+typedef struct { float m11, m12, m13, m14, m21, m22, m23, m24, m31, m32, m33, m34, m41, m42, m43, m44; } CATransform3D;
+typedef struct objc_method *Method;
+typedef void (*IMP)(void);
+typedef const struct __CFData *CFDataRef;
+#define nil ((id)0)
+#define YES ((BOOL)1)
+#define NO ((BOOL)0)
+
+extern Class objc_getClass(const char *), object_getClass(id);
+extern SEL sel_registerName(const char *);
+extern Method class_getInstanceMethod(Class, SEL), class_getClassMethod(Class, SEL);
+extern IMP method_getImplementation(Method), method_setImplementation(Method, IMP), class_getMethodImplementation(Class, SEL);
+extern const char *method_getTypeEncoding(Method);
+extern int strcmp(const char *, const char *), strncmp(const char *, const char *, unsigned long);
+extern char *strstr(const char *, const char *);
+extern unsigned long strlen(const char *);
+extern void *memset(void *, int, unsigned long);
+extern int open(const char *, int, ...), close(int);
+extern long read(int, void *, unsigned long);
+extern const char *_dyld_get_image_name(unsigned);
+extern unsigned notify_register_check(const char *, int *), notify_check(int, int *);
+extern double CACurrentMediaTime(void);
+
+extern CFDataRef CFDataCreate(const void *, const unsigned char *, long);
+extern const void *CFPropertyListCreateWithData(const void *, CFDataRef, unsigned long, long *, const void **);
+extern const void *CFDictionaryGetValue(const void *, const void *);
+extern unsigned long CFGetTypeID(const void *), CFDictionaryGetTypeID(void), CFNumberGetTypeID(void);
+extern const void *const kCFBooleanFalse;
+extern unsigned char CFNumberGetValue(const void *, long, void *), CFEqual(const void *, const void *);
+extern void CFRelease(const void *);
+extern void *CFBundleGetMainBundle(void);
+extern const void *CFBundleGetIdentifier(void *);
+extern unsigned char CFStringGetCString(const void *, char *, long, unsigned);
+extern void *CGImageGetDataProvider(void *);
+extern CFDataRef CGDataProviderCopyData(void *);
+extern void CGContextTranslateCTM(void *, float, float), CGContextFillRect(void *, CGRect);
+extern void UIGraphicsBeginImageContextWithOptions(CGSize, BOOL, float), UIGraphicsEndImageContext(void);
+extern void *UIGraphicsGetCurrentContext(void);
+extern id UIGraphicsGetImageFromCurrentImageContext(void);
+
+__attribute__((objc_root_class)) @interface NSObject {
+    Class isa;
+}
++ (id)alloc;
+- (id)init;
+- (id)retain;
+- (id)autorelease;
+- (void)release;
+- (id)copy;
+- (BOOL)isKindOfClass:(Class)class;
+- (BOOL)respondsToSelector:(SEL)selector;
+- (void)performSelector:(SEL)selector withObject:(id)object afterDelay:(double)delay;
+@end
+@interface NSObject (Lists)
+- (unsigned)count;
+- (id)objectAtIndex:(unsigned)index;
+- (id)anyObject;
+- (id)allObjects;
+- (unsigned)length;
++ (id)defaultCenter;
+- (void)addObserver:(id)observer selector:(SEL)selector name:(id)name object:(id)object;
+@end
+@interface NSString : NSObject
+@end
+@interface NSConstantString : NSString
+@end
+@interface NSObject (Drawing)
++ (id)colorWithWhite:(float)white alpha:(float)alpha;
+- (void)setFill;
+- (void *)CGImage;
+- (void)renderInContext:(void *)context;
+- (void)setHidden:(BOOL)hidden;
+- (void)setSublayerTransform:(CATransform3D)transform;
+- (void)removeAllAnimations;
++ (id)displayLinkWithTarget:(id)target selector:(SEL)selector;
+- (void)addToRunLoop:(id)loop forMode:(id)mode;
+- (void)invalidate;
++ (id)mainRunLoop;
+@end
+@interface UIView : NSObject
+- (id)initWithFrame:(CGRect)frame;
+- (id)initWithImage:(id)image;
+- (CGRect)frame;
+- (CGRect)bounds;
+- (float)alpha;
+- (BOOL)isHidden;
+- (BOOL)isUserInteractionEnabled;
+- (UIView *)superview;
+- (UIView *)window;
+- (id)subviews;
+- (id)layer;
+- (id)nextResponder;
+- (id)gestureRecognizers;
+- (id)firstResponder;
+- (BOOL)isDescendantOfView:(UIView *)view;
+- (void)setFrame:(CGRect)frame;
+- (void)setAlpha:(float)alpha;
+- (void)setBackgroundColor:(id)color;
+- (void)setClipsToBounds:(BOOL)clips;
+- (void)setAutoresizesSubviews:(BOOL)resizes;
+- (void)setUserInteractionEnabled:(BOOL)enabled;
+- (void)addSubview:(UIView *)view;
+- (void)insertSubview:(UIView *)view belowSubview:(UIView *)other;
+- (void)insertSubview:(UIView *)view aboveSubview:(UIView *)other;
+- (void)removeFromSuperview;
+- (void)layoutIfNeeded;
+- (void)addGestureRecognizer:(id)recognizer;
+- (CGPoint)convertPoint:(CGPoint)point toView:(UIView *)view;
+- (void)beginDisablingInterfaceAutorotation;
+- (void)endDisablingInterfaceAutorotation;
++ (id)wrapperViewForView:(UIView *)view frame:(CGRect)frame;
+@end
+@interface UINavigationItem : NSObject
+- (BOOL)hidesBackButton;
+- (BOOL)leftItemsSupplementBackButton;
+- (id)leftBarButtonItems;
+- (id)prompt;
+- (id)_customLeftViews;
+- (id)_customRightViews;
+- (UIView *)_titleView;
+- (void)_updateViewsForBarSizeChangeAndApply:(BOOL)apply;
+- (void)_setBackButtonPressed:(BOOL)pressed;
+@end
+@interface UINavigationBar : UIView
+- (UINavigationItem *)topItem;
+- (id)items;
+- (BOOL)isTranslucent;
+- (UIView *)_backgroundView;
+- (UIView *)currentBackButton;
+- (void)disableAnimation;
+- (void)enableAnimation;
+- (void)popNavigationItem;
+- (void)_pushNavigationItem:(UINavigationItem *)item transition:(int)transition;
+- (void)_setLeftViews:(id)left rightViews:(id)right;
+- (void)updatePrompt;
+@end
+@interface UIViewController : NSObject
+- (UIView *)view;
+- (BOOL)isViewLoaded;
+- (int)_appearState;
+- (UINavigationItem *)navigationItem;
+- (id)presentedViewController;
+- (id)tabBarController;
+- (id)contentScrollView;
+- (BOOL)hidesBottomBarWhenPushed;
+- (void)beginAppearanceTransition:(BOOL)appears animated:(BOOL)animated;
+- (void)endAppearanceTransition;
+@end
+@interface UITabBarController : UIViewController
+- (UIView *)tabBar;
+- (BOOL)_isBarHidden;
+- (id)_selectedViewControllerInTabBar;
+@end
+@interface UINavigationController : UIViewController
+- (id)viewControllers;
+- (UIViewController *)topViewController;
+- (UIViewController *)disappearingViewController;
+- (UINavigationBar *)navigationBar;
+- (UIView *)navigationTransitionView;
+- (BOOL)isNavigationBarHidden;
+- (BOOL)needsDeferredTransition;
+- (BOOL)_isTransitioning;
+- (BOOL)_shouldPopFromLandscapeToPortraitOrientation;
+- (CGRect)_frameForViewController:(UIViewController *)controller;
+- (UIEdgeInsets)_expectedContentInsetDeltaForViewController:(UIViewController *)controller;
+- (void)_applyScrollContentInsetDelta:(UIEdgeInsets)delta toScrollView:(id)view;
+- (id)popViewControllerAnimated:(BOOL)animated;
+@end
+@interface UIApplication : NSObject
++ (UIApplication *)sharedApplication;
+- (void)beginIgnoringInteractionEvents;
+- (void)endIgnoringInteractionEvents;
+@end
+@interface UIPeripheralHost : NSObject
++ (UIPeripheralHost *)sharedInstance;
+- (BOOL)isOnScreen;
+- (UIView *)view;
+@end
+@interface UITouch : NSObject
+- (UIView *)view;
+- (CGPoint)locationInView:(UIView *)view;
+- (double)timestamp;
+@end
+@interface UIGestureRecognizer : NSObject
+- (id)initWithTarget:(id)target action:(SEL)action;
+- (UIView *)view;
+- (int)state;
+- (void)setState:(int)state;
+- (void)setEnabled:(BOOL)enabled;
+- (BOOL)isEnabled;
+- (void)setDelaysTouchesEnded:(BOOL)delays;
+- (void)ignoreTouch:(id)touch forEvent:(id)event;
+- (void)touchesBegan:(id)touches withEvent:(id)event;
+- (void)touchesMoved:(id)touches withEvent:(id)event;
+- (void)touchesEnded:(id)touches withEvent:(id)event;
+- (void)touchesCancelled:(id)touches withEvent:(id)event;
+- (BOOL)canBePreventedByGestureRecognizer:(id)other;
+- (void)reset;
+@end
+
+// Everything of UIKit that isn't documented, and what gets replaced. If one of these is missing or takes something else
+// than on iOS 6.1.4, nothing gets replaced at all.
+static const struct { const char *class, *method, *types; } needed[] = {
+    {"UINavigationController", "loadView", "v8@0:4"},
+    {"UIViewController", "beginAppearanceTransition:animated:", "v16@0:4c8c12"},
+    {"UIViewController", "endAppearanceTransition", "v8@0:4"},
+    {"UIViewController", "_appearState", "i8@0:4"},
+    {"UIViewController", "contentScrollView", "@8@0:4"},
+    {"UINavigationController", "popViewControllerAnimated:", "@12@0:4c8"},
+    {"UINavigationController", "navigationBar:shouldPopItem:", "c16@0:4@8@12"},
+    {"UINavigationController", "disappearingViewController", "@8@0:4"},
+    {"UINavigationController", "navigationTransitionView", "@8@0:4"},
+    {"UINavigationController", "needsDeferredTransition", "c8@0:4"},
+    {"UINavigationController", "_isTransitioning", "c8@0:4"},
+    {"UINavigationController", "_shouldPopFromLandscapeToPortraitOrientation", "c8@0:4"},
+    {"UINavigationController", "_frameForViewController:", "{CGRect={CGPoint=ff}{CGSize=ff}}12@0:4@8"},
+    {"UINavigationController", "_expectedContentInsetDeltaForViewController:", "{UIEdgeInsets=ffff}12@0:4@8"},
+    {"UINavigationController", "_applyScrollContentInsetDelta:toScrollView:", "v28@0:4{UIEdgeInsets=ffff}8@24"},
+    {"UITabBarController", "_isBarHidden", "c8@0:4"},
+    {"UITabBarController", "_selectedViewControllerInTabBar", "@8@0:4"},
+    {"UINavigationBar", "_backgroundView", "@8@0:4"},
+    {"UINavigationBar", "currentBackButton", "@8@0:4"},
+    {"UINavigationBar", "disableAnimation", "v8@0:4"},
+    {"UINavigationBar", "enableAnimation", "v8@0:4"},
+    {"UINavigationBar", "popNavigationItem", "v8@0:4"},
+    {"UINavigationBar", "_pushNavigationItem:transition:", "v16@0:4@8i12"},
+    {"UINavigationBar", "_setLeftViews:rightViews:", "v16@0:4@8@12"},
+    {"UINavigationBar", "updatePrompt", "v8@0:4"},
+    {"UINavigationItem", "_customLeftViews", "@8@0:4"},
+    {"UINavigationItem", "_customRightViews", "@8@0:4"},
+    {"UINavigationItem", "_titleView", "@8@0:4"},
+    {"UINavigationItem", "_updateViewsForBarSizeChangeAndApply:", "v12@0:4c8"},
+    {"UINavigationItem", "_setBackButtonPressed:", "v12@0:4c8"},
+    {"UIPeripheralHost", "isOnScreen", "c8@0:4"},
+    {"UIPeripheralHost", "view", "@8@0:4"},
+    {"UIWindow", "beginDisablingInterfaceAutorotation", "v8@0:4"},
+    {"UIWindow", "endDisablingInterfaceAutorotation", "v8@0:4"},
+    {"UIWindow", "firstResponder", "@8@0:4"},
+    {"UIGestureRecognizer", "setState:", "v12@0:4i8"},
+    {"UIGestureRecognizer", "ignoreTouch:forEvent:", "v16@0:4@8@12"},
+    {"UIGestureRecognizer", "touchesBegan:withEvent:", "v16@0:4@8@12"},
+    {"UIGestureRecognizer", "canBePreventedByGestureRecognizer:", "c12@0:4@8"},
+    {"UIGestureRecognizer", "reset", "v8@0:4"},
+};
+
+enum { POSSIBLE, BEGAN, CHANGED, ENDED, CANCELLED, FAILED };
+enum { NONE, FINGER, REST, CLOSING };
+
+@interface SkeuseEdgePan : UIGestureRecognizer {
+@public
+    Swipe swipe;
+    BOOL tracking;
+    double now;
+}
+@end
+@interface SkeuseSwipeBack : NSObject
+- (void)pan:(SkeuseEdgePan *)pan;
+- (void)tick:(id)link;
+- (void)stop:(id)notification;
+- (void)keyboard:(id)notification;
+@end
+static SkeuseSwipeBack *target;
+
+// The swipe that's going on. There's only one at a time.
+typedef struct { UIView *view; float y, from, to, first, last; } Part;
+static struct {
+    int phase;
+    UINavigationController *nav;
+    UIViewController *current, *previous;
+    UIView *window, *stage, *page, *under, *box, *dim, *shadow, *tabs;
+    UINavigationBar *bar;
+    UIView *front;
+    BOOL barLeaves;
+    float barAlpha;
+    CGRect pageFrame, underFrame, tabsFrame, barFrame;
+    float width, x;
+    UIEdgeInsets insets;
+    id scroll, keys, link;
+    float from, to, lasts;
+    double started;
+    BOOL handing, handedCurrent, handedPrevious, ignoring;
+    Part parts[34];
+    int count;
+} S;
+
+static BOOL is(id object, const char *class) {
+    Class c = objc_getClass(class);
+    return c && [object isKindOfClass:c];
+}
+static float middle(CGRect r) {
+    return r.origin.x + r.size.width / 2;
+}
+
+// ---- The switch in Settings > Skeuse, on unless switched off. It's read again after a change.
+static BOOL switched_on(void) {
+    static int token = -1;
+    static BOOL on = YES;
+    int changed = 1;
+    if (token < 0 && notify_register_check("com.skeuse.swipeback", &token))
+        token = -1;
+    if (token >= 0)
+        notify_check(token, &changed);
+    if (!changed)
+        return on;
+    on = YES;
+    // Read directly: CFPreferences would look inside the container of an app from the App Store
+    int file = open("/var/mobile/Library/Preferences/com.skeuse.enhancements.plist", 0);
+    if (file < 0)
+        return on;
+    static unsigned char bytes[32768];
+    long size = read(file, bytes, sizeof bytes);
+    close(file);
+    CFDataRef data = size > 0 ? CFDataCreate(0, bytes, size) : 0;
+    const void *settings = data ? CFPropertyListCreateWithData(0, data, 0, 0, 0) : 0;
+    if (settings && CFGetTypeID(settings) == CFDictionaryGetTypeID()) {
+        const void *value = CFDictionaryGetValue(settings, @"swipeBack");
+        int number = 1;
+        if (value && CFGetTypeID(value) == CFNumberGetTypeID())
+            CFNumberGetValue(value, 9, &number);
+        on = value != kCFBooleanFalse && number;
+    }
+    if (settings)
+        CFRelease(settings);
+    if (data)
+        CFRelease(data);
+    return on;
+}
+
+// ---- When there's a page to go back to
+static IMP ordinary_should_pop;
+static UIViewController *page_before(UINavigationController *nav) {
+    id pages = [nav viewControllers];
+    unsigned count = [pages count];
+    return count < 2 || [pages objectAtIndex:count - 1] != [nav topViewController] ? nil : [pages objectAtIndex:count - 2];
+}
+static BOOL can_go_back(UINavigationController *nav) {
+    UIViewController *current = [nav topViewController], *previous = page_before(nav);
+    if (S.phase || !previous || previous == current || ![nav isViewLoaded] || ![current isViewLoaded] || ![[nav view] window])
+        return NO;
+    if ([nav disappearingViewController] || [nav needsDeferredTransition] || [nav _isTransitioning] ||
+        [nav _appearState] != 2 || [current _appearState] != 2 || [nav presentedViewController] ||
+        [nav _shouldPopFromLandscapeToPortraitOrientation])
+        return NO;
+    // The same rule as in iOS 7: only where there's a back button that iOS made
+    UINavigationBar *bar = [nav navigationBar];
+    UINavigationItem *item = [current navigationItem];
+    if (!bar || [nav isNavigationBarHidden] || [bar isHidden] || [bar alpha] < .01f || ![bar isUserInteractionEnabled] ||
+        [bar topItem] != item || [item hidesBackButton])
+        return NO;
+    if (([[item leftBarButtonItems] count] || [[item _customLeftViews] count]) && ![item leftItemsSupplementBackButton])
+        return NO;
+    // Some apps ask before they go back ("Discard your changes?"). The one in Contacts only notes that the bar moves.
+    if (class_getMethodImplementation(object_getClass(nav), @selector(navigationBar:shouldPopItem:)) != ordinary_should_pop &&
+        !is(nav, "ABPeoplePickerNavigationController"))
+        return NO;
+    UIView *page = [[current view] superview], *stage = [nav navigationTransitionView];
+    return is(page, "UIViewControllerWrapperView") && [page superview] == stage && [[stage subviews] count] == 1 &&
+           [page frame].size.width > 100;
+}
+// In a menu that slides the whole app aside, the page's edge isn't the screen's edge
+static BOOL at_screen_edge(UIView *view) {
+    UIView *window = [view window];
+    if (!window)
+        return NO;
+    CGPoint p = {0, [view bounds].size.height / 2};
+    p = [view convertPoint:p toView:nil];
+    CGSize size = [window bounds].size;
+#define NEAR(a, b) ((a) - (b) < 1 && (b) - (a) < 1)
+    return NEAR(p.x, 0) || NEAR(p.x, size.width) || NEAR(p.y, 0) || NEAR(p.y, size.height);
+}
+
+// ---- The finger
+@implementation SkeuseEdgePan
+- (void)touchesBegan:(id)touches withEvent:(id)event {
+    if (tracking && [self state] != POSSIBLE) {
+        // A second finger doesn't matter anymore
+        id all = [touches allObjects];
+        for (unsigned i = 0; i < [all count]; i++)
+            [self ignoreTouch:[all objectAtIndex:i] forEvent:event];
+        return;
+    }
+    UITouch *touch = [touches anyObject];
+    UIView *view = [self view];
+    id nav = [view nextResponder];
+    CGPoint p = [touch locationInView:view];
+    BOOL fits = !tracking && [touches count] == 1 && p.x >= 0 && p.x <= SWIPE_EDGE && is(nav, "UINavigationController") &&
+                switched_on() && can_go_back(nav) && at_screen_edge(view);
+    for (UIView *under = [touch view]; fits && under && under != view; under = [under superview])
+        if (is(under, "UISlider"))
+            fits = NO;
+    if (!fits) {
+        [self setState:FAILED];
+        return;
+    }
+    tracking = YES;
+    swipe_down(&swipe, p.x, p.y, [touch timestamp]);
+}
+- (void)touchesMoved:(id)touches withEvent:(id)event {
+    if (!tracking)
+        return;
+    UITouch *touch = [touches anyObject];
+    UIView *view = [self view];
+    CGPoint p = [touch locationInView:view];
+    now = [touch timestamp];
+    if ([self state] != POSSIBLE) {
+        swipe_note(&swipe, p.x, now);
+        [self setState:CHANGED];
+        return;
+    }
+    int answer = swipe_move(&swipe, p.x, p.y, now);
+    if (answer == SWIPE_NO || (answer == SWIPE_GO && !can_go_back([view nextResponder])))
+        [self setState:FAILED];
+    else if (answer == SWIPE_GO)
+        [self setState:BEGAN];
+    if ([self state] != BEGAN)
+        return;
+    // With a quick finger, a list may have started to scroll in the same moment
+    for (UIView *under = [touch view]; under; under = under == view ? nil : [under superview]) {
+        id all = [[[under gestureRecognizers] copy] autorelease];
+        for (unsigned i = 0; i < [all count]; i++) {
+            UIGestureRecognizer *other = [all objectAtIndex:i];
+            if (other != self && ([other state] == BEGAN || [other state] == CHANGED) && [other isEnabled]) {
+                [other setEnabled:NO];
+                [other setEnabled:YES];
+            }
+        }
+    }
+}
+- (void)touchesEnded:(id)touches withEvent:(id)event {
+    now = [[touches anyObject] timestamp];
+    [self setState:tracking && [self state] != POSSIBLE ? ENDED : FAILED];
+}
+- (void)touchesCancelled:(id)touches withEvent:(id)event {
+    [self setState:tracking && [self state] != POSSIBLE ? CANCELLED : FAILED];
+}
+- (BOOL)canBePreventedByGestureRecognizer:(id)other {
+    return !is(other, "UIPanGestureRecognizer") && !is(other, "UISwipeGestureRecognizer");
+}
+- (void)reset {
+    [super reset];
+    tracking = NO;
+}
+@end
+
+// ---- Pictures of the bar
+#define BAR_SHADOW 6.f
+typedef struct { UIView *view; id picture; CGRect frame; float alpha; int kind; } Thing;
+typedef struct { Thing things[16]; int count; BOOL complete; id background; CGRect title, button; BOOL hasTitle, hasButton; } Look;
+enum { OTHER, TITLE, BUTTON };
+
+static id picture_of(UIView *view, float extra) {
+    CGRect b = [view bounds];
+    CGSize size = {b.size.width, b.size.height + extra};
+    if (size.width < 1 || size.height < 1 || size.width > 1400 || size.height > 1400)
+        return nil;
+    UIGraphicsBeginImageContextWithOptions(size, NO, 0);
+    void *context = UIGraphicsGetCurrentContext();
+    id picture = nil;
+    if (context) {
+        CGContextTranslateCTM(context, -b.origin.x, -b.origin.y);
+        [[view layer] renderInContext:context];
+        picture = UIGraphicsGetImageFromCurrentImageContext();
+    }
+    UIGraphicsEndImageContext();
+    return picture;
+}
+static void look_at(UINavigationBar *bar, Look *look) {
+    UIView *background = [bar _backgroundView], *title = [[bar topItem] _titleView], *button = [bar currentBackButton];
+    id views = [[[bar subviews] copy] autorelease];
+    memset(look, 0, sizeof *look);
+    look->complete = YES;
+    for (unsigned i = 0; i < [views count]; i++) {
+        UIView *view = [views objectAtIndex:i];
+        if (view == background || [view isHidden] || [view alpha] < .01f)
+            continue;
+        id picture = picture_of(view, 0);
+        if (!picture)
+            continue;
+        if (look->count == 16) {
+            look->complete = NO;
+            break;
+        }
+        Thing *thing = &look->things[look->count++];
+        thing->view = view;
+        thing->picture = picture;
+        thing->frame = [view frame];
+        thing->alpha = [view alpha];
+        thing->kind = view == title ? TITLE : view == button ? BUTTON : OTHER;
+        if (view == title) {
+            look->title = thing->frame;
+            look->hasTitle = YES;
+        } else if (view == button) {
+            look->button = thing->frame;
+            look->hasButton = YES;
+        }
+    }
+    // The bar without its things. This stays between two pictures of the screen, so nobody sees them go.
+    for (int i = 0; i < look->count; i++)
+        [[look->things[i].view layer] setHidden:YES];
+    look->background = picture_of(bar, BAR_SHADOW);
+    for (int i = 0; i < look->count; i++)
+        [[look->things[i].view layer] setHidden:NO];
+    if (!look->background)
+        look->complete = NO;
+}
+static BOOL same_picture(id a, id b) {
+    CFDataRef one = CGDataProviderCopyData(CGImageGetDataProvider([a CGImage]));
+    CFDataRef two = CGDataProviderCopyData(CGImageGetDataProvider([b CGImage]));
+    BOOL same = one && two && CFEqual(one, two);
+    if (one)
+        CFRelease(one);
+    if (two)
+        CFRelease(two);
+    return same;
+}
+static BOOL empty(id text) {
+    return ![text length];
+}
+// The bar can show its earlier state for a moment, if that doesn't disturb anybody
+static BOOL can_look_back(void) {
+    UINavigationItem *top = [S.current navigationItem], *before = [S.previous navigationItem];
+    id items = [S.bar items];
+    unsigned count = [items count];
+    if (count < 2 || [items objectAtIndex:count - 1] != top || [items objectAtIndex:count - 2] != before)
+        return NO;
+    if (!empty([top prompt]) || !empty([before prompt]))
+        return NO;
+    id focus = [S.window firstResponder];
+    if (is(focus, "UIView") && [focus isDescendantOfView:S.bar])
+        return NO;
+    if (is(S.nav, "ABPeoplePickerNavigationController"))
+        return YES;
+    return ![S.nav respondsToSelector:sel_registerName("navigationBar:poppedItem:")] &&
+           ![S.nav respondsToSelector:sel_registerName("navigationBar:didPopItem:")] &&
+           ![S.nav respondsToSelector:sel_registerName("navigationBar:shouldPushItem:")] &&
+           ![S.nav respondsToSelector:sel_registerName("navigationBar:pushedItem:")] &&
+           ![S.nav respondsToSelector:sel_registerName("navigationBar:didPushItem:")];
+}
+// The same steps as in UIKit's own pop and push without animation, there and back in one go
+static BOOL look_back(Look *look) {
+    UINavigationBar *bar = S.bar;
+    UINavigationItem *top = [[[bar topItem] retain] autorelease];
+    [bar disableAnimation];
+    [bar popNavigationItem];
+    UINavigationItem *before = [bar topItem];
+    [before _updateViewsForBarSizeChangeAndApply:NO];
+    [bar _setLeftViews:[before _customLeftViews] rightViews:[before _customRightViews]];
+    [bar updatePrompt];
+    [bar enableAnimation];
+    [bar layoutIfNeeded];
+    look_at(bar, look);
+    [bar _pushNavigationItem:top transition:0];
+    [bar layoutIfNeeded];
+    return [bar topItem] == top && look->complete;
+}
+static void add_part(id picture, CGRect frame, float to, float first, float last) {
+    if (S.count == sizeof S.parts / sizeof *S.parts)
+        return;
+    UIView *view = [[objc_getClass("UIImageView") alloc] initWithImage:picture];
+    [S.front addSubview:view];
+    [view release];
+    Part *part = &S.parts[S.count++];
+    part->view = view;
+    part->y = frame.origin.y;
+    part->from = frame.origin.x;
+    part->to = to;
+    part->first = first;
+    part->last = last;
+}
+static void build_bar(const Look *now, const Look *then) {
+    float width = S.barFrame.size.width;
+    CGRect whole = {{0, 0}, S.barFrame.size};
+    S.front = [[UIView alloc] initWithFrame:whole];
+    [S.front setClipsToBounds:YES];
+    [S.front setUserInteractionEnabled:NO];
+    if (!then) {
+        // The page before has no bar, so this one leaves with its page
+        S.barLeaves = YES;
+        add_part(now->background, whole, 0, 1, 1);
+        for (int i = 0; i < now->count; i++)
+            add_part(now->things[i].picture, now->things[i].frame, now->things[i].frame.origin.x, now->things[i].alpha,
+                     now->things[i].alpha);
+        return;
+    }
+    if (same_picture(now->background, then->background)) {
+        add_part(now->background, whole, 0, 1, 1);
+    } else {
+        add_part(now->background, whole, 0, 1, [S.bar isTranslucent] ? 0 : 1);
+        add_part(then->background, whole, 0, 0, 1);
+    }
+    // iOS 6's own movements: the old title leaves to the right, the back button becomes the title, a new one comes in
+    for (int i = 0; i < now->count; i++) {
+        const Thing *thing = &now->things[i];
+        float to = thing->frame.origin.x;
+        if (thing->kind == TITLE)
+            to = width;
+        else if (thing->kind == BUTTON)
+            to = (then->hasTitle ? middle(then->title) : width / 2) - middle(thing->frame) - 12;
+        add_part(thing->picture, thing->frame, to, thing->alpha, 0);
+    }
+    for (int i = 0; i < then->count; i++) {
+        const Thing *thing = &then->things[i];
+        CGRect start = thing->frame;
+        if (thing->kind == TITLE && now->hasButton)
+            start.origin.x = now->button.origin.x + 12;
+        else if (thing->kind != OTHER)
+            start.origin.x = -start.size.width;
+        add_part(thing->picture, start, thing->frame.origin.x, 0, thing->alpha);
+    }
+}
+
+// ---- The pages
+static float whole_pixels(float x) {
+    return (float)((int)(x * 2 + 20000.5f) - 20000) / 2;
+}
+static void set_x(UIView *view, CGRect frame, float x) {
+    frame.origin.x = x;
+    [view setFrame:frame];
+}
+static void move_keyboard(id view, float x) {
+    CATransform3D t = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, 0, 1};
+    [[view layer] setSublayerTransform:t];
+}
+static void place(float x) {
+    x = whole_pixels(x);
+    float part = x / S.width, behind = whole_pixels(.3f * (S.width - x));
+    S.x = x;
+    set_x(S.page, S.pageFrame, S.pageFrame.origin.x + x);
+    CGRect box = {{S.pageFrame.origin.x, 0}, {x, [S.stage bounds].size.height}}, all = {{0, 0}, box.size};
+    [S.box setFrame:box];
+    set_x(S.under, S.underFrame, S.underFrame.origin.x - S.pageFrame.origin.x - behind);
+    set_x(S.tabs, S.tabsFrame, -behind);
+    [S.dim setFrame:all];
+    [S.dim setAlpha:.1f * (1 - part)];
+    CGRect shadow = {{x - 10, 0}, {10, box.size.height}};
+    [S.shadow setFrame:shadow];
+    [S.shadow setAlpha:1 - part * part];
+    CGRect bar = S.barFrame;
+    if (S.barLeaves)
+        bar.origin.x += x;
+    [S.front setFrame:bar];
+    for (int i = 0; i < S.count; i++) {
+        Part *p = &S.parts[i];
+        CGRect frame = [p->view bounds];
+        frame.origin.x = whole_pixels(p->from + (p->to - p->from) * part);
+        frame.origin.y = p->y;
+        [p->view setFrame:frame];
+        [p->view setAlpha:p->first + (p->last - p->first) * part];
+    }
+    if (S.keys)
+        move_keyboard(S.keys, x);
+}
+// Soft and only at the page's edge
+static id shadow_picture(void) {
+    static id picture;
+    if (picture)
+        return picture;
+    CGSize size = {10, 1};
+    UIGraphicsBeginImageContextWithOptions(size, NO, 1);
+    void *context = UIGraphicsGetCurrentContext();
+    for (int i = 0; context && i < 10; i++) {
+        CGRect r = {{i, 0}, {1, 1}};
+        [[objc_getClass("UIColor") colorWithWhite:0 alpha:.0025f * (i + 1) * (i + 1)] setFill];
+        CGContextFillRect(context, r);
+    }
+    picture = [UIGraphicsGetImageFromCurrentImageContext() retain];
+    UIGraphicsEndImageContext();
+    return picture;
+}
+// Pages can hide the tab bar while they're open. It comes back together with the page before.
+static void add_tabs(void) {
+    UITabBarController *tabs = [S.nav tabBarController];
+    if (!tabs || ![tabs _isBarHidden] || [tabs _selectedViewControllerInTabBar] != S.nav)
+        return;
+    id pages = [S.nav viewControllers];
+    for (unsigned i = 0; i + 1 < [pages count]; i++)
+        if ([[pages objectAtIndex:i] hidesBottomBarWhenPushed])
+            return;
+    UIView *bar = [tabs tabBar];
+    BOOL hidden = [bar isHidden];
+    [[bar layer] setHidden:NO];
+    id picture = picture_of(bar, 0);
+    [[bar layer] setHidden:hidden];
+    if (!picture)
+        return;
+    S.tabsFrame.size = [bar bounds].size;
+    S.tabsFrame.origin.x = 0;
+    S.tabsFrame.origin.y = [S.stage bounds].size.height - S.tabsFrame.size.height;
+    S.underFrame.size.height -= S.tabsFrame.size.height;
+    S.tabs = [[objc_getClass("UIImageView") alloc] initWithImage:picture];
+}
+static BOOL has_insets(void) {
+    return S.insets.top != 0 || S.insets.bottom != 0;
+}
+static void add_insets(float sign) {
+    UIEdgeInsets i = {S.insets.top * sign, S.insets.left * sign, S.insets.bottom * sign, S.insets.right * sign};
+    if (S.scroll && has_insets())
+        [S.nav _applyScrollContentInsetDelta:i toScrollView:S.scroll];
+}
+
+// Takes away everything that was added. The pages and the controllers are already as they should be.
+static void clear(void) {
+    [S.link invalidate];
+    [S.front removeFromSuperview];
+    if (S.bar && S.front)
+        [S.bar setAlpha:S.barAlpha];
+    [S.bar setUserInteractionEnabled:YES];
+    [S.page setUserInteractionEnabled:YES];
+    [S.box removeFromSuperview];
+    if (S.keys && S.x > 0)
+        // It stays outside until it's gone, unless the next page wants it before that
+        [target performSelector:@selector(keyboard:) withObject:S.keys afterDelay:.4];
+    else if (S.keys)
+        move_keyboard(S.keys, 0);
+    [S.window endDisablingInterfaceAutorotation];
+    if (S.ignoring)
+        [[objc_getClass("UIApplication") sharedApplication] endIgnoringInteractionEvents];
+    id all[] = {S.front, S.box, S.dim, S.shadow, S.tabs, S.under, S.page, S.stage, S.bar, S.scroll, S.keys, S.link,
+                S.window, S.previous, S.current, S.nav};
+    memset(&S, 0, sizeof S);
+    for (unsigned i = 0; i < sizeof all / sizeof *all; i++)
+        [all[i] autorelease];
+}
+static void put_previous_away(void) {
+    add_insets(-1);
+    if (S.box && [S.under superview] == S.box)
+        [[S.previous view] removeFromSuperview];
+}
+// Lets go of the page: everything as before. The same calls in the same order as in iOS 7.
+static void cancel(void) {
+    S.phase = CLOSING;
+    place(0);
+    put_previous_away();
+    [S.previous beginAppearanceTransition:NO animated:YES];
+    [S.previous endAppearanceTransition];
+    [S.current beginAppearanceTransition:YES animated:YES];
+    [S.current endAppearanceTransition];
+    if (S.front)
+        [[S.bar layer] removeAllAnimations];
+    if ([S.nav isNavigationBarHidden] && [S.page superview] == S.stage)
+        [S.page setFrame:[S.nav _frameForViewController:S.current]];
+    clear();
+}
+static void finish(void) {
+    S.phase = CLOSING;
+    place(S.width);
+    add_insets(-1);
+    S.insets.top = S.insets.bottom = 0;
+    // Both already know that they come and go, so the calls to say so are left out in begin() below. UIKit's calls at
+    // the end then come from UIKit itself, in its order.
+    S.handing = YES;
+    [S.nav popViewControllerAnimated:NO];
+    [[S.nav view] layoutIfNeeded];
+    S.handing = NO;
+    id pages = [S.nav viewControllers];
+    for (unsigned i = 0; i < [pages count]; i++)
+        if ([pages objectAtIndex:i] == S.current) {
+            cancel();
+            return;
+        }
+    if (!S.handedCurrent)
+        [S.current endAppearanceTransition];
+    if (!S.handedPrevious)
+        [S.previous endAppearanceTransition];
+    clear();
+}
+// The app changed its pages by itself in the meantime, or they're gone from the screen
+static BOOL still_there(void) {
+    return [S.nav topViewController] == S.current && page_before(S.nav) == S.previous && ![S.nav disappearingViewController] &&
+           [S.stage window] == S.window && [S.page superview] == S.stage;
+}
+static void give_up(void) {
+    UIViewController *top = [S.nav topViewController];
+    S.phase = CLOSING;
+    if (top == S.current && page_before(S.nav) == S.previous) {
+        cancel();
+        return;
+    }
+    // UIKit may be moving this page right now, so it stays as it is. Both controllers get the rest of their calls.
+    put_previous_away();
+    [S.current endAppearanceTransition];
+    if (top != S.previous)
+        [S.previous beginAppearanceTransition:NO animated:NO];
+    [S.previous endAppearanceTransition];
+    S.x = 0;
+    clear();
+}
+
+static void start(UINavigationController *nav) {
+    if (!can_go_back(nav))
+        return;
+    memset(&S, 0, sizeof S);
+    S.phase = CLOSING;
+    S.nav = [nav retain];
+    S.current = [[nav topViewController] retain];
+    S.previous = [page_before(nav) retain];
+    S.window = [[[nav view] window] retain];
+    S.stage = [[nav navigationTransitionView] retain];
+    S.page = [[[S.current view] superview] retain];
+    S.pageFrame = [S.page frame];
+    S.width = S.pageFrame.size.width;
+    S.bar = [[nav navigationBar] retain];
+    S.barFrame = [S.bar frame];
+    S.barFrame.size.height += BAR_SHADOW;
+    S.barAlpha = [S.bar alpha];
+    [S.window beginDisablingInterfaceAutorotation];
+    [S.bar setUserInteractionEnabled:NO];
+    [S.page setUserInteractionEnabled:NO];
+
+    static Look now, then;
+    [[S.previous navigationItem] _setBackButtonPressed:NO];
+    look_at(S.bar, &now);
+
+    // Loads the page if it isn't there anymore, then says what happens. The app may do anything in there.
+    [S.previous view];
+    [S.current beginAppearanceTransition:NO animated:YES];
+    [S.previous beginAppearanceTransition:YES animated:YES];
+    if (!still_there()) {
+        give_up();
+        return;
+    }
+    // If the bar went away just now, this page would move up with it
+    [[S.page layer] removeAllAnimations];
+    [S.page setFrame:S.pageFrame];
+
+    S.underFrame = [nav _frameForViewController:S.previous];
+    add_tabs();
+    S.under = [[objc_getClass("UIViewControllerWrapperView") wrapperViewForView:[S.previous view] frame:S.underFrame] retain];
+    S.scroll = [[S.previous contentScrollView] retain];
+    S.insets = [nav _expectedContentInsetDeltaForViewController:S.previous];
+    add_insets(1);
+
+    // The page before lies in a box that's as wide as the gap, so it can't shine through a page without background
+    CGRect zero = {{0, 0}, {0, 0}};
+    S.box = [[UIView alloc] initWithFrame:zero];
+    [S.box setClipsToBounds:YES];
+    [S.box setAutoresizesSubviews:NO];
+    [S.box setUserInteractionEnabled:NO];
+    S.dim = [[UIView alloc] initWithFrame:zero];
+    [S.dim setBackgroundColor:[objc_getClass("UIColor") colorWithWhite:0 alpha:1]];
+    S.shadow = [[objc_getClass("UIImageView") alloc] initWithImage:shadow_picture()];
+    [S.box addSubview:S.under];
+    if (S.tabs)
+        [S.box addSubview:S.tabs];
+    [S.box addSubview:S.dim];
+    [S.box addSubview:S.shadow];
+    [S.stage insertSubview:S.box belowSubview:S.page];
+
+    if (now.complete) {
+        if ([nav isNavigationBarHidden])
+            build_bar(&now, 0);
+        else if (can_look_back() && look_back(&then))
+            build_bar(&now, &then);
+    }
+    if (S.front) {
+        [[S.bar superview] insertSubview:S.front aboveSubview:S.bar];
+        [S.bar setAlpha:0];
+    }
+    UIPeripheralHost *host = [objc_getClass("UIPeripheralHost") sharedInstance];
+    if ([host isOnScreen] && [[[host view] layer] respondsToSelector:@selector(setSublayerTransform:)])
+        S.keys = [[host view] retain];
+    S.link = [[objc_getClass("CADisplayLink") displayLinkWithTarget:target selector:@selector(tick:)] retain];
+    [S.link addToRunLoop:[objc_getClass("NSRunLoop") mainRunLoop] forMode:@"kCFRunLoopCommonModes"];
+    S.phase = FINGER;
+}
+
+@implementation SkeuseSwipeBack
+- (void)pan:(SkeuseEdgePan *)pan {
+    int state = [pan state];
+    if (state == BEGAN)
+        start([[pan view] nextResponder]);
+    if (S.phase != FINGER || [S.nav view] != [pan view])
+        return;
+    if (!still_there()) {
+        give_up();
+        return;
+    }
+    if (state == BEGAN || state == CHANGED) {
+        place(swipe_shift(&pan->swipe, S.width));
+        return;
+    }
+    float speed = state == ENDED ? swipe_speed(&pan->swipe, pan->now) : 0;
+    BOOL goes = state == ENDED && swipe_finishes(S.x, S.width, speed);
+    S.phase = REST;
+    S.from = S.x;
+    S.to = goes ? S.width : 0;
+    S.lasts = swipe_time(goes ? S.width - S.x : S.x, S.width, goes ? speed : -speed);
+    S.started = CACurrentMediaTime();
+    S.ignoring = YES;
+    [[objc_getClass("UIApplication") sharedApplication] beginIgnoringInteractionEvents];
+}
+- (void)tick:(id)link {
+    if (S.phase != FINGER && S.phase != REST)
+        return;
+    if (!still_there()) {
+        give_up();
+        return;
+    }
+    if (S.phase == FINGER)
+        return;
+    float part = S.lasts > 0 ? (float)((CACurrentMediaTime() - S.started) / S.lasts) : 1;
+    if (part < 1)
+        place(S.from + (S.to - S.from) * swipe_ease(part));
+    else if (S.to > 0)
+        finish();
+    else
+        cancel();
+}
+// The app goes to the background, or a call makes the status bar taller
+- (void)stop:(id)notification {
+    if (S.phase == REST && S.to > 0 && still_there())
+        finish();
+    else if (S.phase == FINGER || S.phase == REST)
+        give_up();
+}
+- (void)keyboard:(id)notification {
+    UIPeripheralHost *host = [objc_getClass("UIPeripheralHost") sharedInstance];
+    if (!S.keys)
+        move_keyboard([host view], 0);
+}
+@end
+
+// ---- What gets replaced
+static void (*original_load)(id, SEL);
+static void load(UINavigationController *nav, SEL cmd) {
+    original_load(nav, cmd);
+    if (![nav isViewLoaded])
+        return;
+    SkeuseEdgePan *pan = [[SkeuseEdgePan alloc] initWithTarget:target action:@selector(pan:)];
+    [pan setDelaysTouchesEnded:NO];
+    [[nav view] addGestureRecognizer:pan];
+    [pan release];
+}
+static void (*original_begin)(id, SEL, BOOL, BOOL);
+static void begin(id controller, SEL cmd, BOOL appears, BOOL animated) {
+    if (S.handing && controller == S.current && !appears)
+        S.handedCurrent = YES;
+    else if (S.handing && controller == S.previous && appears)
+        S.handedPrevious = YES;
+    else
+        original_begin(controller, cmd, appears, animated);
+}
+
+static BOOL wanted(void) {
+    // Only apps. The Home Screen and services have no pages, or not for this. Setup and services with a screen don't either.
+    static const char *const never[] = {"com.apple.purplebuddy", "com.apple.quicklook", "com.apple.TextInput", "com.apple.AdSheet"};
+    const char *path = _dyld_get_image_name(0);
+    if (!path || strstr(path, "/SpringBoard.app/") || !strstr(path, "/Applications/") || !strstr(path, ".app/"))
+        return NO;
+    const void *name = CFBundleGetIdentifier(CFBundleGetMainBundle());
+    char id[200];
+    if (name && CFStringGetCString(name, id, sizeof id, 0x08000100))
+        for (unsigned i = 0; i < sizeof never / sizeof *never; i++)
+            if (!strncmp(id, never[i], strlen(never[i])))
+                return NO;
+    return YES;
+}
+static IMP replace(const char *class, const char *method, IMP new) {
+    return method_setImplementation(class_getInstanceMethod(objc_getClass(class), sel_registerName(method)), new);
+}
+__attribute__((constructor)) static void setup(void) {
+    if (!wanted())
+        return;
+    for (unsigned i = 0; i < sizeof needed / sizeof *needed; i++) {
+        Class class = objc_getClass(needed[i].class);
+        Method method = class ? class_getInstanceMethod(class, sel_registerName(needed[i].method)) : 0;
+        const char *types = method ? method_getTypeEncoding(method) : 0;
+        if (!types || strcmp(types, needed[i].types))
+            return;
+    }
+    Class wrapper = objc_getClass("UIViewControllerWrapperView");
+    if (!wrapper || !class_getClassMethod(wrapper, @selector(wrapperViewForView:frame:)) || !objc_getClass("CADisplayLink"))
+        return;
+    ordinary_should_pop = class_getMethodImplementation(objc_getClass("UINavigationController"), @selector(navigationBar:shouldPopItem:));
+    target = [[SkeuseSwipeBack alloc] init];
+    id center = [objc_getClass("NSNotificationCenter") defaultCenter];
+    [center addObserver:target selector:@selector(stop:) name:@"UIApplicationWillResignActiveNotification" object:nil];
+    [center addObserver:target selector:@selector(stop:) name:@"UIApplicationWillChangeStatusBarFrameNotification" object:nil];
+    [center addObserver:target selector:@selector(keyboard:) name:@"UIKeyboardWillShowNotification" object:nil];
+    original_begin = (void *)replace("UIViewController", "beginAppearanceTransition:animated:", (IMP)begin);
+    original_load = (void *)replace("UINavigationController", "loadView", (IMP)load);
+}

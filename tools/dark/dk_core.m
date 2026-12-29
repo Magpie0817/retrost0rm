@@ -80,13 +80,23 @@ static void plain(const char *t, char *o, int n) {      // a type encoding witho
     }
     *o = 0;
 }
+static BOOL g_home;                                      // this is SpringBoard
 static void hook(struct dk_hook *h) {
-    Class c = objc_getClass(h->cls); if (!c) return; BOOL meta = h->sel[0] == '+', later = h->types[0] == '?'; if (meta) c = object_getClass((id)c);
+    char mark = h->types[0]; if (g_home ? mark != '!' && mark != '&' : mark == '!') return;
+    Class c = objc_getClass(h->cls); if (!c) return; BOOL meta = h->sel[0] == '+', later = mark == '?', skip = later || mark == '!' || mark == '&'; if (meta) c = object_getClass((id)c);
     SEL s = sel_registerName(h->sel + meta); Method m = class_getInstanceMethod(c, s); if ((!m && later) || __sync_lock_test_and_set(&h->state, 1)) return;      // once, whichever thread comes first
-    const char *t = m ? method_getTypeEncoding(m) : 0; char a[256], b[256] = ""; plain(h->types + later, a, sizeof a); if (t) plain(t, b, sizeof b);
+    const char *t = m ? method_getTypeEncoding(m) : 0; char a[256], b[256] = ""; plain(h->types + skip, a, sizeof a); if (t) plain(t, b, sizeof b);
     if (strcmp(a, b)) { NSLog(@"SkeuseDark: skipped %s %s (%s)", h->cls, h->sel, t ? t : "missing"); return; }
     *(IMP *)h->old = method_getImplementation(m);
     if (!class_addMethod(c, s, (IMP)h->with, t)) method_setImplementation(m, (IMP)h->with);
+}
+void dk_home(BOOL on) {
+    g_home = YES;
+    for (struct dk_hook *h = &first_hook; h < &last_hook; h++) {
+        if (on && !h->state) hook(h); if (on || !h->state) continue; h->state = 0;
+        Class c = objc_getClass(h->cls); Method m = c ? class_getInstanceMethod(h->sel[0] == '+' ? object_getClass((id)c) : c, sel_registerName(h->sel + (h->sel[0] == '+'))) : 0;
+        if (m && method_getImplementation(m) == (IMP)h->with) method_setImplementation(m, *(IMP *)h->old);
+    }
 }
 static void hook_all(void *late) { for (struct dk_hook *h = &first_hook; h < &last_hook; h++) if (!h->state) hook(h); }
 

@@ -1,5 +1,6 @@
 // dk_switch.m : the part that runs in the Home Screen. An app keeps the look it was started with, so when a switch in Settings is used,
 // the apps it is for are ended if they wait in the background, and Settings is opened again. What plays music and a running call are left alone.
+// The Home Screen's own search page (dk_home.m) changes its look at once.
 #include "dk.h"
 #include <dispatch/dispatch.h>
 #include <dlfcn.h>
@@ -13,9 +14,11 @@
 @end
 
 static CFDictionaryRef g_was;                             // the settings the running apps were started with
+#define HOME "com.apple.springboard"
 
 static void look_again(void) {
     CFDictionaryRef was = g_was, now = dk_settings(); g_was = now;
+    BOOL home = dk_wants(now, HOME); if (home != dk_wants(was, HOME)) { dk_home(home); dk_home_page(home); }
     void (*end)(NSString *, int, BOOL, NSString *) = dlsym(RTLD_DEFAULT, "BKSTerminateApplicationForReasonAndReportWithDescription");
     id board = [objc_getClass("SpringBoard") sharedApplication], media = [objc_getClass("SBMediaController") sharedInstance], front = [board _accessibilityFrontMostApplication];
     id playing = [media isPlaying] ? [media nowPlayingApplication] : 0; BOOL call = [[objc_getClass("SBTelephonyManager") sharedTelephonyManagerCreatingIfNecessary:NO] activeCallExists], again = NO;
@@ -32,7 +35,7 @@ static void look_again(void) {
 }
 
 void dk_watch_switch(void) {
-    static int token, last; g_was = dk_settings(); dk_watch_launch();
+    static int token, last; g_was = dk_settings(); dk_watch_launch(); if (dk_wants(g_was, HOME)) dk_home(YES);
     notify_register_dispatch("com.skeuse.darkmode", &token, dispatch_get_main_queue(), ^(int t) {
         int mine = ++last; dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 500 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ if (mine == last) look_again(); });      // when the switch has come to rest
     });

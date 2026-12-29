@@ -15,7 +15,7 @@ static inline CGRect dk_rect(float x, float y, float w, float h) { return (CGRec
 @interface NSString : NSObject - (BOOL)isEqualToString:(id)s; - (const char *)UTF8String; @end
 @interface NSArray : NSObject - (NSUInteger)count; - (id)objectAtIndex:(NSUInteger)i; - (NSUInteger)indexOfObjectIdenticalTo:(id)o; @end
 @interface UIColor : NSObject
-+ (UIColor *)colorWithCGColor:(CGColorRef)c; + (UIColor *)colorWithPatternImage:(UIImage *)i; + (UIColor *)clearColor; - (CGColorRef)CGColor; - (void)set; - (void)setFill; - (void)setStroke;
++ (UIColor *)colorWithCGColor:(CGColorRef)c; + (UIColor *)colorWithPatternImage:(UIImage *)i; + (UIColor *)clearColor; + (UIColor *)blackColor; - (CGColorRef)CGColor; - (void)set; - (void)setFill; - (void)setStroke;
 @end
 @interface UIImage : NSObject
 + (UIImage *)kitImageNamed:(id)n; - (id)initWithCGImage:(CGImageRef)i scale:(float)s orientation:(NSInteger)o; - (CGImageRef)CGImage; - (float)scale; - (CGSize)size; - (NSInteger)imageOrientation;
@@ -37,6 +37,7 @@ extern void NSLog(id, ...); extern const float *CGColorGetComponents(CGColorRef)
 // types = the method's type encoding without the numbers and without what is inside of structs: v@:@  {CGSize}@:{CGSize}f  ^{CGColor}@:  (listed in uikit_classes.txt).
 // A method that is missing or has other types is left alone and logged once. If the class isn't loaded yet, the hook waits for it.
 // "?" before the types: another framework adds this method to the class, the hook waits for it, too.
+// "!" before the types: only in the Home Screen. "&": there, too. Nothing else of the library runs in it.
 struct dk_hook { const char *cls, *sel, *types; void *with, *old; int state; };
 #define HOOK(ret, name, cls_, sel_, types_, ...) \
     static ret (*old_##name)(id, SEL, ##__VA_ARGS__); static ret new_##name(id self, SEL _cmd, ##__VA_ARGS__); \
@@ -106,6 +107,7 @@ BOOL dk_wanted_for(const char *id);                                     // the s
 BOOL dk_can(const char *id);                                            // NO for apps that always keep their look
 BOOL dk_is_page(UIView *v); void dk_page_ground(UIView *v, BOOL dark);  // the page of a UIWebView; it lies on something dark, or not any more (dk_web.m)
 void dk_watch_switch(void), dk_watch_launch(void), dk_settings_page(void);      // dk_switch.m, dk_launch.m, dk_settings.m
+void dk_home(BOOL on), dk_home_page(BOOL dark);                          // the hooks of the Home Screen in or out; its search page in the look of the switch (dk_home.m)
 int dk_draws_itself(UIView *v);                                         // 0 = no (or only a text or picture), 1 = in a drawRect: of a framework, 2 = of the app
 void dk_settle(UIView *v), dk_drawn(UIView *v, BOOL dark), dk_painted(UIView *v, int surface, CGColorRef was, CGColorRef now);      // v is about to be drawn; its text was drawn, as on a dark surface or not; what its drawRect: painted over its area
 

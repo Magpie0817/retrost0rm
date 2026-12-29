@@ -341,10 +341,11 @@ static void my_xpc_connection_send_message(xpc_t c, xpc_t m) {
 }
 DYLD_INTERPOSE(my_xpc_connection_send_message, xpc_connection_send_message)
 
-/* iOS 6 sends hold and swap without a call id, iOS 10 then ignores them. */
+/* iOS 6 sends hold and swap without a call id, iOS 10 then ignores them. CommCenter also looks for "kUuid" in
+ * objects that aren't dictionaries during a call: that gives nothing, but reading a string from them aborts. */
 static xpc_t my_xpc_dictionary_get_value(xpc_t d, const char *k) {
     xpc_t v = xpc_dictionary_get_value(d, k);
-    if (v || !k || strcmp(k, "kUuid")) return v;
+    if (v || !d || !k || strcmp(k, "kUuid") || xpc_get_type(d) != &_xpc_type_dictionary) return v;
     const char *rq = xpc_dictionary_get_string(d, "kRequest");
     int held = rq && !strcmp(rq, "kCallSwap");
     uint8_t id[16];

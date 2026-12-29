@@ -211,8 +211,7 @@ python3 build.py fix-var   # set up the phone's storage again, erases all data o
 `python3 build.py fetch` downloads the files for building beforehand, and `--offline` builds without a connection afterwards.
 
 ## Plans
-- Testing calls over VoLTE
-- Siri and iMessage with the phone's own activation certificate
+- Testing text messages and iMessage
 - Turning cellular on without Terminal
 - Linux
 

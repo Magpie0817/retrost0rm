@@ -28,7 +28,7 @@ Tested on an iPhone 7 A1660 (`iPhone9,1`), unless it says otherwise. ✅ works, 
 | ✅ Wi-Fi | WPA, WPA2 and WPA2/WPA3 mixed. Networks that only allow WPA3 can't be joined. |
 | ✅ Home button click | Three strengths, like on iOS 10. |
 | ✅ Haptics and vibration | Taps for switches, pickers, sliders, icons, the passcode and more. The phone vibrates again for calls and messages. |
-| 🧪 Microphone | Recordings, video, Siri and calls. In calls, the other side hears you cut off. Being worked on. |
+| 🧪 Microphone | Recordings, video, Siri and calls. In calls, the other side heard you with gaps, and you didn't hear them. A fix is in, but not confirmed in a call yet. |
 | ✅ App Store | Works without extra tweaks. |
 | 🧪 Signal and carrier name | Works on `iPhone9,1`, it can take a few minutes after a start. Not tested on `iPhone9,3`. |
 | ✅ Mobile data | Works over LTE on `iPhone9,1`, also with your own APN. Not tested on `iPhone9,3`. |
@@ -39,7 +39,7 @@ Tested on an iPhone 7 A1660 (`iPhone9,1`), unless it says otherwise. ✅ works, 
 | 🧪 Swipe from the left edge to go back | Like in newer versions of iOS: the page follows your finger. Not tested on an iPhone yet. |
 | 🧪 iCloud | See [iCloud](#icloud). |
 | ✅ Long running times | Programs used to leave memory of the kernel behind, until iOS closed apps and services after some days of use. Fixed: 12,000 program starts in a row leave nothing behind. |
-| 🧪 Siri | Apple's own Siri answers, with your phone's activation certificate from step 1. The sound of the answers is distorted, being worked on. |
+| 🧪 Siri | Apple's own Siri answers, with your phone's activation certificate from step 1. The sound of the answers was distorted. A fix is in, but not confirmed yet. |
 | 🧪 iMessage | Needs the certificate from step 1 too. Not tested with it yet. |
 | ❌ Bluetooth headphones | [Reported](https://github.com/epf78tv/retrora1n/issues/9) to disconnect right after connecting. |
 

@@ -27,6 +27,7 @@ typedef struct {
     volatile U fmt, flags, bits, channels, callbacks, frames, applied, nonzero, changes;
     char uid[48];
     volatile U speaker, nb, bytes, bufferchannels;
+    volatile U loud; // iOS 6 is set to the loudspeaker, not to the earpiece
 } State;
 // The second page: the last device that played to the earpiece (Earpiece.c)
 typedef struct {

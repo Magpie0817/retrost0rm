@@ -1,6 +1,7 @@
 // The earpiece. On the iPhone 5 it hangs on the codec, so iOS 6 plays calls there. The iPhone 7's codec has none:
 // its earpiece is the upper loudspeaker, on a device of its own that only runs at 48000 Hz. This takes the sound
-// iOS 6 has for the earpiece and plays it there, quietly enough for an ear.
+// iOS 6 has for the earpiece and plays it there, quietly enough for an ear. In a call on the loudspeaker iOS 6 uses
+// the same way (overlay.py), and this plays loudly on both speakers.
 #include "Gain.h"
 #include "bridge.h"
 #include "device.h"
@@ -17,7 +18,8 @@ static struct {
     Proc callback;
     P client, tag;
     volatile U dev;
-    U rate, wide[4]; // wide: streams with 24 bits in 32
+    volatile U rate; // iOS 6 can change it while the device is open
+    U wide[4];       // streams with 24 bits in 32
     volatile uint64_t last;
 } call;
 static Bridge bridge;
@@ -25,6 +27,7 @@ static State *state;
 static P queue, proc;
 static U speaker, stream, group, was_active, running;
 static volatile float goal;
+static volatile int loud, fresh_start;
 static int watching;
 static double (*power)(double, double);
 
@@ -63,9 +66,14 @@ static int listen(U dev, const void *now, const List *in, const void *it, List *
 }
 // The audio thread of the speaker
 static int play(U dev, const void *now, const List *in, const void *it, List *out, const void *ot, P context) {
+    static U rate;
     if (!out || !out->count || !out->b[0].data || out->b[0].channels != 2)
         return 0;
-    bridge_read(&bridge, out->b[0].data, out->b[0].bytes / 4, 2, UPPER, 0, goal);
+    if (fresh_start || rate != call.rate) {
+        fresh_start = 0;
+        bridge_reset(&bridge, rate = call.rate, RATE);
+    }
+    bridge_read(&bridge, out->b[0].data, out->b[0].bytes / 4, 2, UPPER, loud, goal);
     note(7, &out->b[0], 0);
     meter(state)->dry = bridge.dry;
     return 0;
@@ -102,7 +110,7 @@ static void start(void) {
     // The amplifier refuses to start while the codec's own output runs. That goes nowhere, so it can stop.
     if ((codec = find_device("Codec")) && read32(codec, 'stm#', 'outp', &unused))
         write32(unused, 'sact', 0), usleep(150000); // it takes a moment
-    bridge_reset(&bridge, call.rate, RATE);
+    fresh_start = 1;
     if (startDevice(group, proc))
         return;
     meter(state)->starts++;
@@ -122,7 +130,16 @@ static void watch(void) {
     int fresh = state->magic == FLAG && (U)now - state->tick < LEVEL_TIMEOUT_TICKS;
     float level = fresh && state->level <= GAIN_ONE ? state->level / (float)GAIN_ONE : .5f;
     int here = call.dev && call.last && now - call.last < 300 * MS && !(fresh && state->speaker == 2 /* headphones */);
-    goal = level > 0 ? (float)power(10, (SOFTEST + (LOUDEST - SOFTEST) * level) / 20) : 0;
+    int open = fresh && state->loud && state->speaker == 1;
+    if (open)
+        goal = level * level; // like all other sound on the loudspeaker, see taper()
+    else
+        goal = level > 0 ? (float)power(10, (SOFTEST + (LOUDEST - SOFTEST) * level) / 20) : 0;
+    loud = open;
+    double rate = 0;
+    U a[3] = {'nsrt', 'glob', 0}, size = sizeof rate, dev = call.dev;
+    if (dev && !get(dev, a, 0, 0, &size, &rate) && rate >= 8000 && rate <= RATE)
+        meter(state)->rate = call.rate = (U)rate;
     if (here != (int)running) {
         if (here)
             start();

@@ -46,6 +46,11 @@ static CFBooleanRef p_kTrue, p_kFalse;
 #define kCFStringEncodingUTF8 0x08000100u
 #define kCFNumberSInt32Type   3
 
+// The click state that holds the long press times, and iOS 10.2.1's times in microseconds
+#define ST_LONG_DOWN   14
+#define LONG_PRESS_MIN 200000
+#define LONG_PRESS_MAX 500000
+
 static int resolve_syms(void) {
     *(void **)&p_CFDictCreate  = dlsym(RTLD_DEFAULT, "CFDictionaryCreateMutable");
     *(void **)&p_CFDictSetValue = dlsym(RTLD_DEFAULT, "CFDictionarySetValue");
@@ -256,6 +261,21 @@ static int configure_spu_button(int feel, int loaded_slots, int enable_multi) {
 
     CFMutableArrayRef arr = p_CFArrayCreate(kCFAllocatorDefault, 0, p_kArrayCB);
     for (int st = 0; st <= 15; st++) {
+        // The button uses these times even while long presses are off. Without them every press seems to count as a
+        // long one, which plays nothing, and only the release is felt.
+        if (st == ST_LONG_DOWN) {
+            for (int spd = 0; spd <= 2; spd++) {
+                CFMutableDictionaryRef d = p_CFDictCreate(kCFAllocatorDefault, 0, p_kDictKeyCB, p_kDictValCB);
+                dict_set_int(d, "iYLTnP7TEZ", st);
+                dict_set_bool(d, "8XBPeRQeoz", 0);
+                dict_set_int(d, "2TnRrTjloU", spd);
+                dict_set_int(d, "JTbCVTVhVd", LONG_PRESS_MIN);
+                dict_set_int(d, "8bWfNy5qMj", LONG_PRESS_MAX);
+                p_CFArrayAppend(arr, d);
+                CFRelease(d);
+            }
+            continue;
+        }
         int want_enabled = (st <= 1) || (enable_multi && ((st >= 2 && st <= 5) || st == 15));
         if (!want_enabled) {
             CFMutableDictionaryRef d = p_CFDictCreate(kCFAllocatorDefault, 0, p_kDictKeyCB, p_kDictValCB);

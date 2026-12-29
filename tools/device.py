@@ -40,20 +40,20 @@ KPF_PROLOGUE = bytes.fromhex("ff4304d1")
 KPF_RET = bytes.fromhex("c0035fd6")
 PONGO_RAW_SHA384 = "203ee2b4b8ab310e2c536b790d1e7051e37deaa2f05252aeab97ccef8b457db0ad16d5bb786c09856463e6f3693be0b5"
 PONGO_SHA256 = {
-    True: "544f4c2126cce93a31d815d411a7b80b46738c1ecf137c81041affa746cfc19b",
+    True: "22f67843aad8d1a46057bfb4ce454ff3d4bd4b1474f8fd8a6a6eb6f1703ab25a",
     False: "6b2ac202b748ec17b588687d2214b327dee92431b85c1c4a5aca198a386c8851",
 }
 # The last code before the kernel, from start_guard.S. It goes into unused space of PongoOS.
-START_FLUSH = 0x654
+START_FLUSH = 0x6a4
 START_GUARD = zlib.decompress(base64.b64decode(
-    "eNrtU11IU2EYfs++c7alm/uUQWOW07ZMvJAFBTOxjra68EY6rpsIzIYR5I1SEGE1yp/AJM/oIvRikm3CiUwiSK+cF9mFZKR83ipNkX50rhu3Sk/v2aZ40XXeeOCB73m/9/f53vMLwOoo"
-    "JmyvAPv197S+W/QwWgCyW7SxRRKa39f//6IC9bcg6gSQzZKHNQqQeMn19JshMGtOVrHHnFkxJwtZmq9n+fo2P53lRSx0hrAFRGMvlzgL4Itzt99U4Jtasu+6SYqUr0Sn5GBcLsKEmKgB"
-    "diBqS8fFHI8kwg+2XQV4SjaqmH/pTpBsFDLtHFPVd1p+R7eROW4Zd2oR6JNijsG2ixiTP+lhqjdjdy5W7fi48NwBZDpkExN+VfUt1G/HPpMUgLda/HbPeJZqMRc/ysmC1t8VknhAwNd1"
-    "vdlzDeBEmAf5t6oe7AChJ2wCGrGKaXuXFTybaF8mOYqeC0jHMMcrISD1on2Z5Cp6PiAdQVuGmxS9MSAVZfnRI+fnuiAg2ZGHACpf+KvlUJn4s4nL9LNMeKUM7zrBKJdq2ixOFHSCXnam"
-    "bXlyiRanabNLly1yWFGJGHTU2BiHc+gQBBEljfNTFC4Mu6b6V0xQoJZB61oU8uOXufwPx5/Yu7Efvaqe1Pz0JDDLW8WUcEhMGVxiagX000tUGAj/aJ976IWxMIXEJOqp+UZAHDcEnksL"
-    "YLhRogNfqQ7oMAG6SgRlxiuOjZyDMbz7PoT+eZjTgjkp5qRf4HPeKctAfLV9boRC6rUVUkNuGNdyAgeUAzGl48UUoeK4E2vWZmtq/wz84ytuabrZXA2wsx/Uw/zJ+0F/8m6Q0Mye7d4h"
-    "J1QyHnXp5L09za73/WGjGJwwQsKPM/BgT/sL6BNBO+omD7tJwyqNXgq3mBvWiKH8U8lH+2jxlD3O0fI4x5fX3zOyGQFa67BH3JXWb1uqr8MIcsgDidgf1bfd1+C8NlOfROhgWwT35i/C"
-    "xUOc"
+    "eNrtU01IVFEUPm/ue+NrcpyrDCSjzlgqiZFMWTBm1tWmFm2i57QJwWxQg0RQCiKsBvEnsMg3tAhbjFRj8KIfIkhXWpAtJCPlutU0kX50nDY6/b3OmxmlRW1z44OPd8+55+e73z33G4Dd"
+    "lUv4egE2+q9rfzfzcJoBqptl8mkSmtzQ//+iGPW3IY5KoFoVD6+RIPpA6O61QmDculLGrwlWzbqSxeP2UtJeWrUPJG0nDx0kfApRc12IHgLwRYQLT4vxTm3Je/1JnNpHYtIsmLcZkYoY"
+    "qgC+aTgznjfruqoQsa/lNMBNslzG/R8uBslyFjfWs7r+3Kjv6pK567y81otAjzLr6ms5gTnpLzxc9yb8edNlazH5uG4HMhrKZFG/rvumjq3m3lI0gGdG/ipnXCuVWEt8IqiSwe8UibYR"
+    "8HWeqfPUA+wJi6B+1/Ut7SB1F9iA9ttZ3N9pB89P9M8Ri2YWAsp2rPFQCijX0T9HNmtmMaBsQ1/CTtXMckBxJu2CbUcmOiGgONAOAZTe85eroUL2tVZI8JkjorYb9zpAVt2GNtNDGR1g"
+    "VnfGfWnqDiPP0OYPXX6RHE0nLOiqyOQCnsOEIIhhUjM5QuH4/fyR3vlUyNALoXlxGNIj1UL66103HF3Ix6zre404MwmMi3YWk7JZLCWfxebBPPqBSrfDX1onTKyitOYCNM8QUvQedTud"
+    "DRmV55xVDfvlqplse0lDNcW/paTNCwNhCtEXqLtRsx/YYErgjjIFKWdrUdd6AnReBLpAJG3MywYeHYYB3Pt8F+PTsLcNe1PsTWfgXdo+2+3IQuvEIwqxx3aI/YtDE3J4mWMvaUIOL3Ms"
+    "JXfcMGj0BgGoACxmElmMUDaYh9wqk9yMNwh/+XIba8/VlQOszRv1cP/KlaB/5VKQ0MTc/jmTeVDKRdS5Q/R21+W/6g3LLDgkQ9RvAp8Ijni8hDH96Md7UO+7SdUCHT4ZbrRWLZKUordb"
+    "3zie5I44IgItighi0bHLMh+ToPkocsTZa/70S/e1y6CGPBCd/aH7Vnn1TRpn6lEI7WsJ4hz+BhVpWRA="
 ))
 PONGO_GUARD = 0x31800
 GUARD_TRIES = 3  # after so many starts that hang, PongoOS's own last steps get a chance

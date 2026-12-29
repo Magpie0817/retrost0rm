@@ -17,6 +17,20 @@
 //
 // device.py has the result as bytes. To make them again: python3 tools/start_guard.py
 
+.macro tint use                     // w3 = colour, 8 bits for red, green and blue; to w2 as the screen of this iPhone takes it
+    ldrb    w2, [x0, #0x50]         // bits of a point
+    cmp     w2, #30
+    mov     w2, w3
+    b.ne    9f
+    and     w2, w3, #0xff           // 10 for each colour
+    lsl     w2, w2, #2
+    ubfx    \use, w3, #8, #8
+    bfi     w2, \use, #12, #8
+    ubfx    \use, w3, #16, #8
+    bfi     w2, \use, #22, #8
+9:
+.endm
+
 .text
 .balign 0x800
 .globl _start_guard
@@ -188,8 +202,9 @@ place:
     sub     x7, x7, x6
     madd    x4, x7, x5, x4
     lsl     x5, x5, #4
+    tint    w7
 fill:
-    str     w3, [x4], #4
+    str     w2, [x4], #4
     subs    x5, x5, #4
     b.ne    fill
     ret
@@ -214,7 +229,8 @@ sign:                               // w3 = colour, x5 = place in the kernel's t
     lsl     x15, x15, #4
     str     x14, [x5, #32]          // "where"
     str     x15, [x5, #40]
-    str     w3, [x5, #48]
+    tint    w14
+    str     w2, [x5, #48]
 2:  ret
 
 .balign 8

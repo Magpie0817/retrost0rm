@@ -4,7 +4,7 @@ import shutil
 import subprocess
 import tempfile
 
-from hardware import CACHE, JOBS, relink_helper
+from hardware import CACHE, JOBS, entitlements, relink_helper, sign
 
 ONDEVICE = Path(__file__).with_name("ondevice")
 COMMCENTER = "System/Library/Frameworks/CoreTelephony.framework/Support/CommCenter"
@@ -64,26 +64,11 @@ ENTITLEMENT_BUFFER = (
     (0x2EBE0C6, "40f6fc71", "41f2fc71"),
 )
 
-def entitlements(path):
-    dump = subprocess.run(["codesign", "-d", "--entitlements", ":-", str(path)],
-                          capture_output=True, check=True)
-    return plistlib.loads(dump.stdout) if dump.stdout else {}
-
 def authorize(path, grants, scratch):
     wanted = entitlements(path)
     if FINE_GRAINED in wanted:
         raise ValueError(f"unexpected CommCenter grants: {path}")
-    wanted[FINE_GRAINED] = grants
-    # codesign would seal the whole .app if it signed the program in place.
-    copy, plist = scratch / path.name, scratch / "entitlements.plist"
-    shutil.copyfile(path, copy)
-    plist.write_bytes(plistlib.dumps(wanted))
-    subprocess.run(["codesign", "-f", "-s", "-", "--preserve-metadata=identifier",
-                    "--entitlements", str(plist), str(copy)],
-                   check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    if entitlements(copy) != wanted:
-        raise ValueError(f"entitlements were not kept: {path}")
-    shutil.copyfile(copy, path)
+    sign(path, {**wanted, FINE_GRAINED: grants}, scratch)
 
 def patch_cache(path):
     with path.open("r+b") as stream:

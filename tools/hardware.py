@@ -190,6 +190,44 @@ def device_identity(stage):
     program.chmod(0o755)
     shutil.copyfile(source / "com.skeuse.identity.plist", stage / JOBS / "com.skeuse.identity.plist")
 
+def entitlements(path):
+    """The rights in a program's own signature. codesign shows none if another tool than Apple's has signed it."""
+    data = path.read_bytes()
+    if data[:4] not in (b"\xce\xfa\xed\xfe", b"\xcf\xfa\xed\xfe"):
+        raise ValueError(f"not a program for one processor: {path}")
+    command = 32 if data[0] == 0xCF else 28
+    for _ in range(struct.unpack_from("<I", data, 16)[0]):
+        kind, size = struct.unpack_from("<2I", data, command)
+        if kind == 0x1D:  # LC_CODE_SIGNATURE
+            signature = struct.unpack_from("<I", data, command + 8)[0]
+            for index in range(struct.unpack_from(">I", data, signature + 8)[0]):
+                part, start = struct.unpack_from(">2I", data, signature + 12 + 8 * index)
+                if part == 5:
+                    start += signature
+                    return plistlib.loads(data[start + 8:start + struct.unpack_from(">I", data, start + 4)[0]])
+            return {}
+        command += size
+    raise ValueError(f"not signed: {path}")
+
+def sign(path, rights, scratch):
+    # codesign would seal the whole .app if it signed the program in place.
+    copy, plist = scratch / path.name, scratch / "entitlements.plist"
+    shutil.copyfile(path, copy)
+    plist.write_bytes(plistlib.dumps(rights))
+    subprocess.run(["codesign", "-f", "-s", "-", "--preserve-metadata=identifier",
+                    "--entitlements", str(plist), str(copy)],
+                   check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if entitlements(copy) != rights:
+        raise ValueError(f"entitlements were not kept: {path}")
+    shutil.copyfile(copy, path)
+
+def lockdown_rights(stage):
+    """The release signs lockdownd with rights of its own and drops Apple's. Without the keychain groups lockdownd can't
+    keep the phone's device identity and makes a new key at every start, which no Apple service accepts."""
+    program = stage / "usr/libexec/lockdownd"
+    with tempfile.TemporaryDirectory() as scratch:
+        sign(program, {**entitlements(stage / ".skeuse_backup/lockdownd.orig"), **entitlements(program)}, Path(scratch))
+
 def no_updates(stage):
     """Apple's list of updates offers iOS 15 to the iPhone 7, whatever runs on it. iOS 6 would download those 4 GB
     by itself on Wi-Fi and ask to install them. So it gets the small list for the Apple TV, finds nothing for
@@ -329,6 +367,7 @@ def configure(inputs, stock, donor, release, ipsw, cellular=False, chosen=(), pa
     print(" ", d10_fixes.patch_launchctl_file(launchctl, stage / "bin/launchctl.orig"))
     no_updates(stage)
     device_identity(stage)
+    lockdown_rights(stage)
     patch_locationd(stage)
     wifid = stage / "usr/sbin/wifid"
     wifid.write_bytes(d10_fixes.patch_wifid(wifid.read_bytes()))

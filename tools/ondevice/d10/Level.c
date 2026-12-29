@@ -12,6 +12,14 @@ int main(int argc, char **argv) {
                s->updates, s->starts, s->ends, s->uid, s->fmt, s->flags, s->bits, s->channels,
                s->callbacks, s->frames, s->applied, s->nonzero, s->changes, s->speaker, s->nb,
                s->bytes, s->bufferchannels);
+        Meter *m = meter(s);
+        if (m->magic == METER) {
+            printf("earpiece: rate=%u calls=%u starts=%u dry=%u", m->rate, m->calls, m->starts, m->dry);
+            for (int i = 0; i < 8; i++)
+                if (m->b[i].channels)
+                    printf(" %s%d=%u/%u", i < 4 ? "in" : "out", i & 3, m->b[i].now, m->b[i].max);
+            printf("\n");
+        }
         return 0;
     }
     dlopen("/System/Library/Frameworks/Foundation.framework/Foundation", RTLD_NOW | RTLD_GLOBAL);

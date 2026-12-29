@@ -3,6 +3,8 @@
 typedef int (*Proc)(U, const void *, const List *, const void *, List *, const void *, P);
 typedef int (*Create)(U, Proc, P, P *);
 typedef int (*Destroy)(U, P);
+extern int earpiece_opens(U, Proc, P, State *, Proc *);
+extern void earpiece_opened(P, int), earpiece_closed(U, P);
 typedef struct {
     Proc callback;
     P client;
@@ -138,6 +140,13 @@ int AudioDeviceCreateIOProcID(U dev, Proc proc, P arg, P *result) {
                 return rc;
             }
         }
+        Proc with;
+        if (!strncmp(name, "VAD Aggregate Device UID ", 25) && !speaker(h, dev, &f, &first) &&
+            earpiece_opens(dev, proc, arg, s, &with)) {
+            int rc = create(dev, with, 0, result);
+            earpiece_opened(rc ? 0 : *result, rc);
+            return rc;
+        }
     }
     return create(dev, proc, arg, result);
 }
@@ -147,6 +156,8 @@ int AudioDeviceDestroyIOProcID(U dev, P id) {
     if (!destroy || destroy == AudioDeviceDestroyIOProcID)
         return -1;
     int r = destroy(dev, id);
+    if (!r)
+        earpiece_closed(dev, id);
     if (!r)
         for (int i = 0; i < 8; i++)
             if (speakers[i].dev == dev && speakers[i].tag == id) {

@@ -9,7 +9,9 @@ libs=("$od"/tbd/{libSystem,CoreFoundation}.tbd)
 "${cc[@]}" -Os -c "$src/start.c" -o start.o
 "${ld[@]}" -e _main -o start start.o "${libs[@]}" "$od/tbd/IOKit.tbd"
 
-for n in Gain Haptic Level; do
+xcrun clang -O2 -Wall -o test_bridge "$src/test_bridge.c"
+./test_bridge > /dev/null
+for n in Gain Haptic Earpiece Level; do
     "${cc[@]}" -fblocks -O2 -c "$src/$n.c" -o "$n.o"
 done
 ca=/System/Library/Frameworks/CoreAudio.framework/CoreAudio
@@ -28,7 +30,7 @@ exports:
 TBD
 "${ld[@]}" -e _main -o Level Level.o "${libs[@]}"
 "${ld[@]}" -dylib -install_name "$path" -compatibility_version 1 -current_version 1 \
-    -o Gain Gain.o Haptic.o -reexport_library CoreAudio.tbd "${libs[@]}"
+    -o Gain Gain.o Haptic.o Earpiece.o -reexport_library CoreAudio.tbd "${libs[@]}"
 codesign --remove-signature VirtualAudio 2>/dev/null || true
 xcrun install_name_tool -change "$ca" "$path" VirtualAudio
 codesign -f -s - --identifier com.apple.skeuse.VirtualAudio VirtualAudio

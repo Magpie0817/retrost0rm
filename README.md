@@ -41,7 +41,7 @@ Tested on an iPhone 7 A1660 (`iPhone9,1`), unless it says otherwise. ✅ works, 
 | 🧪 Modern websites in Safari | WebKit6 replaces the engine under Apple's Safari. Not tested on an iPhone 7 yet. |
 | 🧪 iCloud | See [iCloud](#icloud). |
 | ✅ Long running times | Programs used to leave memory of the kernel behind, until iOS closed apps and services after some days of use. Fixed: 12,000 program starts in a row leave nothing behind. |
-| 🧪 Siri | Apple's own Siri answers, with your phone's activation certificate from step 1. The sound of the answers was distorted. A fix is in, but not confirmed yet. |
+| 🧪 Siri | Apple's own Siri signs in and answers, with your phone's activation certificate from step 1. It knows the time, dates and jokes, and looks up most other questions in Safari. Apple's server doesn't answer questions about stocks for iOS 6 anymore. The sound of the answers was distorted. A fix is in, but not confirmed yet. |
 | 🧪 iMessage | Needs the certificate from step 1 too. Not tested with it yet. |
 | ❌ Bluetooth headphones | [Reported](https://github.com/epf78tv/retrora1n/issues/9) to disconnect right after connecting. |
 

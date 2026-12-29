@@ -14,6 +14,7 @@ import d10_fixes
 
 CACHE = "System/Library/Caches/com.apple.dyld/dyld_shared_cache_"
 GPU = "System/Library/Extensions/AGXMetalA10.bundle"
+TWEAKS = "Library/MobileSubstrate/DynamicLibraries"
 JOBS = "System/Library/LaunchDaemons"
 HELPERS = (
     ("usr/libexec/mtmergeprops", "mtmergeprops", None),
@@ -134,7 +135,6 @@ def profiles(stage, donor, cellular):
     if settings.is_file():
         prefs = plistlib.loads(settings.read_bytes())
         prefs["items"] = [item for item in prefs["items"] if item.get("key") != "safari"]
-        swipe_switch(prefs["items"])
         settings.write_bytes(plistlib.dumps(prefs, fmt=plistlib.FMT_BINARY))
     general = stage / "Applications/Preferences.app/General.plist"
     prefs = plistlib.loads(general.read_bytes())
@@ -146,7 +146,6 @@ def profiles(stage, donor, cellular):
         "staticTextMessage": "From light (1) to strong (3). Press the Home button to feel it."})
     general.write_bytes(plistlib.dumps(prefs, fmt=plistlib.FMT_BINARY))
     haptic_switches(stage / "Applications/Preferences.app/Sounds.plist")
-    dark_switch(stage / "Applications/Preferences.app")
 
     bkd_job = {
         "Label": "com.skeuse.biometrickitd10",
@@ -190,22 +189,40 @@ def haptic_switches(path):
                                "defaults": "com.skeuse.enhancements", "PostNotification": "com.skeuse.haptic.settings"})
     path.write_bytes(plistlib.dumps(prefs, fmt=plistlib.FMT_BINARY))
 
-def dark_switch(app):
+def add_library(stage, name, script, *arguments):
+    """Builds a library that loads into apps. The plist next to the script says which ones."""
+    with tempfile.TemporaryDirectory() as work:
+        subprocess.run(["bash", str(script), *arguments], cwd=work, check=True)
+        target = stage / TWEAKS / f"{name}.dylib"
+        shutil.copyfile(Path(work) / target.name, target)
+        target.chmod(0o755)
+    shutil.copyfile(script.with_name(f"{name}.plist"), target.with_suffix(".plist"))
+
+def dark_mode(stage):
     """Settings, below Wallpapers: a page with the switches. The library in tools/dark makes it and reads them; off unless switched on."""
+    source, app = Path(__file__).with_name("dark"), stage / "Applications/Preferences.app"
+    add_library(stage, "SkeuseDark", source / "build_dark.sh", "SkeuseDark.dylib")
     prefs = plistlib.loads((app / "Settings.plist").read_bytes())
     wallpaper = [item.get("id") for item in prefs["items"]].index("Wallpaper")
     prefs["items"].insert(wallpaper + 1, {
         "cell": "PSLinkCell", "label": "Dark Mode", "icon": "DarkMode.png", "id": "DarkMode", "detail": "SkeuseDarkController"})
     (app / "Settings.plist").write_bytes(plistlib.dumps(prefs, fmt=plistlib.FMT_BINARY))
     for icon in ("DarkMode.png", "DarkMode@2x.png"):
-        shutil.copyfile(Path(__file__).with_name("dark") / icon, app / icon)
+        shutil.copyfile(source / icon, app / icon)
 
-def swipe_switch(items):
-    """Settings > Skeuse, above the one for tweaks. The library in tools/swipeback reads it; on unless switched off."""
+def swipe_back(stage):
+    """Settings > Skeuse, above the switch for tweaks. The library in tools/swipeback reads it; on unless switched off."""
+    add_library(stage, "SkeuseSwipeBack", Path(__file__).with_name("swipeback") / "build.sh")
+    settings = stage / "Applications/Preferences.app/Skeuse.plist"
+    if not settings.is_file():
+        return
+    prefs = plistlib.loads(settings.read_bytes())
+    items = prefs["items"]
     tweaks = [i for i, item in enumerate(items) if item.get("key") == "tweaks"]
     items.insert(tweaks[0] if tweaks else len(items), {
         "cell": "PSSwitchCell", "label": "Swipe to Go Back", "key": "swipeBack", "default": True,
         "defaults": "com.skeuse.enhancements", "PostNotification": "com.skeuse.swipeback"})
+    settings.write_bytes(plistlib.dumps(prefs, fmt=plistlib.FMT_BINARY))
 
 def relink_helper(source, target, shim, relink_script):
     source, target = Path(source), Path(target)
@@ -275,7 +292,7 @@ def patch_locationd(stage):
     path.chmod(0o755)
     return True
 
-def configure(inputs, stock, donor, release, ipsw, cellular=False, packages=None, brightness=False):
+def configure(inputs, stock, donor, release, ipsw, cellular=False, chosen=(), packages=None):
     import roots
     import staging
     import tweaks
@@ -298,11 +315,17 @@ def configure(inputs, stock, donor, release, ipsw, cellular=False, packages=None
         from cellular import add_cellular
         print("Adding cellular support...", flush=True)
         add_cellular(stage, donor)
-    if packages is not None:
+    if "dark" in chosen:
+        print("Adding dark mode...", flush=True)
+        dark_mode(stage)
+    if "swipe" in chosen:
+        print("Adding the swipe to go back...", flush=True)
+        swipe_back(stage)
+    if packages:
         print("Installing tweaks...", flush=True)
         tweaks.install(stage, owners, packages)
-        tweaks.add_sources(stage)
-    if brightness:
+        tweaks.add_sources(stage, packages)
+    if "brightness" in chosen:
         print("Adding the brightness slider...", flush=True)
         tweaks.install(stage, owners, tweaks.brightness_slider())
 

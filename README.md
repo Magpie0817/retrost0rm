@@ -9,6 +9,7 @@ This is a fork of [epf78tv/retrora1n](https://github.com/epf78tv/retrora1n), whi
 - a dark mode that keeps the look of iOS 6
 - a working microphone, and a camera that stops refocusing all the time
 - your iCloud Reminders, with the help of your Mac
+- Safari with a current engine, by [WebKit6](https://github.com/aronsz26/WebKit6)
 - saving the phone's activation files, tweaks for today's services, and a brightness slider in the app switcher
 
 ![Dark mode in Messages, Settings, Calendar, Notes and Reminders](docs/dark-mode.png)
@@ -33,10 +34,11 @@ Tested on an iPhone 7 A1660 (`iPhone9,1`), unless it says otherwise. ✅ works, 
 | 🧪 Signal and carrier name | Works on `iPhone9,1`, it can take a few minutes after a start. Not tested on `iPhone9,3`. |
 | ✅ Mobile data | Works over LTE on `iPhone9,1`, also with your own APN. Not tested on `iPhone9,3`. |
 | 🧪 SMS | Works with Skeuse on the iPhone SE. Not tested here yet. |
-| 🧪 Calls (VoLTE) | Outgoing calls over LTE connect and stay up on `iPhone9,1`. You couldn't hear the other side. A fix for the earpiece and the loudspeaker is in and passes a tone test, but isn't confirmed in a call yet. Incoming calls haven't been tested yet. |
+| ✅ Calls (VoLTE) | Work over LTE on `iPhone9,1`, on the earpiece and the loudspeaker. Not tested on `iPhone9,3`. |
 | 🧪 Camera | No longer refocuses all the time. Only tested in a dark room so far. |
 | 🧪 Dark mode | Looks right in Settings, Messages, Mail, Safari, Phone, Contacts, Calendar, Notes, Reminders, Clock and Music, on the keyboard, and while an app opens. Each app can keep its light look. A few details are still light, and other apps may have more of them. |
 | ✅ Swipe from the left edge to go back | Like in newer versions of iOS: the page follows your finger and glides on at its speed. |
+| 🧪 Modern websites in Safari | WebKit6 replaces the engine under Apple's Safari. Not tested on an iPhone 7 yet. |
 | 🧪 iCloud | See [iCloud](#icloud). |
 | ✅ Long running times | Programs used to leave memory of the kernel behind, until iOS closed apps and services after some days of use. Fixed: 12,000 program starts in a row leave nothing behind. |
 | 🧪 Siri | Apple's own Siri answers, with your phone's activation certificate from step 1. The sound of the answers was distorted. A fix is in, but not confirmed yet. |
@@ -84,10 +86,9 @@ If one of the two is missing, the script saves the rest and says so. Start iOS 1
 Installing puts the files back by itself, but only on the phone they came from. If there are none for your phone, the script asks before it erases anything.
 
 ## 2. Build
-Press **1**. The script asks three questions and then builds iOS 6. The first time, it also downloads Apple's firmware (iOS 6.1.4 for the iPhone 5 and iOS 10.2.1 for the iPhone 7, about 3.5 GB) and the tools it needs. The questions:
+Press **1**. The script asks two questions and then builds iOS 6. The first time, it also downloads Apple's firmware (iOS 6.1.4 for the iPhone 5 and iOS 10.2.1 for the iPhone 7, about 3.5 GB) and the tools it needs. The questions:
 
-- **Tweaks for today's services?** Installs a few [Cydia tweaks](#tweaks), so they work from the first start.
-- **Brightness slider?** Replaces the volume slider in the [app switcher](#tweaks). The volume buttons work as before.
+- **Extra apps and features?** Yes installs all of the [extras](#extras), and No leaves iOS 6 as it is. **Customize** shows a list where you take out what you don't want: move with the arrow keys, switch with the space bar, and press Return when you're done.
 - **Cellular?** Only say yes if you saved your files in step 1. It stays off until you [turn it on](#6-cellular-experimental).
 
 If you have the firmware files already, put them into the folder `inputs/ipsw` inside the project folder before you build. Create it if it isn't there yet:
@@ -111,17 +112,19 @@ Go through the iOS 6 setup and join your Wi-Fi. For networks that only allow WPA
 
 SSH works over the USB cable only, not over Wi-Fi. The password is `alpine`.
 
-### Tweaks
-If you said yes while building, these are installed already. You can update and remove them in Cydia.
+### Extras
+These are the extras from step 2.
 
+- **Modern Safari:** today's websites in Apple's own Safari. [WebKit6](https://github.com/aronsz26/WebKit6) puts a current WebKit engine under it, and the rest of the app stays the same. Options are in **Settings > WebKit6**, also for websites in other apps. Safari asks once if it may send crash details to the developer of WebKit6. Google doesn't let you sign in with it. It needs about 120 MB.
+- **Dark mode** and **Swipe to go back:** see [Everyday use](#everyday-use).
+- **Brightness slider:** in the app switcher, in place of the volume slider. Double-click the Home button and swipe right twice. The volume buttons work as before.
 - **Veteris:** a store with old app versions. Get YouTube and other apps there.
 - **TubeReplacer:** makes the old YouTube app work.
-- **GoogleFix:** Google in Safari.
+- **GoogleFix:** Google in Safari's old engine, if you switch the new one off.
 - **iCloudMailFix:** iCloud Mail and Notes. You have to add the mail account by hand, see **Settings > iCloud Mail Fix > Instructions**.
 - **Retranslate, PinterestFix, FixMyFriends:** for the Google Translate, Pinterest and Find My Friends apps.
-- **Switcher Brightness** (has its own question): a brightness slider in the app switcher. Double-click the Home button and swipe right twice.
 
-To add the others later, use the Cydia sources `https://repo.victorlobe.me/` and `https://cydia.preloading.dev/`. Don't add tweaks that repair the App Store, Maps, Weather, Stocks or secure connections. That is built in already, and a second fix can break it.
+All but dark mode and the swipe are Cydia packages, so you can remove them in Cydia. To add one later, use the Cydia sources `https://repo.victorlobe.me/` and `https://cydia.preloading.dev/`, or the [releases of WebKit6](https://github.com/aronsz26/WebKit6/releases). Don't add tweaks that repair the App Store, Maps, Weather, Stocks or secure connections. That is built in already, and a second fix can break it.
 
 ## 6. Cellular (experimental)
 This needs a build with cellular from step 2, and the files from step 1. Finish the iOS 6 setup first.
@@ -149,7 +152,7 @@ Sign in under **Settings > iCloud** with your Apple ID and password. If Apple se
 | Service | On iOS 6 |
 |---|---|
 | Contacts, Calendar | Apple's servers still offer what iOS 6 needs. |
-| Mail | Works with the tweak iCloudMailFix, see [Tweaks](#tweaks). |
+| Mail | Works with the tweak iCloudMailFix, see [Extras](#extras). |
 | Reminders | iCloud stores them in a new format that iOS 6 can't read. Your Mac can pass them on, see below. |
 | Notes | Only notes that are kept in your mail account. iOS 6 can't read the new format. |
 | Messages | iMessage needs your phone's own activation certificate from [step 1](#1-save-your-activation-files). Not tested yet. Messages in iCloud came later than iOS 6 and can't work. |
@@ -196,14 +199,16 @@ The menu runs `build.py`, which you can also use directly:
 
 ```sh
 python3 build.py save      # step 1: save the phone's activation files (iOS 15)
-python3 build.py build     # step 2, with --tweaks, --brightness and --cellular as you like
+python3 build.py build     # step 2, with --extras and --cellular as you like
 python3 build.py check     # check a finished build
 python3 build.py install   # step 3
 python3 build.py boot      # step 4
 python3 build.py fix-var   # set up the phone's storage again, erases all data on it
 ```
 
-`python3 build.py fetch --tweaks` downloads the files for building beforehand, and `--offline` builds without a connection afterwards.
+`--extras` takes `all`, `none`, or a list like `dark,swipe`. Without it, a build has all of them. `python3 build.py build --help` shows the names.
+
+`python3 build.py fetch` downloads the files for building beforehand, and `--offline` builds without a connection afterwards.
 
 ## Plans
 - Testing calls over VoLTE
@@ -238,6 +243,7 @@ Thanks to everyone who made this project possible!
 - Victor Lobe (Veteris, iCloudMailFix, GoogleFix, FixMyFriends, PinterestFix)
 - Preloading (TubeReplacer, Retranslate)
 - SpaceSaver2000-1 (Retranslate)
+- aronsz26 (WebKit6), and sqmrak and contributors (Yozora, which it's based on)
 
 ## License
 [GPL-2.0](LICENSE), like the original project. The code from Skeuse is Copyright (C) 2026 KiwiOnGit and contributors, licensed under GPL-2.0 or any later version. Everything here comes without warranty. Not affiliated with Apple.

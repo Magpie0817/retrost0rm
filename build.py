@@ -14,6 +14,7 @@ from zipfile import BadZipFile
 TOOLS = Path(__file__).resolve().parent / "tools"
 sys.path.insert(0, str(TOOLS))
 import device
+import extras
 import firmware
 import hardware as board
 import image
@@ -42,9 +43,9 @@ def mounted(dmg, *, owners):
         if not mount.is_mount():
             mount.rmdir()
 
-def volumes(inputs, stock, donor, output, release, ipsw, cellular, packages, brightness):
+def volumes(inputs, stock, donor, output, release, ipsw, cellular, chosen, packages):
     with mounted(stock, owners=True) as original, mounted(donor, owners=False) as hardware:
-        board.configure(inputs, original, hardware, release, ipsw, cellular, packages, brightness)
+        board.configure(inputs, original, hardware, release, ipsw, cellular, chosen, packages)
         subprocess.run([
             sys.executable, "-B", TOOLS / "build_flash_image.py",
             "--stock-mount", original, "--staging", inputs / "stage_d10",
@@ -52,7 +53,7 @@ def volumes(inputs, stock, donor, output, release, ipsw, cellular, packages, bri
             "--out", output,
         ], check=True)
 
-def build(cache, offline, output, cellular=False, with_tweaks=False, brightness=False):
+def build(cache, offline, output, cellular=False, chosen=frozenset(extras.KEYS)):
     if sys.platform != "darwin" or sys.version_info < (3, 10):
         raise ValueError("macOS with Python 3.10+ required")
     for tool in ("xcrun", "codesign", "hdiutil"):
@@ -65,7 +66,7 @@ def build(cache, offline, output, cellular=False, with_tweaks=False, brightness=
     output.parent.mkdir(parents=True, exist_ok=True)
     if shutil.disk_usage(output.parent).free < 20 * 1024**3:
         raise ValueError("need at least 20 GiB free")
-    packages = tweaks.fetch(cache, offline) if with_tweaks else None
+    packages = tweaks.fetch(cache, offline, extras.packages(chosen))
     ipsw, member = firmware.D10.obtain(cache, offline)
     with tempfile.TemporaryDirectory(dir=output.parent) as folder:
         work = Path(folder)
@@ -77,7 +78,7 @@ def build(cache, offline, output, cellular=False, with_tweaks=False, brightness=
                 raise ValueError("unexpected iOS 6 rootfs image")
         donor = work / "donor.dmg"
         sources.unpack(ipsw, member, donor)
-        volumes(work, stock, donor, work / "volumes", release, ipsw, cellular, packages, brightness)
+        volumes(work, stock, donor, work / "volumes", release, ipsw, cellular, chosen, packages)
         system = work / "system.dmg"
         image.build_os_dmg(work, system, work / "volumes")
         print("Patching D10 kernelcache...", flush=True)
@@ -167,7 +168,7 @@ def boot(cache, offline=False, log=print):
     sources.ensure_runtime(cache, offline)
     return device.boot(cache, log=log, offline=offline)
 
-def fetch(cache, offline=False, with_tweaks=False):
+def fetch(cache, offline=False, chosen=frozenset(extras.KEYS)):
     for source in (firmware.IOS6, firmware.D10):
         source.obtain(cache, offline)
     with tempfile.TemporaryDirectory() as folder:
@@ -175,9 +176,14 @@ def fetch(cache, offline=False, with_tweaks=False):
     sources.ensure_runtime(cache, offline)
     device.prepare_turdus(cache, offline)
     ramdisk.prepare_kit(cache, offline, print)
-    if with_tweaks:
-        tweaks.fetch(cache, offline)
+    tweaks.fetch(cache, offline, extras.packages(chosen))
     print("Cache ready.")
+
+def extra_keys(text):
+    try:
+        return extras.parse(text)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(error) from None
 
 def main(argv=None):
     parser = argparse.ArgumentParser()
@@ -188,18 +194,15 @@ def main(argv=None):
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--out", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--cellular", action="store_true", help="build with experimental cellular support")
-    parser.add_argument("--tweaks", action="store_true", help="preinstall tweaks for today's services")
-    parser.add_argument("--brightness", action="store_true",
-                        help="brightness instead of volume slider in the app switcher")
+    parser.add_argument("--extras", type=extra_keys, metavar="LIST",
+                        help=f"extra apps and features: all (default), none, or a list of {', '.join(extras.KEYS)}")
     args = parser.parse_args(argv)
     if args.action == "boot" and args.archive:
         parser.error("boot does not take an archive path")
     if args.cellular and args.action != "build":
         parser.error("--cellular is only for build")
-    if args.tweaks and args.action not in ("fetch", "build"):
-        parser.error("--tweaks is only for fetch and build")
-    if args.brightness and args.action != "build":
-        parser.error("--brightness is only for build")
+    if args.extras is not None and args.action not in ("fetch", "build"):
+        parser.error("--extras is only for fetch and build")
     if args.action in ("fetch", "build", "save") and args.archive:
         parser.error("archive path is only for check, install, or fix-var")
     if args.action in ("install", "fix-var") and args.archive is None and args.out == DEFAULT_OUTPUT:
@@ -209,13 +212,14 @@ def main(argv=None):
     archive = args.archive or args.out
     cache = (args.cache or args.inputs.resolve() / "ipsw").resolve()
     saves = args.inputs.resolve() / "phone"
+    chosen = extras.parse("all") if args.extras is None else args.extras
     os.umask(0o077)
     if args.action == "check":
         check(archive)
     elif args.action == "fetch":
-        fetch(cache, args.offline, args.tweaks)
+        fetch(cache, args.offline, chosen)
     elif args.action == "build":
-        build(cache, args.offline, args.out.absolute(), args.cellular, args.tweaks, args.brightness)
+        build(cache, args.offline, args.out.absolute(), args.cellular, chosen)
     elif args.action == "install":
         install(cache, archive.absolute(), saves, args.offline)
     elif args.action == "fix-var":

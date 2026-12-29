@@ -57,23 +57,11 @@ select_archive() {
 }
 
 ask_options() {
-    local answer
+    local answer extras
     OPTIONS=""
-    echo "These Cydia tweaks make iOS 6 work with today's services:"
-    echo "  - Veteris: store with old app versions, get YouTube there"
-    echo "  - TubeReplacer, Retranslate, PinterestFix, FixMyFriends:"
-    echo "    fix the YouTube, Google Translate, Pinterest and Find My Friends apps"
-    echo "  - GoogleFix: fixes Google in Safari"
-    echo "  - iCloudMailFix: fixes iCloud Mail and Notes, setup steps in Settings"
-    read -r -p "Install them, so they work from the first boot? [Y/n]: " answer || return 1
-    case "$answer" in
-      ""|[yY]*) OPTIONS="--tweaks" ;;
-    esac
-    echo "The app switcher (double-click Home, swipe right twice) has a volume slider."
-    read -r -p "Replace it with a brightness slider? [y/N]: " answer || return 1
-    case "$answer" in
-      [yY]*) OPTIONS="$OPTIONS --brightness" ;;
-    esac
+    extras=$(python3 -B tools/extras.py) || return 1
+    OPTIONS="--extras $extras"
+    echo
     echo "Cellular is experimental and needs the files this phone had on iOS 15 (option 4)."
     read -r -p "Include it? It stays off until you turn it on. [y/N]: " answer || return 1
     case "$answer" in

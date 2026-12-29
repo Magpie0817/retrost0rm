@@ -12,6 +12,7 @@ from firmware import Download
 
 VICTORLOBE = "https://repo.victorlobe.me/"
 PRELOADING = "https://cydia.preloading.dev/"
+WEBKIT6 = "https://github.com/aronsz26/WebKit6/releases/download/v1.1-beta6/"
 SOURCES = "private/etc/apt/sources.list.d/retrora1n.list"
 DPKG = "private/var/lib/dpkg"
 
@@ -40,6 +41,8 @@ PACKAGES = (
             "db00d98edbcfa3d6cd6f81d45629051f8a341eab508eb7e475f312a94f502574"),
     Package(PRELOADING + "dev.preloading.retranslate_1.1.0_iphoneos-arm.deb", 18432,
             "f9dd235a3461dc6a55aaa5bf5aa669d200568cb5e38cecdaa5199e607be7ae83"),
+    Package(WEBKIT6 + "com.aronsz26.webkit6_1.1.beta6_iphoneos-arm.deb", 65018710,
+            "cbefdb716ce02cb6a6bfad3223a6ca542f5797c6d36b50466403a234a4a5c0fe"),
 )
 
 def skip(name, reason):
@@ -55,9 +58,11 @@ def unpack(deb):
     _, control, data = members
     return tarfile.open(fileobj=control), tarfile.open(fileobj=data)
 
-def fetch(cache, offline):
+def fetch(cache, offline, chosen):
     packages = {}
     for package in PACKAGES:
+        if package.id not in chosen:
+            continue
         try:
             path, _ = package.obtain(cache, offline)
         except (OSError, ValueError) as error:
@@ -75,7 +80,8 @@ def brightness_slider():
 
 # Adds the packages like dpkg does. Their scripts can't run on the Mac: the one of Veteris sets the
 # modes below and picks the iOS 6 icons, which it comes with already. The one of iCloudMailFix
-# starts its job, which every boot does too.
+# starts its job, which every boot does too. The one of WebKit6 does that and makes the folder for
+# Safari's cookies and pages.
 def install(stage, owners, packages):
     stage = stage.resolve()
 
@@ -124,6 +130,11 @@ def install(stage, owners, packages):
             else:
                 raise ValueError(f"unexpected file type in {name}: {path}")
 
+        if name == "com.aronsz26.webkit6":
+            folder = "private/var/lib/webkit6/data"
+            (stage / folder).mkdir()
+            owners[folder] = [501, 501, 0o700, stat.S_IFDIR]
+
         info = f"{DPKG}/info/{name}"
         put(f"{info}.list", "".join(f"/{path}\n" for path in files).encode())
         put(f"{info}.md5sums", sums.encode())
@@ -135,5 +146,9 @@ def install(stage, owners, packages):
         missing.discard(name)
         print(f"  {name}", flush=True)
 
-def add_sources(stage):
-    (stage / SOURCES).write_text(f"deb {VICTORLOBE} ./\ndeb {PRELOADING} ./\n")
+def add_sources(stage, packages):
+    """The Cydia sources these came from, for their updates."""
+    urls = [package.url for package in PACKAGES if package.id in packages]
+    lines = [f"deb {source} ./\n" for source in (VICTORLOBE, PRELOADING) if any(url.startswith(source) for url in urls)]
+    if lines:
+        (stage / SOURCES).write_text("".join(lines))

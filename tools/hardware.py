@@ -180,6 +180,18 @@ def profiles(stage, donor, cellular):
     (stage / "Library/Audio/Tunings/D101").symlink_to("D10")
     replace_board(stage / (CACHE + "armv7s"), (0x0165CC5E, 0x017770E1))
 
+def no_updates(stage):
+    """Apple's list of updates offers iOS 15 to the iPhone 7, whatever runs on it. iOS 6 would download those 4 GB
+    by itself on Wi-Fi and ask to install them. So it gets the small list for the Apple TV, finds nothing for
+    a phone in it and says "Your software is up to date". The job that installs updates is gone as well."""
+    settings = stage / "private/var/Managed Preferences/mobile/com.apple.MobileAsset.plist"
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    settings.write_bytes(plistlib.dumps(
+        {"MobileAssetServerURL-com.apple.MobileAsset.SoftwareUpdate": "http://mesu.apple.com/assets/tv/"},
+        fmt=plistlib.FMT_BINARY))
+    installer = "com.apple.mobile.softwareupdated.plist"
+    (stage / JOBS / installer).rename(stage / ".skeuse_backup/disabled_daemons" / installer)
+
 def haptic_switches(path):
     """Settings > Sounds, at the end. The player in tools/ondevice/d10/Haptic.c reads them."""
     prefs = plistlib.loads(path.read_bytes())
@@ -305,6 +317,7 @@ def configure(inputs, stock, donor, release, ipsw, cellular=False, chosen=(), pa
     print("Patching launchctl, locationd and wifid...", flush=True)
     launchctl = stage / "bin/launchctl"
     print(" ", d10_fixes.patch_launchctl_file(launchctl, stage / "bin/launchctl.orig"))
+    no_updates(stage)
     patch_locationd(stage)
     wifid = stage / "usr/sbin/wifid"
     wifid.write_bytes(d10_fixes.patch_wifid(wifid.read_bytes()))

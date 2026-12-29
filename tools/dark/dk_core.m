@@ -39,25 +39,33 @@ static const char *const g_never[] = {     // bundle ids that begin so: no bars 
     "com.apple.camera", "com.apple.purplebuddy", "com.apple.calculator", "com.apple.compass", "com.apple.stocks", "com.apple.weather", "com.apple.gamecenter", "com.apple.Shoebox", "com.apple.VoiceMemos", "com.apple.fieldtest",
     "com.apple.quicklook", "com.apple.TextInput", "com.apple.AdSheet" };
 
-BOOL dk_wanted_now(void) {
-    int f = open(SETTINGS, O_RDONLY); if (f < 0) return NO;                                // read directly: CFPreferences looks inside the container of an App Store app
-    static UInt8 b[32768]; ssize_t n = read(f, b, sizeof b); close(f); if (n <= 0) return NO;
-    CFDataRef d = CFDataCreateWithBytesNoCopy(0, b, n, kCFAllocatorNull); CFPropertyListRef p = CFPropertyListCreateWithData(0, d, kCFPropertyListImmutable, 0, 0); CFRelease(d);
-    CFTypeRef v = p && CFGetTypeID(p) == CFDictionaryGetTypeID() ? CFDictionaryGetValue(p, CFSTR("darkMode")) : 0; int i = 0; if (v && CFGetTypeID(v) == CFNumberGetTypeID()) CFNumberGetValue(v, kCFNumberIntType, &i);
-    BOOL yes = v == kCFBooleanTrue || i; if (p) CFRelease(p);
-    return yes;
+CFDictionaryRef dk_settings(void) {
+    int f = open(SETTINGS, O_RDONLY); if (f < 0) return 0;                                 // read directly: CFPreferences looks inside the container of an App Store app
+    enum { MOST = 262144 }; UInt8 *b = malloc(MOST); ssize_t n = b ? read(f, b, MOST) : 0; close(f); if (n <= 0) { free(b); return 0; }
+    CFDataRef d = CFDataCreateWithBytesNoCopy(0, b, n, kCFAllocatorNull); CFPropertyListRef p = CFPropertyListCreateWithData(0, d, kCFPropertyListImmutable, 0, 0); CFRelease(d); free(b);
+    if (p && CFGetTypeID(p) != CFDictionaryGetTypeID()) { CFRelease(p); p = 0; } return p;
 }
+static BOOL on(CFDictionaryRef d, CFStringRef key, BOOL otherwise) {
+    CFTypeRef v = d ? CFDictionaryGetValue(d, key) : 0; int i = 0; if (!v) return otherwise;
+    if (CFGetTypeID(v) == CFBooleanGetTypeID()) return v == kCFBooleanTrue; return CFGetTypeID(v) == CFNumberGetTypeID() ? CFNumberGetValue(v, kCFNumberIntType, &i) && i : otherwise;
+}
+BOOL dk_can(const char *id) { for (unsigned i = 0; i < sizeof g_never / sizeof *g_never; i++) if (!strncmp(id, g_never[i], strlen(g_never[i]))) return NO; return YES; }
+BOOL dk_wants(CFDictionaryRef d, const char *id) {
+    if (!on(d, CFSTR("darkMode"), NO)) return NO; if (!id || !*id) return YES; if (!dk_can(id)) return NO;
+    CFStringRef key = CFStringCreateWithFormat(0, 0, CFSTR(DK_APP_KEY "%s"), id); BOOL yes = !key || on(d, key, YES); if (key) CFRelease(key); return yes;
+}
+BOOL dk_wanted_for(const char *id) { CFDictionaryRef d = dk_settings(); BOOL yes = dk_wants(d, id); if (d) CFRelease(d); return yes; }
 static BOOL wanted(void) {
 #ifdef DK_BENCH
     return YES;
 #endif
     const char *me = _dyld_get_image_name(0); if (!me) return NO;
     if (strstr(me, "/SpringBoard.app/")) { dk_watch_switch(); return NO; }
-    if (!strstr(me, "/Applications/") || !strstr(me, ".app/") || !dk_wanted_now()) return NO;
-    CFStringRef id = CFBundleGetIdentifier(CFBundleGetMainBundle()); char s[200];
-    if (!id || !CFStringGetCString(id, s, sizeof s, kCFStringEncodingUTF8)) return YES;
-    for (unsigned i = 0; i < sizeof g_never / sizeof *g_never; i++) if (!strncmp(s, g_never[i], strlen(g_never[i]))) return NO;
-    return YES;
+    if (!strstr(me, "/Applications/") || !strstr(me, ".app/")) return NO;
+    if (strstr(me, "/Preferences.app/")) dk_settings_page();
+    CFStringRef id = CFBundleGetIdentifier(CFBundleGetMainBundle()); char s[200] = "";
+    if (id && !CFStringGetCString(id, s, sizeof s, kCFStringEncodingUTF8)) *s = 0;
+    return dk_wanted_for(s);
 }
 
 // ---- hooks
@@ -345,6 +353,9 @@ static int paints(UIView *v, BOOL drawn, CGColorRef *was, CGColorRef *now) {    
 }
 int dk_surface(UIView *v) { CGColorRef a, b; return paints(v, YES, &a, &b); }
 static BOOL seen_there(UIView *v) { return ![v isHidden] && [v alpha] >= .4f; }
+// The background of a table moves along while the table scrolls. A header or footer that is just coming in lies outside of it at first, but never will when it is seen.
+@interface UIView (DKTable) - (UIView *)backgroundView; @end
+static BOOL goes_along(UIView *up, UIView *x) { return [up isKindOfClass:objc_getClass("UITableView")] && [up backgroundView] == x; }
 static int behind(UIView *v, BOOL own, UIView **who) {   // the nearest surface behind the middle of v, and the view that paints it (0 = nobody does)
     CGRect b = [v bounds]; CGPoint p = {b.origin.x + b.size.width / 2, b.origin.y + b.size.height / 2}; if (who) *who = 0;
     CGColorRef c, d; for (UIView *w = v, *up; w; w = up) {
@@ -354,9 +365,11 @@ static int behind(UIView *v, BOOL own, UIView **who) {   // the nearest surface 
         NSArray *all = [up subviews]; int at = (int)[all indexOfObjectIdenticalTo:w];
         for (int i = at - 1, n = 0; i >= 0; i--, n++) {                                            // what lies below it: the nearest eight and the lowest three
             if (n == 8 && i > 2) i = 2;
-            UIView *x = [all objectAtIndex:i]; f = [x frame]; if (!seen_there(x) || p.x < f.origin.x || p.y < f.origin.y || p.x > f.origin.x + f.size.width || p.y > f.origin.y + f.size.height) continue;
+            UIView *x = [all objectAtIndex:i]; f = [x frame]; if (!seen_there(x)) continue;
+            BOOL off = p.x < f.origin.x || p.y < f.origin.y || p.x > f.origin.x + f.size.width || p.y > f.origin.y + f.size.height; if (off && !goes_along(up, x)) continue;
             NSArray *in = [x subviews]; s = dk_surface(x); if (s != DK_NONE) { if (who) *who = x; return s == DK_DARK ? s : DK_KEEP; }
-            q = [x bounds]; float px = p.x - f.origin.x + q.origin.x, py = p.y - f.origin.y + q.origin.y; for (int k = (int)[in count] - 1, z = 0; k >= 0 && z < 8; k--, z++) {
+            q = [x bounds]; float px = p.x - f.origin.x + q.origin.x, py = p.y - f.origin.y + q.origin.y; if (off) { px = fminf(fmaxf(px, q.origin.x), q.origin.x + q.size.width); py = fminf(fmaxf(py, q.origin.y), q.origin.y + q.size.height); }
+            for (int k = (int)[in count] - 1, z = 0; k >= 0 && z < 8; k--, z++) {
                 UIView *y = [in objectAtIndex:k]; CGRect g = [y frame]; if (!seen_there(y) || px < g.origin.x || py < g.origin.y || px > g.origin.x + g.size.width || py > g.origin.y + g.size.height) continue;
                 s = dk_surface(y); if (s != DK_NONE) { if (who) *who = y; return s == DK_DARK ? s : DK_KEEP; }
             }
@@ -373,6 +386,7 @@ void dk_explain(UIView *v) {                             // for the test bench: 
     UIView *who, *up = v; int d = dk_on_dark(v); behind(v, YES, &who); CGRect f = [v frame]; printf("why %s %.0f,%.0f %.0fx%.0f on_dark=%d by %s state=%x light=%.2f :", class_getName(object_getClass(v)), f.origin.x, f.origin.y, f.size.width, f.size.height, d, who ? class_getName(object_getClass(who)) : "nobody", state(v), who && [who isKindOfClass:objc_getClass("UIImageView")] ? dk_look([(UIImageView *)who image]).light : 0);
     static const char *const n[] = {"auto", "none", "KEEP", "DARK", "LEAVE"}; for (int i = 0; up && i < 6; i++, up = [up superview]) printf(" %s=%s", class_getName(object_getClass(up)), n[dk_surface(up)]); printf("\n");
 }
+int dk_stale(UIView *v) { int s = state(v); return (s & DRAWN) && !dk_on_dark(v) != !(s & DRAWN_DARK); }      // the same: drawn for another ground than it has now
 #endif
 BOOL dk_left_alone(UIView *v) { for (; v; v = [v superview]) if (leave_it(v)) return YES; return NO; }
 static void ask_again(void *v) { dk_drawn(v, NO); dk_refresh(v); [(id)v release]; }

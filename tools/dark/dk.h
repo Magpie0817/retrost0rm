@@ -99,8 +99,12 @@ static inline UIColor *dk_ui(CGColorRef c) { return [objc_getClass("UIColor") co
 static inline UIColor *dk_map(CGColorRef (*map)(CGColorRef), UIColor *c) { CGColorRef o = [c CGColor], n = o ? map(o) : 0; return n == o ? c : dk_ui(n); }
 
 // ---- for the core only
-BOOL dk_wanted_now(void);                                               // what the switch in Settings says right now
-void dk_watch_switch(void);                                             // dk_switch.m
+#define DK_APP_KEY "darkMode "                                             // and the bundle id: the switch of one app, on if missing
+CFDictionaryRef dk_settings(void);                                      // the file with the switches as it is right now, to be released; 0 = none
+BOOL dk_wants(CFDictionaryRef settings, const char *id);                // is this app to be dark? "" = the main switch only
+BOOL dk_wanted_for(const char *id);                                     // the same with the settings of right now
+BOOL dk_can(const char *id);                                            // NO for apps that always keep their look
+void dk_watch_switch(void), dk_watch_launch(void), dk_settings_page(void);      // dk_switch.m, dk_launch.m, dk_settings.m
 int dk_draws_itself(UIView *v);                                         // 0 = no (or only a text or picture), 1 = in a drawRect: of a framework, 2 = of the app
 void dk_settle(UIView *v), dk_drawn(UIView *v, BOOL dark), dk_painted(UIView *v, int surface, CGColorRef was, CGColorRef now);      // v is about to be drawn; its text was drawn, as on a dark surface or not; what its drawRect: painted over its area
 

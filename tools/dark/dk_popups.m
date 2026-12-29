@@ -1,5 +1,5 @@
-// dk_popups.m : what slides in or pops up: action sheets, the fields in alerts, pickers and the keyboard. iOS 6 has black artwork for all of them (black
-// action sheets, the timer of the Clock app, the keyboard of alerts); what is missing is made from the usual pictures.
+// dk_popups.m : what slides in or pops up: action sheets, the fields in alerts, pickers. iOS 6 has black artwork for all of them (black
+// action sheets, the timer of the Clock app); what is missing is made from the usual pictures.
 #include "dk.h"
 #include <math.h>
 
@@ -48,6 +48,3 @@ BLACK("UIPickerViewShadowsAboveWheel.png") BLACK("UIPickerViewShadowsAboveWheel-
 ART("UIPickerViewSelectionBar.png", .32f, 1.2f) ART("UITimerPickerSelectionBar.png", .32f, 1.2f)
 ART("UIPickerViewSelectionBarAboveWheel.png", .5f, 1.2f) ART("UITimerPickerSelectionBarAboveWheel.png", .5f, 1.2f) ART("UIPickerViewSelectionBarAboveDivider.png", .5f, 1.2f) ART("UITimerPickerSelectionBarAboveDivider.png", .5f, 1.2f)
 SURFACE("UIPickerView", DK_AUTO) SURFACE("_UIPickerWheelView", DK_DARK) SURFACE("_UIPickerViewSelectionBar", DK_NONE)
-
-// The keyboard an app asks for as "default" is the black one of alerts.
-HOOK(void, keys, "UIKeyboardLayoutStar", "showKeyboardType:appearance:orientation:withShift:", "v@:ii@c", int type, int look, id way, BOOL shift) { old_keys(self, _cmd, type, look ? look : 1, way, shift); }

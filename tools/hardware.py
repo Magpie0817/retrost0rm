@@ -191,12 +191,11 @@ def haptic_switches(path):
     path.write_bytes(plistlib.dumps(prefs, fmt=plistlib.FMT_BINARY))
 
 def dark_switch(app):
-    """Settings, below Wallpapers. The library in tools/dark reads it; off unless switched on."""
+    """Settings, below Wallpapers: a page with the switches. The library in tools/dark makes it and reads them; off unless switched on."""
     prefs = plistlib.loads((app / "Settings.plist").read_bytes())
     wallpaper = [item.get("id") for item in prefs["items"]].index("Wallpaper")
     prefs["items"].insert(wallpaper + 1, {
-        "cell": "PSSwitchCell", "label": "Dark Mode", "icon": "DarkMode.png", "key": "darkMode", "default": False,
-        "defaults": "com.skeuse.enhancements", "PostNotification": "com.skeuse.darkmode"})
+        "cell": "PSLinkCell", "label": "Dark Mode", "icon": "DarkMode.png", "id": "DarkMode", "detail": "SkeuseDarkController"})
     (app / "Settings.plist").write_bytes(plistlib.dumps(prefs, fmt=plistlib.FMT_BINARY))
     for icon in ("DarkMode.png", "DarkMode@2x.png"):
         shutil.copyfile(Path(__file__).with_name("dark") / icon, app / icon)

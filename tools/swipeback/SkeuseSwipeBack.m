@@ -2,7 +2,12 @@
 // underneath, and the bar's title and buttons change along with it, moving the way iOS 6 moves them.
 //
 // While the finger is down, the navigation controller doesn't change: this only moves views and shows pictures of the
-// bar. Going back is one ordinary popViewControllerAnimated:NO at the end, and letting go early leaves nothing behind.
+// bar. When it lets go, Core Animation carries everything the rest of the way, starting as fast as the finger was, so
+// that part runs smoothly even if the app is busy. Going back is one ordinary popViewControllerAnimated:NO at the end,
+// and letting go early leaves nothing behind.
+// Nothing here waits for a CADisplayLink: it only fires in the common modes if it's given CoreFoundation's own
+// kCFRunLoopCommonModes, not a string with the same letters, and it stops when the screen turns off. A swipe that
+// waits for it can freeze the app. A plain timer looks after the swipe instead.
 // Where something looks different than expected, there's no swipe, and the back button works as always.
 // It's built without an iOS SDK, so this declares what it uses.
 #include "swipe_logic.h"
@@ -86,8 +91,22 @@ __attribute__((objc_root_class)) @interface NSObject {
 - (void)setHidden:(BOOL)hidden;
 - (void)setSublayerTransform:(CATransform3D)transform;
 - (void)removeAllAnimations;
-+ (id)displayLinkWithTarget:(id)target selector:(SEL)selector;
-- (void)addToRunLoop:(id)loop forMode:(id)mode;
+- (void)removeAnimationForKey:(id)key;
+- (void)addAnimation:(id)animation forKey:(id)key;
+- (CGPoint)position;
+- (CGRect)bounds;
+- (float)opacity;
++ (id)animationWithKeyPath:(id)path;
+- (void)setFromValue:(id)value;
+- (void)setDuration:(double)duration;
+- (void)setTimingFunction:(id)function;
+- (void)setDelegate:(id)delegate;
++ (id)functionWithControlPoints:(float)x1 :(float)y1 :(float)x2 :(float)y2;
++ (id)valueWithCGPoint:(CGPoint)point;
++ (id)valueWithCGRect:(CGRect)rect;
++ (id)numberWithFloat:(float)number;
++ (id)timerWithTimeInterval:(double)interval target:(id)target selector:(SEL)selector userInfo:(id)info repeats:(BOOL)repeats;
+- (void)addTimer:(id)timer forMode:(id)mode;
 - (void)invalidate;
 + (id)mainRunLoop;
 @end
@@ -269,7 +288,8 @@ enum { NONE, FINGER, REST, CLOSING };
 @end
 @interface SkeuseSwipeBack : NSObject
 - (void)pan:(SkeuseEdgePan *)pan;
-- (void)tick:(id)link;
+- (void)tick:(id)timer;
+- (void)animationDidStop:(id)animation finished:(BOOL)finished;
 - (void)stop:(id)notification;
 - (void)keyboard:(id)notification;
 @end
@@ -289,9 +309,9 @@ static struct {
     CGRect pageFrame, underFrame, tabsFrame, barFrame;
     float width, x;
     UIEdgeInsets insets;
-    id scroll, keys, link;
-    float from, to, lasts;
-    double started;
+    id scroll, keys, timer;
+    float to;
+    double ends;
     BOOL handing, handedCurrent, handedPrevious, ignoring;
     Part parts[34];
     int count;
@@ -384,6 +404,12 @@ static BOOL at_screen_edge(UIView *view) {
 }
 
 // ---- The finger
+// When the finger was there. If an event comes without a sensible time, the clock has to do, or a quick flick would
+// look like a finger that rests.
+static double time_of(UITouch *touch) {
+    double clock = CACurrentMediaTime(), time = [touch timestamp];
+    return time > clock - 1 && time <= clock ? time : clock;
+}
 @implementation SkeuseEdgePan
 - (void)touchesBegan:(id)touches withEvent:(id)event {
     if (tracking && [self state] != POSSIBLE) {
@@ -407,7 +433,7 @@ static BOOL at_screen_edge(UIView *view) {
         return;
     }
     tracking = YES;
-    swipe_down(&swipe, p.x, p.y, [touch timestamp]);
+    swipe_down(&swipe, p.x, p.y, time_of(touch));
 }
 - (void)touchesMoved:(id)touches withEvent:(id)event {
     if (!tracking)
@@ -415,7 +441,7 @@ static BOOL at_screen_edge(UIView *view) {
     UITouch *touch = [touches anyObject];
     UIView *view = [self view];
     CGPoint p = [touch locationInView:view];
-    now = [touch timestamp];
+    now = time_of(touch);
     if ([self state] != POSSIBLE) {
         swipe_note(&swipe, p.x, now);
         [self setState:CHANGED];
@@ -441,7 +467,7 @@ static BOOL at_screen_edge(UIView *view) {
     }
 }
 - (void)touchesEnded:(id)touches withEvent:(id)event {
-    now = [[touches anyObject] timestamp];
+    now = time_of([touches anyObject]);
     [self setState:tracking && [self state] != POSSIBLE ? ENDED : FAILED];
 }
 - (void)touchesCancelled:(id)touches withEvent:(id)event {
@@ -664,6 +690,54 @@ static void place(float x) {
     if (S.keys)
         move_keyboard(S.keys, x);
 }
+// Everything is where it belongs at once, and Core Animation shows the way there. It does that outside of the app.
+#define GLIDE_POSITION @"skeuseGlidePosition"
+#define GLIDE_BOUNDS @"skeuseGlideBounds"
+#define GLIDE_OPACITY @"skeuseGlideOpacity"
+typedef struct { id layer; CGPoint position; CGRect bounds; float opacity; } Spot;
+static void show_way(id layer, id path, id key, id from, double time, id timing, id delegate) {
+    id way = [objc_getClass("CABasicAnimation") animationWithKeyPath:path];
+    [way setFromValue:from];
+    [way setDuration:time];
+    [way setTimingFunction:timing];
+    [way setDelegate:delegate];
+    [layer addAnimation:way forKey:key];
+}
+static void glide(float x, double time) {
+    static Spot spots[7 + sizeof S.parts / sizeof *S.parts];
+    UIView *views[] = {S.page, S.box, S.under, S.tabs, S.dim, S.shadow, S.front};
+    int count = 0;
+    for (int i = 0; i < 7 + S.count; i++) {
+        id layer = [i < 7 ? views[i] : S.parts[i - 7].view layer];
+        if (!layer)
+            continue;
+        Spot spot = {layer, [layer position], [layer bounds], [layer opacity]};
+        spots[count++] = spot;
+    }
+    float before = S.x;
+    place(x);
+    id timing = [objc_getClass("CAMediaTimingFunction") functionWithControlPoints:SWIPE_CURVE_X1 :SWIPE_CURVE_Y1
+                                                                                 :SWIPE_CURVE_X2 :SWIPE_CURVE_Y2];
+    Class value = objc_getClass("NSValue"), number = objc_getClass("NSNumber");
+    for (int i = 0; i < count; i++) {
+        const Spot *old = &spots[i];
+        CGPoint p = [old->layer position];
+        CGRect b = [old->layer bounds];
+        if (p.x != old->position.x || p.y != old->position.y)
+            show_way(old->layer, @"position", GLIDE_POSITION, [value valueWithCGPoint:old->position], time, timing, i ? nil : target);
+        if (b.size.width != old->bounds.size.width || b.size.height != old->bounds.size.height)
+            show_way(old->layer, @"bounds", GLIDE_BOUNDS, [value valueWithCGRect:old->bounds], time, timing, nil);
+        if ([old->layer opacity] != old->opacity)
+            show_way(old->layer, @"opacity", GLIDE_OPACITY, [number numberWithFloat:old->opacity], time, timing, nil);
+    }
+    if (S.keys)
+        show_way([S.keys layer], @"sublayerTransform.translation.x", GLIDE_POSITION, [number numberWithFloat:before], time, timing, nil);
+}
+static void stay(UIView *view) {
+    [[view layer] removeAnimationForKey:GLIDE_POSITION];
+    [[view layer] removeAnimationForKey:GLIDE_BOUNDS];
+    [[view layer] removeAnimationForKey:GLIDE_OPACITY];
+}
 // Soft and only at the page's edge
 static id shadow_picture(void) {
     static id picture;
@@ -714,7 +788,10 @@ static void add_insets(float sign) {
 
 // Takes away everything that was added. The pages and the controllers are already as they should be.
 static void clear(void) {
-    [S.link invalidate];
+    [S.timer invalidate];
+    stay(S.page);
+    stay(S.under);
+    stay(S.keys);
     [S.front removeFromSuperview];
     if (S.bar && S.front)
         [S.bar setAlpha:S.barAlpha];
@@ -729,7 +806,7 @@ static void clear(void) {
     [S.window endDisablingInterfaceAutorotation];
     if (S.ignoring)
         [[objc_getClass("UIApplication") sharedApplication] endIgnoringInteractionEvents];
-    id all[] = {S.front, S.box, S.dim, S.shadow, S.tabs, S.under, S.page, S.stage, S.bar, S.scroll, S.keys, S.link,
+    id all[] = {S.front, S.box, S.dim, S.shadow, S.tabs, S.under, S.page, S.stage, S.bar, S.scroll, S.keys, S.timer,
                 S.window, S.previous, S.current, S.nav};
     memset(&S, 0, sizeof S);
     for (unsigned i = 0; i < sizeof all / sizeof *all; i++)
@@ -873,9 +950,28 @@ static void start(UINavigationController *nav) {
     UIPeripheralHost *host = [objc_getClass("UIPeripheralHost") sharedInstance];
     if ([host isOnScreen] && [[[host view] layer] respondsToSelector:@selector(setSublayerTransform:)])
         S.keys = [[host view] retain];
-    S.link = [[objc_getClass("CADisplayLink") displayLinkWithTarget:target selector:@selector(tick:)] retain];
-    [S.link addToRunLoop:[objc_getClass("NSRunLoop") mainRunLoop] forMode:@"kCFRunLoopCommonModes"];
+    S.timer = [[objc_getClass("NSTimer") timerWithTimeInterval:.05 target:target selector:@selector(tick:) userInfo:nil repeats:YES] retain];
+    [[objc_getClass("NSRunLoop") mainRunLoop] addTimer:S.timer forMode:@"kCFRunLoopCommonModes"];
     S.phase = FINGER;
+}
+
+static void arrive(void) {
+    if (S.to > 0)
+        finish();
+    else
+        cancel();
+}
+static void let_go(BOOL goes, float speed) {
+    double lasts = swipe_time(goes ? S.width - S.x : S.x, S.width, speed);
+    S.phase = REST;
+    S.to = goes ? S.width : 0;
+    S.ends = CACurrentMediaTime() + lasts;
+    S.ignoring = YES;
+    [[objc_getClass("UIApplication") sharedApplication] beginIgnoringInteractionEvents];
+    if (lasts > 0)
+        glide(S.to, lasts);
+    else
+        arrive();
 }
 
 @implementation SkeuseSwipeBack
@@ -895,30 +991,20 @@ static void start(UINavigationController *nav) {
     }
     float speed = state == ENDED ? swipe_speed(&pan->swipe, pan->now) : 0;
     BOOL goes = state == ENDED && swipe_finishes(S.x, S.width, speed);
-    S.phase = REST;
-    S.from = S.x;
-    S.to = goes ? S.width : 0;
-    S.lasts = swipe_time(goes ? S.width - S.x : S.x, S.width, goes ? speed : -speed);
-    S.started = CACurrentMediaTime();
-    S.ignoring = YES;
-    [[objc_getClass("UIApplication") sharedApplication] beginIgnoringInteractionEvents];
+    let_go(goes, goes ? speed : -speed);
 }
-- (void)tick:(id)link {
+// Twenty times a second as long as there's a swipe, so whatever happens to the app or the animation, it comes to an end
+- (void)tick:(id)timer {
     if (S.phase != FINGER && S.phase != REST)
         return;
-    if (!still_there()) {
+    if (!still_there())
         give_up();
-        return;
-    }
-    if (S.phase == FINGER)
-        return;
-    float part = S.lasts > 0 ? (float)((CACurrentMediaTime() - S.started) / S.lasts) : 1;
-    if (part < 1)
-        place(S.from + (S.to - S.from) * swipe_ease(part));
-    else if (S.to > 0)
-        finish();
-    else
-        cancel();
+    else if (S.phase == REST && CACurrentMediaTime() >= S.ends)
+        arrive();
+}
+- (void)animationDidStop:(id)animation finished:(BOOL)finished {
+    if (S.phase == REST && finished && still_there())
+        arrive();
 }
 // The app goes to the background, or a call makes the status bar taller
 - (void)stop:(id)notification {
@@ -983,7 +1069,7 @@ __attribute__((constructor)) static void setup(void) {
             return;
     }
     Class wrapper = objc_getClass("UIViewControllerWrapperView");
-    if (!wrapper || !class_getClassMethod(wrapper, @selector(wrapperViewForView:frame:)) || !objc_getClass("CADisplayLink"))
+    if (!wrapper || !class_getClassMethod(wrapper, @selector(wrapperViewForView:frame:)))
         return;
     ordinary_should_pop = class_getMethodImplementation(objc_getClass("UINavigationController"), @selector(navigationBar:shouldPopItem:));
     target = [[SkeuseSwipeBack alloc] init];

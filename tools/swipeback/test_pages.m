@@ -25,11 +25,20 @@ extern void objc_autoreleasePoolPop(void *);
 + (id)setWithObject:(id)object;
 @end
 
-// A Mac has this class itself
-Class stand_in(const char *name) { return objc_getClass(strcmp(name, "CADisplayLink") ? name : "StandInLink"); }
-
 static int failed;
 static const char *title;
+// It must never come back: on an iPhone 7, iOS 6 apps wait for it forever
+#define CHECK_NAME(name) if (!strcmp(name, "CADisplayLink")) { failed++; printf("%s: waits for a CADisplayLink\n", title); }
+// A Mac has these classes itself
+Class stand_in(const char *name) {
+    static const char *const ours[] = {"NSTimer", "NSRunLoop", "NSValue", "CABasicAnimation", "CAMediaTimingFunction"};
+    for (unsigned i = 0; i < sizeof ours / sizeof *ours; i++)
+        if (!strcmp(name, ours[i]))
+            return objc_getClass("StandInMotion");
+    CHECK_NAME(name);
+    return objc_getClass(name);
+}
+
 #define CHECK(what) do { if (!(what)) { failed++; printf("%s, line %d: %s\n", title, __LINE__, #what); } } while (0)
 static char calls[1000];
 static void say(const char *who, const char *what) {
@@ -51,7 +60,8 @@ double CACurrentMediaTime(void) { return pretended; }
 @implementation UIColor
 + (id)colorWithWhite:(float)white alpha:(float)alpha { return [[self new] autorelease]; }
 @end
-@interface StandInLayer : NSObject { @public UIView *view; float moved; } @end
+@interface StandInLayer : NSObject { @public UIView *view; float moved; int ways; } @end
+static int all_ways;
 static int same_background = 1;
 void UIGraphicsBeginImageContextWithOptions(CGSize s, BOOL o, float f) { CHECK(s.width >= 1 && s.height >= 1); }
 void UIGraphicsEndImageContext(void) {}
@@ -155,7 +165,12 @@ CFDataRef CGDataProviderCopyData(void *p) {
 @implementation StandInLayer
 - (void)setHidden:(BOOL)h { view->hidden = h; }
 - (void)renderInContext:(void *)c {}
-- (void)removeAllAnimations {}
+- (void)removeAllAnimations { all_ways -= ways; ways = 0; }
+- (void)addAnimation:(id)a forKey:(id)k { CHECK(a && k); ways++; all_ways++; }
+- (void)removeAnimationForKey:(id)k { [self removeAllAnimations]; }
+- (CGPoint)position { CGRect f = [view frame]; CGPoint p = {f.origin.x + f.size.width / 2, f.origin.y + f.size.height / 2}; return p; }
+- (CGRect)bounds { return [view bounds]; }
+- (float)opacity { return [view alpha]; }
 - (void)setSublayerTransform:(CATransform3D)t { moved = t.m41; }
 @end
 
@@ -312,17 +327,27 @@ static BOOL typing;
 - (BOOL)isOnScreen { return typing; }
 - (UIView *)view { static id v; return v ? v : (v = [UIView new]); }
 @end
-@interface StandInLink : NSObject @end
-static int links;
-@implementation StandInLink
-+ (id)displayLinkWithTarget:(id)t selector:(SEL)s { return [[self new] autorelease]; }
-- (void)addToRunLoop:(id)l forMode:(id)m { CHECK(l && m); links++; }
-- (void)invalidate { links--; }
+static int timers;
+@interface StandInMotion : NSObject { BOOL timer; } @end
+@implementation StandInMotion
++ (id)timerWithTimeInterval:(double)t target:(id)o selector:(SEL)s userInfo:(id)i repeats:(BOOL)r { CHECK(t > 0 && t < .11 && r); StandInMotion *m = [[self new] autorelease]; m->timer = YES; return m; }
++ (id)mainRunLoop { return [[self new] autorelease]; }
+- (void)addTimer:(id)t forMode:(id)m { CHECK(t && m); timers++; }
+- (void)invalidate { CHECK(timer); timers--; }
++ (id)valueWithCGPoint:(CGPoint)p { return [[self new] autorelease]; }
++ (id)valueWithCGRect:(CGRect)r { return [[self new] autorelease]; }
++ (id)functionWithControlPoints:(float)a :(float)b :(float)c :(float)d { return [[self new] autorelease]; }
++ (id)animationWithKeyPath:(id)p { CHECK(p); return [[self new] autorelease]; }
+- (void)setFromValue:(id)v { CHECK(v); }
+- (void)setDuration:(double)d { CHECK(d >= .1 && d < .36); }
+- (void)setTimingFunction:(id)f { CHECK(f); }
+- (void)setDelegate:(id)d {}
 @end
+static BOOL timeless;
 @implementation UITouch { @public CGPoint p; double t; UIView *view; }
 - (UIView *)view { return view; }
 - (CGPoint)locationInView:(UIView *)v { return p; }
-- (double)timestamp { return t; }
+- (double)timestamp { return timeless ? 0 : t; }
 @end
 @implementation UIGestureRecognizer { @public UIView *view; int state; BOOL off; id action; int toggles; }
 - (id)initWithTarget:(id)t action:(SEL)a { action = t; return self; }
@@ -428,11 +453,12 @@ static void rest(void) {
 // Whatever happened: nothing is left over, and nothing of the app is still changed
 static void clean(void) {
     CHECK(S.phase == NONE && !S.nav && !S.box && !S.front);
-    CHECK(!rotation && !ignored && !links);
+    CHECK(!rotation && !ignored && !timers);
     CHECK([[nav->stage subviews] count] == 1 && [[nav->view subviews] count] == 2);
     CHECK([nav->bar alpha] == 1 && ![nav->bar isHidden] && [nav->bar isUserInteractionEnabled]);
     UIView *page = [[[nav topViewController] view] superview];
     CHECK([page superview] == nav->stage && [page frame].origin.x == 0 && [page isUserInteractionEnabled]);
+    CHECK(!((StandInLayer *)[page layer])->ways);
     CHECK([page frame].origin.y == (nav->barHidden ? 0 : 44));
     CHECK([nav->bar topItem] == [[nav topViewController] navigationItem] && !nav->bar->still);
     CHECK([[nav->bar subviews] count] == ([nav->pages count] > 1 ? 2 : 1));
@@ -459,7 +485,7 @@ int main(void) {
 
     app("Past the middle", "UINavigationController");
     drag(60);
-    CHECK(S.phase == FINGER && [S.bar alpha] == 0 && links == 1);
+    CHECK(S.phase == FINGER && [S.bar alpha] == 0 && timers == 1);
     CHECK([S.page frame].origin.x == 42);
     CHECK([S.box frame].size.width == 42 && [S.under frame].origin.x == whole_pixels(-.3f * (375 - 42)));
     CHECK([[nav->stage subviews] lastObject] == S.page && [P->view window] == window);
@@ -475,6 +501,38 @@ int main(void) {
     clean();
     CHECK([P retainCount] == countP && [C retainCount] == countC - 1);
 
+    app("The page is at its end at once, and Core Animation shows the way", "UINavigationController");
+    drag(200);
+    int before = all_ways;
+    up(NO);
+    CHECK(S.phase == REST && [S.page frame].origin.x == 375 && all_ways > before + 4 && ((StandInLayer *)[S.page layer])->ways);
+    [target animationDidStop:nil finished:NO];
+    CHECK(S.phase == REST);
+    [target animationDidStop:nil finished:YES];
+    CALLS("C- P+ C-- P++ N! ");
+    clean();
+
+    app("Nobody reports that the animation is over", "UINavigationController");
+    drag(200);
+    up(NO);
+    pretended += .36;
+    [target tick:nil];
+    CHECK(!S.phase && !ignored);
+    clean();
+
+    app("The finger rests for a minute, then lets go where it started", "UINavigationController");
+    drag(200);
+    for (int i = 0; i < 1200; i++) {
+        pretended += .05;
+        [target tick:nil];
+    }
+    CHECK(S.phase == FINGER && !ignored);
+    for (float x = 200; x >= 0; x -= 10)
+        move(x, 300);
+    up(YES);
+    CHECK(!S.phase);
+    clean();
+
     app("Let go early", "UINavigationController");
     drag(100);
     up(YES);
@@ -488,6 +546,15 @@ int main(void) {
     drag(100);
     up(NO);
     rest();
+    CALLS("C- P+ C-- P++ N! ");
+    clean();
+
+    app("A quick flick, with events that don't know the time", "UINavigationController");
+    timeless = YES;
+    drag(100);
+    up(NO);
+    rest();
+    timeless = NO;
     CALLS("C- P+ C-- P++ N! ");
     clean();
 

@@ -45,7 +45,7 @@ Tested on an iPhone 7 A1660 (`iPhone9,1`), unless it says otherwise. ✅ works, 
 | 🧪 iCloud | See [iCloud](#icloud). |
 | ✅ Long running times | Programs used to leave memory of the kernel behind, until iOS closed apps and services after some days of use. Fixed: 12,000 program starts in a row leave nothing behind. |
 | 🧪 Siri | Apple's own Siri signs in and answers, with your phone's activation certificate from step 1. It knows the time, dates and jokes, and looks up most other questions in Safari. Apple's server doesn't answer questions about stocks for iOS 6 anymore. The sound of the answers was distorted. A fix is in, but not confirmed yet. |
-| 🧪 iMessage | Needs the certificate from step 1 too. Not tested with it yet. |
+| ❌ iMessage and push notifications | Apple only lets a phone in that shows its own device key. iOS 15 keeps this key in its protected storage, so step 1 can't save it. Turning iMessage on would only send a text message to Apple. |
 | ❌ Bluetooth headphones | [Reported](https://github.com/epf78tv/retrora1n/issues/9) to disconnect right after connecting. |
 
 ## What you need
@@ -69,7 +69,7 @@ The screen stays black. If the Apple logo or a cable shows up, try again. The sc
 If Finder offers to update or restore the phone during any of the steps, click **Cancel**. Restoring erases the phone.
 
 ## 1. Save your activation files
-**Do this before you install.** Siri, iMessage and cellular need two files that Apple makes for your phone when it is activated: an activation certificate and a modem ticket. iOS 6 can't get them on its own, and installing erases them. Without them iOS 6 still runs, but Siri, iMessage and cellular don't.
+**Do this before you install.** Siri and cellular need two files that Apple makes for your phone when it is activated: an activation certificate and a modem ticket. iOS 6 can't get them on its own, and installing erases them. Without them iOS 6 still runs, but Siri and cellular don't.
 
 > [!IMPORTANT]
 > **Everybody has to save their own files.** They are made for one single phone, so files from someone else are useless on yours. They also identify your phone, so never upload or share them.
@@ -158,7 +158,7 @@ Sign in under **Settings > iCloud** with your Apple ID and password. If Apple se
 | Mail | Works with the tweak iCloudMailFix, see [Extras](#extras). |
 | Reminders | iCloud stores them in a new format that iOS 6 can't read. Your Mac can pass them on, see below. |
 | Notes | Only notes that are kept in your mail account. iOS 6 can't read the new format. |
-| Messages | iMessage needs your phone's own activation certificate from [step 1](#1-save-your-activation-files). Not tested yet. Messages in iCloud came later than iOS 6 and can't work. |
+| Messages | iMessage doesn't work yet, see [What works](#what-works). Messages in iCloud came later than iOS 6 and can't work. |
 | Photo Stream, documents, backup | Switched off by Apple for iOS 6. |
 
 ### Reminders from iCloud
@@ -214,7 +214,8 @@ python3 build.py fix-var   # set up the phone's storage again, erases all data o
 `python3 build.py fetch` downloads the files for building beforehand, and `--offline` builds without a connection afterwards.
 
 ## Plans
-- Testing text messages and iMessage
+- Testing text messages
+- iMessage and push notifications
 - Turning cellular on without Terminal
 - Linux
 

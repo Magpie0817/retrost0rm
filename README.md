@@ -41,7 +41,7 @@ Tested on an iPhone 7 A1660 (`iPhone9,1`), unless it says otherwise. ✅ works, 
 | 🧪 Camera | No longer refocuses all the time. Only tested in a dark room so far. |
 | ✅ Dark mode | In Apple's apps, in Cydia, on the search page of the Home Screen, on the keyboard, and from the first moment while an app opens. Each app can keep its light look. Apps with a theme of their own stay as they are: Maps, Calculator, Compass, Voice Memos, Stocks and Game Center. Other apps may have details that are still light. |
 | ✅ Swipe from the left edge to go back | Like in newer versions of iOS: the page follows your finger and glides on at its speed. |
-| ✅ Modern websites in Safari | WebKit6 replaces the engine under Apple's Safari. Tested with eleven big sites, for example Wikipedia, Reddit, Amazon and OpenStreetMap. If you leave Safari while a page is still saving something, iOS may close it, and the page loads again the next time. |
+| ✅ Modern websites in Safari | WebKit6 replaces the engine under Apple's Safari. Tested with eleven big sites, for example Wikipedia, Reddit, Amazon and OpenStreetMap. You can leave Safari while a page is still saving something. It carries on when you come back. |
 | ✅ Emoji keyboard | The bar with the categories used to be empty. Fixed, along with other pictures that stayed blank because of their width. |
 | 🧪 iCloud | See [iCloud](#icloud). |
 | ✅ Long running times | Programs used to leave memory of the kernel behind, until iOS closed apps and services after some days of use. Fixed: 12,000 program starts in a row leave nothing behind. |

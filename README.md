@@ -14,7 +14,7 @@ This is a fork of [epf78tv/retrora1n](https://github.com/epf78tv/retrora1n), whi
 ![Dark mode in Messages, Settings, Calendar, Notes and Reminders](docs/dark-mode.png)
 
 > [!WARNING]
-> **Work in progress.** This is a first version of the guide, and [some parts](#what-works) don't work or haven't been tested yet. Step 1 works on a real iPhone 7. Step 3 has never run on a real phone in its current form, and neither has the newest build: its parts were tested one by one on a running phone, the fix in the kernel only on a computer. Unless you want to help with testing, wait for the first release.
+> **Work in progress.** This is a first version of the guide, and [some parts](#what-works) don't work or haven't been tested yet. All steps have now run on a real iPhone 7, once. Installing and starting often need several tries. Unless you want to help with testing, wait for the first release.
 >
 > Installing **erases the phone**. And iOS 6 only starts with help from your Mac: after every restart you have to [boot it](#4-boot) again.
 
@@ -28,17 +28,18 @@ Tested on an iPhone 7 A1660 (`iPhone9,1`), unless it says otherwise. ✅ works, 
 | ✅ Wi-Fi | WPA, WPA2 and WPA2/WPA3 mixed. Networks that only allow WPA3 can't be joined. |
 | ✅ Home button click | Three strengths, like on iOS 10. |
 | ✅ Haptics and vibration | Taps for switches, pickers, sliders, icons, the passcode and more. The phone vibrates again for calls and messages. |
-| ✅ Microphone | Recordings, video and Siri. In calls it hasn't been tested yet. |
+| 🧪 Microphone | Recordings, video, Siri and calls. In calls, the other side hears you cut off. Being worked on. |
 | ✅ App Store | Works without extra tweaks. |
-| 🧪 Signal and carrier name | Works on `iPhone9,1`. Not tested on `iPhone9,3`. |
+| 🧪 Signal and carrier name | Works on `iPhone9,1`, it can take a few minutes after a start. Not tested on `iPhone9,3`. |
 | ✅ Mobile data | Works over LTE on `iPhone9,1`, also with your own APN. Not tested on `iPhone9,3`. |
 | 🧪 SMS | Works with Skeuse on the iPhone SE. Not tested here yet. |
-| 🧪 Calls (VoLTE) | The phone now registers with the carrier for calls and texts over LTE. No call has been tested yet, so sound may be missing. |
+| 🧪 Calls (VoLTE) | Outgoing calls over LTE connect and stay up on `iPhone9,1`. Incoming calls haven't been tested yet. For the sound, see Microphone. |
 | 🧪 Camera | No longer refocuses all the time. Only tested in a dark room so far. |
 | 🧪 Dark mode | Looks right in Settings, Messages, Mail, Safari, Phone, Contacts, Calendar, Notes, Reminders, Clock and Music. A few details are still light, and other apps may have more of them. |
 | 🧪 iCloud | See [iCloud](#icloud). |
-| 🧪 Long running times | Programs used to leave memory of the kernel behind, until iOS closed apps and services after some days of use. This is fixed now, but not yet tested on a phone. |
-| ❌ Siri and iMessage | Being worked on. They stop because the phone's activation certificate is missing. Step 1 saves it, that part works, but neither has been tested with it on iOS 6 yet. |
+| ✅ Long running times | Programs used to leave memory of the kernel behind, until iOS closed apps and services after some days of use. Fixed: 12,000 program starts in a row leave nothing behind. |
+| 🧪 Siri | Apple's own Siri answers, with your phone's activation certificate from step 1. The sound of the answers is distorted, being worked on. |
+| 🧪 iMessage | Needs the certificate from step 1 too. Not tested with it yet. |
 | ❌ Bluetooth headphones | [Reported](https://github.com/epf78tv/retrora1n/issues/9) to disconnect right after connecting. |
 
 ## What you need
@@ -173,6 +174,7 @@ To connect another iPhone or to remove it, double-click **reminders.command** ag
 - **Keep the project folder.** `inputs` holds the files that start *your* phone, and your activation files. Without it you have to install again. To use a newer version of this project, move `inputs` into the new folder.
 
 ## Problems
+- **It stops at "Booting...":** about half of the starts or more hang there, before iOS 6 is even touched. Enter DFU mode again and keep trying, five in a row have happened. Nothing on the phone gets lost.
 - **The screen is black, but the script keeps waiting for DFU mode:** the Mac's USB connection can get stuck. Unplug the cable at the Mac and plug it back in. The phone stays in DFU mode, and the script finds it right away.
 - **The phone doesn't enter DFU mode:** use another cable or another port, and connect it directly instead of through a hub or display. Timing matters, so just try again.
 - **It hangs while installing or booting:** a part of the process fails often on this chip. The script notices it and asks for DFU mode again. Several tries are normal.

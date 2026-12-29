@@ -32,7 +32,7 @@ Tested on an iPhone 7 A1660 (`iPhone9,1`), unless it says otherwise. ✅ works, 
 | ✅ Home button click | Three strengths, like on iOS 10. |
 | ✅ Haptics and vibration | Taps for switches, pickers, sliders, icons, the passcode and more. The phone vibrates again for calls and messages. |
 | 🧪 Microphone | Recordings, video, Siri and calls. In calls, the other side now hears you better, without the gaps from before. |
-| ✅ App Store | Works without extra tweaks. |
+| ✅ App Store | Works without extra tweaks. Most apps made for iOS 5 or later used to fail when they opened their database. That is fixed, tested with Core Data itself, but not with many apps yet. |
 | 🧪 Signal and carrier name | Works on `iPhone9,1`, it can take a few minutes after a start. Not tested on `iPhone9,3`. |
 | ✅ Mobile data | Works over LTE on `iPhone9,1`, also with your own APN. Not tested on `iPhone9,3`. |
 | 🧪 SMS | Works with Skeuse on the iPhone SE. Not tested here yet. |
@@ -180,6 +180,7 @@ To connect another iPhone or to remove it, double-click **reminders.command** ag
 - **Haptics:** **Settings > Sounds**, at the end. *Keyboard Haptics* is off at first.
 - **Go back:** swipe from the left edge to the right, in apps with a back button at the top. Switch it off in **Settings > Skeuse** if an app doesn't get along with it. Safari's pages aren't part of it.
 - **More options** are in **Settings > Skeuse**.
+- **Passcode:** it locks the screen, but unlike on a normal iPhone it doesn't encrypt your data. Someone who has your phone and a cable can read what is on it. Don't keep anything on it that has to stay secret if you lose it.
 - **Keep the project folder.** `inputs` holds the files that start *your* phone, and your activation files. Without it you have to install again. To use a newer version of this project, move `inputs` into the new folder.
 
 ## Problems

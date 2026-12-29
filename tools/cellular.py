@@ -94,8 +94,8 @@ def patch_cache(path):
             stream.seek(offset)
             stream.write(bytes.fromhex(new))
 
-def relink(source, target, shim=None):
-    relink_helper(source, target, shim, ONDEVICE / "macho64_relink.py")
+def relink(source, target, *shims):
+    relink_helper(source, target, shims, ONDEVICE / "macho64_relink.py")
     if entitlements(target) != entitlements(source):
         raise ValueError(f"entitlements were not kept: {target}")
 

@@ -173,6 +173,7 @@ def build(stage, donor, output):
             for binary in ("h9stream", "Level", "start"):
                 add(archive, f"{DATA}/{binary}", (tmp / binary).read_bytes(), 0o755)
             add(archive, "usr/lib/libSkeuseSpeaker.dylib", (tmp / "Gain").read_bytes(), 0o755)
+            add(archive, "usr/lib/libSkeuseFairPlay.dylib", (tmp / "FairPlay").read_bytes(), 0o755)
             add(archive, AUDIO, (tmp / "VirtualAudio").read_bytes(), 0o755)
             add(archive, SPEECH, speech_tuning(stage / SPEECH))
             plugin = "HDISP.mediacapture"

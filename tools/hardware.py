@@ -17,14 +17,15 @@ GPU = "System/Library/Extensions/AGXMetalA10.bundle"
 TWEAKS = "Library/MobileSubstrate/DynamicLibraries"
 JOBS = "System/Library/LaunchDaemons"
 HELPERS = (
-    ("usr/libexec/mtmergeprops", "mtmergeprops", None),
-    ("usr/sbin/cfprefsd", "cfprefsd", None),
-    ("usr/libexec/nfcd", "nfcd", None),
-    ("usr/libexec/securityd", "securityd", None),
-    ("usr/libexec/biometrickitd", "biometrickitd", None),
-    ("usr/sbin/absd", "absd", None),
+    ("usr/libexec/mtmergeprops", "mtmergeprops"),
+    ("usr/sbin/cfprefsd", "cfprefsd"),
+    ("usr/libexec/nfcd", "nfcd"),
+    ("usr/libexec/securityd", "securityd"),
+    ("usr/libexec/biometrickitd", "biometrickitd"),
+    ("usr/sbin/absd", "absd"),
     ("usr/libexec/MobileGestaltHelper", "mghelper", "/usr/lib/libSkeuSEContainer10.dylib"),
-    ("usr/sbin/fairplayd.H2", "fairplayd", "/usr/lib/libSkeuSEFairPlay10.dylib"),
+    ("usr/sbin/fairplayd.H2", "fairplayd", "/usr/lib/libSkeuSEFairPlay10.dylib",
+     "/usr/lib/libSkeuseFairPlay.dylib"),
 )
 
 def graphics(donor, stage, scratch):
@@ -224,7 +225,7 @@ def swipe_back(stage):
         "defaults": "com.skeuse.enhancements", "PostNotification": "com.skeuse.swipeback"})
     settings.write_bytes(plistlib.dumps(prefs, fmt=plistlib.FMT_BINARY))
 
-def relink_helper(source, target, shim, relink_script):
+def relink_helper(source, target, shims, relink_script):
     source, target = Path(source), Path(target)
     shutil.copyfile(source, target)
     target.chmod(0o755)
@@ -238,10 +239,7 @@ def relink_helper(source, target, shim, relink_script):
             entitlements.write_bytes(inspected.stdout)
         subprocess.run(["codesign", "--remove-signature", str(target)],
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        command = [sys.executable, "-B", str(relink_script), str(target)]
-        if shim:
-            command.append(shim)
-        subprocess.run(command, check=True)
+        subprocess.run([sys.executable, "-B", str(relink_script), str(target), *shims], check=True)
         sign = ["codesign", "-f", "-s", "-"]
         if has_entitlements:
             sign += ["--entitlements", str(entitlements)]
@@ -269,9 +267,9 @@ def runtime(stage, donor, ipsw):
         for homer in ("homer_D10.im4p", "homer_D101.im4p"):
             (firmware / homer).write_bytes(archive.read(f"Firmware/{homer}"))
     relink = Path(__file__).with_name("ondevice") / "macho64_relink.py"
-    for program, name, shim in HELPERS:
+    for program, name, *shims in HELPERS:
         target = stage / "usr/libexec" / f"skeuse_{name}10"
-        relink_helper(donor / program, target, shim, relink)
+        relink_helper(donor / program, target, shims, relink)
 
 def patch_locationd(stage):
     path = stage / "usr/libexec/locationd"

@@ -26,6 +26,7 @@ static CGImageRef look(CGImageRef i, UIView *v, BOOL plane) {      // the pictur
     } else { CGSize f = [[(id)v key] paddedFrame].size; if (fabsf(f.width - b.width) < 1.5f && fabsf(f.height - b.height) < 1.5f) key_one(p, (int)w, (int)h, 0, 0, (int)w, (int)h, z); else key_popup(p, (int)w, (int)h, z); }
     CGImageRef n = CGBitmapContextCreateImage(c); CGContextRelease(c); free(p); return n;
 }
+static void let_go(void *i) { CFRelease(i); }
 static void dress(UIView *v, CALayer *l, BOOL plane) {             // it has just got its picture from the cache
     CGImageRef i = (CGImageRef)[l contents]; if (!i || CFGetTypeID(i) != CGImageGetTypeID()) return;
     static CFMutableDictionaryRef done; static size_t size; CFStringRef key = (CFStringRef)[(id)v cacheKey]; if (!key || CFGetTypeID(key) != CFStringGetTypeID()) key = 0; CGImageRef n = 0;
@@ -34,7 +35,10 @@ static void dress(UIView *v, CALayer *l, BOOL plane) {             // it has jus
         if (!done) done = CFDictionaryCreateMutable(0, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks); if (size > 8000000) { CFDictionaryRemoveAllValues(done); size = 0; }
         CFDictionarySetValue(done, key, n); size += CGImageGetWidth(n) * CGImageGetHeight(n) * 4;
     }
-    if (n) { [l setContents:(id)n]; CGImageRelease(n); } if (key) CFRelease(key);
+    if (n) {                                                       // a new picture is saved for the cache 0.1 seconds from now, and UIKit counts on the layer to keep it until then
+        CFRetain(i); dispatch_after_f(dispatch_time(0, 3000000000ll), dispatch_get_main_queue(), (void *)i, let_go); [l setContents:(id)n]; CGImageRelease(n);
+    }
+    if (key) CFRelease(key);
 }
 HOOK(void, key_show, "UIKBKeyView", "displayLayer:", "v@:@", CALayer *l) { old_key_show(self, _cmd, l); if (l == [self layer]) dress(self, l, NO); }
 HOOK(void, plane_show, "UIKBKeyplaneView", "displayLayer:", "v@:@", CALayer *l) {

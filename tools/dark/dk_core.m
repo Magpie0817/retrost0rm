@@ -488,6 +488,7 @@ static int web(UIView *v, CGColorRef *was, CGColorRef *now) { return [[v layer] 
 SURFACE_BY("UIWebDocumentView", page) SURFACE_BY("UIWebView", web) SURFACE("MKMapView", DK_LEAVE) SURFACE("UIStatusBar", DK_LEAVE)
 SURFACE("UIKeyboard", DK_LEAVE) SURFACE("UIKeyboardLayout", DK_LEAVE) SURFACE("UIAlertView", DK_LEAVE) SURFACE("UIActionSheet", DK_LEAVE) SURFACE("UIPickerView", DK_LEAVE) SURFACE("UISwitch", DK_LEAVE)
 SURFACE("UITableViewCellSelectedBackground", DK_NONE)
+HOOK(UIView *, cursor, "UITextSelectionView", "caretView", "@@:") { UIView *v = old_cursor(self, _cmd); if (v && !leave_it(v)) dk_mark(v, DK_LEAVE, 0, 0); return v; }     // its colour is that of the letters, not that of a ground
 
 __attribute__((constructor)) static void start(void) {
     if (!wanted()) return;

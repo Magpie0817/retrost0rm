@@ -36,7 +36,7 @@ Tested on an iPhone 7 A1660 (`iPhone9,1`), unless it says otherwise. ✅ works, 
 | 🧪 Calls (VoLTE) | Outgoing calls over LTE connect and stay up on `iPhone9,1`. You couldn't hear the other side. A fix for the earpiece and the loudspeaker is in and passes a tone test, but isn't confirmed in a call yet. Incoming calls haven't been tested yet. |
 | 🧪 Camera | No longer refocuses all the time. Only tested in a dark room so far. |
 | 🧪 Dark mode | Looks right in Settings, Messages, Mail, Safari, Phone, Contacts, Calendar, Notes, Reminders, Clock and Music, on the keyboard, and while an app opens. Each app can keep its light look. A few details are still light, and other apps may have more of them. |
-| 🧪 Swipe from the left edge to go back | Like in newer versions of iOS: the page follows your finger. Not tested on an iPhone yet. |
+| ✅ Swipe from the left edge to go back | Like in newer versions of iOS: the page follows your finger and glides on at its speed. |
 | 🧪 iCloud | See [iCloud](#icloud). |
 | ✅ Long running times | Programs used to leave memory of the kernel behind, until iOS closed apps and services after some days of use. Fixed: 12,000 program starts in a row leave nothing behind. |
 | 🧪 Siri | Apple's own Siri answers, with your phone's activation certificate from step 1. The sound of the answers was distorted. A fix is in, but not confirmed yet. |

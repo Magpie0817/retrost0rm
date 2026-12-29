@@ -82,9 +82,12 @@ int main(void) {
         }
     CHECK(swipe_time(0, 375, 0) == 0);
     CHECK(swipe_time(10, 0, 0) == 0);
-    CHECK(swipe_ease(0) == 0 && swipe_ease(1) == 1 && swipe_ease(2) == 1 && swipe_ease(-1) == 0);
-    for (float part = 0; part < 1; part += .01f)
-        CHECK(swipe_ease(part + .01f) >= swipe_ease(part));
+    // The curve for the rest is part * (2 - part): at the start twice the average speed, at the end none
+    for (float t = 0; t <= 1; t += .01f) {
+        float a = 3 * t * (1 - t) * (1 - t), b = 3 * t * t * (1 - t), c = t * t * t;
+        float part = a * SWIPE_CURVE_X1 + b * SWIPE_CURVE_X2 + c, way = a * SWIPE_CURVE_Y1 + b * SWIPE_CURVE_Y2 + c;
+        CHECK(fabsf(way - part * (2 - part)) < .0001f);
+    }
     // A very long drag doesn't run out of room
     swipe_down(&s, 0, 0, 0);
     for (int i = 1; i < (1 << 20) + 100; i++)

@@ -47,6 +47,7 @@ PONGO_PID = 0x4141
 CHIP_ID = 0x8010
 BOARDS = {0x08: "iPhone9,1", 0x0C: "iPhone9,3"}
 USB_WATCH_SECONDS = 180
+USB_HINT_SECONDS = 40  # a start that works shows up after 10 to 17 seconds
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 def _digest(path, algorithm):
@@ -470,6 +471,7 @@ def _wait_for_normal_usb(before, log, timeout=USB_WATCH_SECONDS):
     started = time.monotonic()
     deadline = started + timeout
     last_state = None
+    hinted = False
     while time.monotonic() < deadline:
         devices = _usb_devices()
         state = tuple(sorted({
@@ -492,6 +494,10 @@ def _wait_for_normal_usb(before, log, timeout=USB_WATCH_SECONDS):
         ):
             log("PongoOS stalled (>20s after bootux). Re-enter DFU to retry.")
             return False
+        if not hinted and time.monotonic() - started > USB_HINT_SECONDS:
+            log("No iPhone on USB yet, this start probably hangs. If the screen is black or stays on the Apple "
+                "logo, enter DFU again now. If iOS 6 is there, unplug the cable at the Mac and plug it back in.")
+            hinted = True
         time.sleep(2)
     log("Timed out waiting for iPhone USB.")
     return False

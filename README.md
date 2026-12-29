@@ -14,7 +14,7 @@ This is a fork of [epf78tv/retrora1n](https://github.com/epf78tv/retrora1n), whi
 ![Dark mode in Messages, Settings, Calendar, Notes and Reminders](docs/dark-mode.png)
 
 > [!WARNING]
-> **Work in progress.** This is a first version of the guide, and [some parts](#what-works) don't work or haven't been tested yet. Steps 1 and 3 have never run on a real phone in their current form, and neither has the newest build: its parts were tested one by one on a running phone, the fix in the kernel only on a computer. Unless you want to help with testing, wait for the first release.
+> **Work in progress.** This is a first version of the guide, and [some parts](#what-works) don't work or haven't been tested yet. Step 1 works on a real iPhone 7. Step 3 has never run on a real phone in its current form, and neither has the newest build: its parts were tested one by one on a running phone, the fix in the kernel only on a computer. Unless you want to help with testing, wait for the first release.
 >
 > Installing **erases the phone**. And iOS 6 only starts with help from your Mac: after every restart you have to [boot it](#4-boot) again.
 
@@ -38,7 +38,7 @@ Tested on an iPhone 7 A1660 (`iPhone9,1`), unless it says otherwise. ✅ works, 
 | 🧪 Dark mode | Looks right in Settings, Messages, Mail, Safari, Phone, Contacts, Calendar, Notes, Reminders, Clock and Music. A few details are still light, and other apps may have more of them. |
 | 🧪 iCloud | See [iCloud](#icloud). |
 | 🧪 Long running times | Programs used to leave memory of the kernel behind, until iOS closed apps and services after some days of use. This is fixed now, but not yet tested on a phone. |
-| ❌ Siri and iMessage | Being worked on. They stop because the phone's activation certificate is missing. Step 1 saves it, but neither has been tested with it yet. |
+| ❌ Siri and iMessage | Being worked on. They stop because the phone's activation certificate is missing. Step 1 saves it, that part works, but neither has been tested with it on iOS 6 yet. |
 | ❌ Bluetooth headphones | [Reported](https://github.com/epf78tv/retrora1n/issues/9) to disconnect right after connecting. |
 
 ## What you need
@@ -173,6 +173,7 @@ To connect another iPhone or to remove it, double-click **reminders.command** ag
 - **Keep the project folder.** `inputs` holds the files that start *your* phone, and your activation files. Without it you have to install again. To use a newer version of this project, move `inputs` into the new folder.
 
 ## Problems
+- **The screen is black, but the script keeps waiting for DFU mode:** the Mac's USB connection can get stuck. Unplug the cable at the Mac and plug it back in. The phone stays in DFU mode, and the script finds it right away.
 - **The phone doesn't enter DFU mode:** use another cable or another port, and connect it directly instead of through a hub or display. Timing matters, so just try again.
 - **It hangs while installing or booting:** a part of the process fails often on this chip. The script notices it and asks for DFU mode again. Several tries are normal.
 - **The activation certificate or the modem ticket is missing when you save:** the phone wasn't fully activated, or it has a passcode. Start iOS 15, check that the SIM works, wait a few minutes and save again.

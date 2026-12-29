@@ -219,9 +219,11 @@ def dfu_ecids():
     return {int(ecid, 16) for d in _usb_devices() if d.get("idVendor") == DFU_VID
             for ecid in re.findall(r"\bECID:([0-9A-Fa-f]+)\b", str(d.get("USB Serial Number", "")))}
 
-def wait_for_dfu(log=None, poll=1.0, timeout=None):
+def wait_for_dfu(log=None, poll=1.0, timeout=None, hint=45):
     deadline = None if timeout is None else time.monotonic() + timeout
+    hint_at = time.monotonic() + hint
     announced = False
+    hinted = False
     noted_rec = False
     while deadline is None or time.monotonic() < deadline:
         devices = _usb_devices()
@@ -231,6 +233,10 @@ def wait_for_dfu(log=None, poll=1.0, timeout=None):
         if not announced and log:
             log("Waiting for DFU...")
             announced = True
+        if not hinted and log and time.monotonic() >= hint_at:
+            log("Nothing found yet. If the screen is black already, unplug the cable at the Mac and plug it "
+                "back in: the phone stays in DFU. If it shows anything, try DFU again.")
+            hinted = True
         if not noted_rec and log and any(
             d.get("idVendor") == DFU_VID and d.get("idProduct") == 0x1281 for d in devices
         ):

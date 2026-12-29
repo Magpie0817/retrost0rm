@@ -26,3 +26,6 @@ HOOK(id, title, "RemindersColor", "+titleRedColor", "@@:") { return dk_ui(dk_rgb
 HOOK(id, deep, "RemindersColor", "+deepRedColor", "@@:") { return dk_ui(dk_rgb(236, 84, 100, 1)); }
 extern CGContextRef UIGraphicsGetCurrentContext(void); extern void CGContextSetAlpha(CGContextRef, float);
 HOOK(void, box, "RemindersDetailCellBackgroundView", "drawRect:", "v@:{CGRect}", CGRect r) { CGContextSetAlpha(UIGraphicsGetCurrentContext(), .5f); old_box(self, _cmd, r); }      // its lines get as light as symbols
+
+// The strip above the lists of an account has black letters on a grey one can hardly tell from them.
+ART_OF("Reminders", "listHeader", .8f, 1)

@@ -64,6 +64,9 @@ static float swipe_time(float left, float width, float speed) {
         time = 2 * left / speed;
     return time < .1f ? .1f : time;
 }
-static float swipe_ease(float part) {
-    return part <= 0 ? 0 : part >= 1 ? 1 : part * (2 - part);
-}
+// The curve for the rest, as the control points of a Bézier curve: part * (2 - part). It starts at twice the average
+// speed, which is the finger's (see swipe_time), and slows down evenly.
+#define SWIPE_CURVE_X1 (1 / 3.f)
+#define SWIPE_CURVE_Y1 (2 / 3.f)
+#define SWIPE_CURVE_X2 (2 / 3.f)
+#define SWIPE_CURVE_Y2 1.f

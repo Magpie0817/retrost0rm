@@ -7,8 +7,11 @@ This is a fork of [epf78tv/retrora1n](https://github.com/epf78tv/retrora1n), whi
 - WPA2/WPA3 mixed Wi-Fi
 - taps from the Taptic Engine all over the system, vibration, and a repaired Home button click
 - a dark mode that keeps the look of iOS 6
+- Apple's own Siri, with the certificate of your phone
+- swiping back from the left edge, like on newer iPhones
 - a working microphone, and a camera that stops refocusing all the time
 - your iCloud Reminders, with the help of your Mac
+- Safari with a current engine, by [WebKit6](https://github.com/aronsz26/WebKit6)
 - saving the phone's activation files, tweaks for today's services, and a brightness slider in the app switcher
 
 ![Dark mode in Messages, Settings, Calendar, Notes and Reminders](docs/dark-mode.png)
@@ -33,13 +36,15 @@ Tested on an iPhone 7 A1660 (`iPhone9,1`), unless it says otherwise. ✅ works, 
 | 🧪 Signal and carrier name | Works on `iPhone9,1`, it can take a few minutes after a start. Not tested on `iPhone9,3`. |
 | ✅ Mobile data | Works over LTE on `iPhone9,1`, also with your own APN. Not tested on `iPhone9,3`. |
 | 🧪 SMS | Works with Skeuse on the iPhone SE. Not tested here yet. |
-| 🧪 Calls (VoLTE) | Outgoing calls over LTE connect and stay up on `iPhone9,1`. You couldn't hear the other side. A fix for the earpiece and the loudspeaker is in and passes a tone test, but isn't confirmed in a call yet. Incoming calls haven't been tested yet. |
+| ✅ Calls (VoLTE) | Work over LTE on `iPhone9,1`, on the earpiece and the loudspeaker. Not tested on `iPhone9,3`. |
 | 🧪 Camera | No longer refocuses all the time. Only tested in a dark room so far. |
-| 🧪 Dark mode | Looks right in Settings, Messages, Mail, Safari, Phone, Contacts, Calendar, Notes, Reminders, Clock and Music. A few details are still light, and other apps may have more of them. |
-| 🧪 Swipe from the left edge to go back | Like in newer versions of iOS: the page follows your finger. Not tested on an iPhone yet. |
+| ✅ Dark mode | In Apple's apps, in Cydia, on the keyboard, and from the first moment while an app opens. Each app can keep its light look. Apps with a theme of their own stay as they are: Maps, Calculator, Compass, Voice Memos, Stocks and Game Center. Other apps may have details that are still light. |
+| ✅ Swipe from the left edge to go back | Like in newer versions of iOS: the page follows your finger and glides on at its speed. |
+| ✅ Modern websites in Safari | WebKit6 replaces the engine under Apple's Safari. Tested with eleven big sites, for example Wikipedia, Reddit, Amazon and OpenStreetMap. If you leave Safari while a page is still saving something, iOS may close it, and the page loads again the next time. |
+| ✅ Emoji keyboard | The bar with the categories used to be empty. Fixed, along with other pictures that stayed blank because of their width. |
 | 🧪 iCloud | See [iCloud](#icloud). |
 | ✅ Long running times | Programs used to leave memory of the kernel behind, until iOS closed apps and services after some days of use. Fixed: 12,000 program starts in a row leave nothing behind. |
-| 🧪 Siri | Apple's own Siri answers, with your phone's activation certificate from step 1. The sound of the answers was distorted. A fix is in, but not confirmed yet. |
+| 🧪 Siri | Apple's own Siri signs in and answers, with your phone's activation certificate from step 1. It knows the time, dates and jokes, and looks up most other questions in Safari. Apple's server doesn't answer questions about stocks for iOS 6 anymore. The sound of the answers was distorted. A fix is in, but not confirmed yet. |
 | 🧪 iMessage | Needs the certificate from step 1 too. Not tested with it yet. |
 | ❌ Bluetooth headphones | [Reported](https://github.com/epf78tv/retrora1n/issues/9) to disconnect right after connecting. |
 
@@ -84,10 +89,9 @@ If one of the two is missing, the script saves the rest and says so. Start iOS 1
 Installing puts the files back by itself, but only on the phone they came from. If there are none for your phone, the script asks before it erases anything.
 
 ## 2. Build
-Press **1**. The script asks three questions and then builds iOS 6. The first time, it also downloads Apple's firmware (iOS 6.1.4 for the iPhone 5 and iOS 10.2.1 for the iPhone 7, about 3.5 GB) and the tools it needs. The questions:
+Press **1**. The script asks two questions and then builds iOS 6. The first time, it also downloads Apple's firmware (iOS 6.1.4 for the iPhone 5 and iOS 10.2.1 for the iPhone 7, about 3.5 GB) and the tools it needs. The questions:
 
-- **Tweaks for today's services?** Installs a few [Cydia tweaks](#tweaks), so they work from the first start.
-- **Brightness slider?** Replaces the volume slider in the [app switcher](#tweaks). The volume buttons work as before.
+- **Extra apps and features?** Yes installs all of the [extras](#extras), and No leaves iOS 6 as it is. **Customize** shows a list where you take out what you don't want: move with the arrow keys, switch with the space bar, and press Return when you're done. Decide on dark mode, the swipe and the brightness slider now. You can turn them off on the phone, but adding them later takes a new installation, which erases the phone.
 - **Cellular?** Only say yes if you saved your files in step 1. It stays off until you [turn it on](#6-cellular-experimental).
 
 If you have the firmware files already, put them into the folder `inputs/ipsw` inside the project folder before you build. Create it if it isn't there yet:
@@ -111,17 +115,19 @@ Go through the iOS 6 setup and join your Wi-Fi. For networks that only allow WPA
 
 SSH works over the USB cable only, not over Wi-Fi. The password is `alpine`.
 
-### Tweaks
-If you said yes while building, these are installed already. You can update and remove them in Cydia.
+### Extras
+These are the extras from step 2.
 
+- **Modern Safari:** today's websites in Apple's own Safari. [WebKit6](https://github.com/aronsz26/WebKit6) puts a current WebKit engine under it, and the rest of the app stays the same. Options are in **Settings > WebKit6**, also for websites in other apps. Safari asks once if it may send a small report to the developer of WebKit6 every day: the iPhone model, versions, free space and the number of crashes, with a random number instead of a name. You can change that in **Settings > WebKit6**. Google doesn't let you sign in with it. It needs about 120 MB.
+- **Dark mode** and **Swipe to go back:** see [Everyday use](#everyday-use).
+- **Brightness slider:** in the app switcher, in place of the volume slider. Double-click the Home button and swipe right twice. The volume buttons work as before.
 - **Veteris:** a store with old app versions. Get YouTube and other apps there.
 - **TubeReplacer:** makes the old YouTube app work.
-- **GoogleFix:** Google in Safari.
+- **GoogleFix:** Google in Safari's old engine, if you switch the new one off.
 - **iCloudMailFix:** iCloud Mail and Notes. You have to add the mail account by hand, see **Settings > iCloud Mail Fix > Instructions**.
 - **Retranslate, PinterestFix, FixMyFriends:** for the Google Translate, Pinterest and Find My Friends apps.
-- **Switcher Brightness** (has its own question): a brightness slider in the app switcher. Double-click the Home button and swipe right twice.
 
-To add the others later, use the Cydia sources `https://repo.victorlobe.me/` and `https://cydia.preloading.dev/`. Don't add tweaks that repair the App Store, Maps, Weather, Stocks or secure connections. That is built in already, and a second fix can break it.
+All but dark mode and the swipe are Cydia packages, so you can remove them in Cydia. To add one of the others later, use the Cydia sources `https://repo.victorlobe.me/` and `https://cydia.preloading.dev/`, or the [releases of WebKit6](https://github.com/aronsz26/WebKit6/releases). Dark mode, the swipe and the brightness slider are only in the build. Don't add tweaks that repair the App Store, Maps, Weather, Stocks or secure connections. That is built in already, and a second fix can break it.
 
 ## 6. Cellular (experimental)
 This needs a build with cellular from step 2, and the files from step 1. Finish the iOS 6 setup first.
@@ -149,7 +155,7 @@ Sign in under **Settings > iCloud** with your Apple ID and password. If Apple se
 | Service | On iOS 6 |
 |---|---|
 | Contacts, Calendar | Apple's servers still offer what iOS 6 needs. |
-| Mail | Works with the tweak iCloudMailFix, see [Tweaks](#tweaks). |
+| Mail | Works with the tweak iCloudMailFix, see [Extras](#extras). |
 | Reminders | iCloud stores them in a new format that iOS 6 can't read. Your Mac can pass them on, see below. |
 | Notes | Only notes that are kept in your mail account. iOS 6 can't read the new format. |
 | Messages | iMessage needs your phone's own activation certificate from [step 1](#1-save-your-activation-files). Not tested yet. Messages in iCloud came later than iOS 6 and can't work. |
@@ -169,14 +175,14 @@ To connect another iPhone or to remove it, double-click **reminders.command** ag
 ## Everyday use
 - **Restarting:** turn the phone off with the slider, enter DFU mode and press **3**. Don't force it off if you can avoid it, because that can damage files, most of all right after installing something.
 - **Home button:** choose how strong the click feels in **Settings > General > Home Button**.
-- **Dark mode:** **Settings > Dark Mode**. It keeps the textures and the shine of iOS 6. Apps in the background are closed when you switch, so they start with the new look. Websites and the pictures in designed emails stay as they are.
+- **Dark mode:** **Settings > Dark Mode**, with a switch for everything and one for each app. It keeps the textures and the shine of iOS 6. Apps in the background are closed when you switch, so they start with the new look. Websites in Safari and the pictures in designed emails stay as they are.
 - **Haptics:** **Settings > Sounds**, at the end. *Keyboard Haptics* is off at first.
 - **Go back:** swipe from the left edge to the right, in apps with a back button at the top. Switch it off in **Settings > Skeuse** if an app doesn't get along with it. Safari's pages aren't part of it.
 - **More options** are in **Settings > Skeuse**.
 - **Keep the project folder.** `inputs` holds the files that start *your* phone, and your activation files. Without it you have to install again. To use a newer version of this project, move `inputs` into the new folder.
 
 ## Problems
-- **It stops at "Booting...":** about half of the starts or more hang there, before iOS 6 is even touched. Enter DFU mode again and keep trying, five in a row have happened. Nothing on the phone gets lost.
+- **It stops at "Booting...":** this used to happen in about half of the starts or more, before iOS 6 is even touched. This version contains a fix that still has to prove itself on more starts. If it hangs anyway, look at the thin line at the lower end of the screen, enter DFU mode again and keep trying. Nothing on the phone gets lost. The colour of the line says how far it came: none, grey, blue or orange = it hung before the kernel, green, yellow or red = the kernel was started, with a second line above it = the kernel ran into an error right away.
 - **The screen is black, but the script keeps waiting for DFU mode:** the Mac's USB connection can get stuck. Unplug the cable at the Mac and plug it back in. The phone stays in DFU mode, and the script finds it right away.
 - **The phone doesn't enter DFU mode:** use another cable or another port, and connect it directly instead of through a hub or display. Timing matters, so just try again.
 - **It hangs while installing or booting:** a part of the process fails often on this chip. The script notices it and asks for DFU mode again. Several tries are normal.
@@ -196,18 +202,19 @@ The menu runs `build.py`, which you can also use directly:
 
 ```sh
 python3 build.py save      # step 1: save the phone's activation files (iOS 15)
-python3 build.py build     # step 2, with --tweaks, --brightness and --cellular as you like
+python3 build.py build     # step 2, with --extras and --cellular as you like
 python3 build.py check     # check a finished build
 python3 build.py install   # step 3
 python3 build.py boot      # step 4
 python3 build.py fix-var   # set up the phone's storage again, erases all data on it
 ```
 
-`python3 build.py fetch --tweaks` downloads the files for building beforehand, and `--offline` builds without a connection afterwards.
+`--extras` takes `all`, `none`, or a list like `dark,swipe`. Without it, a build has all of them. `python3 build.py build --help` shows the names.
+
+`python3 build.py fetch` downloads the files for building beforehand, and `--offline` builds without a connection afterwards.
 
 ## Plans
-- Testing calls over VoLTE
-- Siri and iMessage with the phone's own activation certificate
+- Testing text messages and iMessage
 - Turning cellular on without Terminal
 - Linux
 
@@ -238,6 +245,7 @@ Thanks to everyone who made this project possible!
 - Victor Lobe (Veteris, iCloudMailFix, GoogleFix, FixMyFriends, PinterestFix)
 - Preloading (TubeReplacer, Retranslate)
 - SpaceSaver2000-1 (Retranslate)
+- aronsz26 (WebKit6), and sqmrak and contributors (Yozora, which it's based on)
 
 ## License
 [GPL-2.0](LICENSE), like the original project. The code from Skeuse is Copyright (C) 2026 KiwiOnGit and contributors, licensed under GPL-2.0 or any later version. Everything here comes without warranty. Not affiliated with Apple.

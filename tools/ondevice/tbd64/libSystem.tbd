@@ -17,5 +17,5 @@ exports:
                _xpc_dictionary_set_data, _xpc_dictionary_set_int64, _xpc_dictionary_set_string, _xpc_dictionary_set_value,
                _xpc_get_type, _xpc_release,
                _sysctlbyname, _xpc_dictionary_create, _xpc_dictionary_set_double,
-               _NDR_record, _bzero, _inet_pton, _ioctl, _strncmp, _mach_msg, _mig_dealloc_reply_port, _mig_get_reply_port ]
+               _NDR_record, _bzero, _inet_pton, _ioctl, _strncmp, _mach_msg, _mig_dealloc_reply_port, _mig_get_reply_port, _fcntl, _open_dprotected_np ]
 ...

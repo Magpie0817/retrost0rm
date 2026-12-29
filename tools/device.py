@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import os
 from pathlib import Path
@@ -7,11 +8,13 @@ import re
 import select
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import tarfile
 import tempfile
 import time
+import zlib
 
 try:
     from . import firmware
@@ -36,10 +39,31 @@ KPF_CMD = 0x7134
 KPF_PROLOGUE = bytes.fromhex("ff4304d1")
 KPF_RET = bytes.fromhex("c0035fd6")
 PONGO_RAW_SHA384 = "203ee2b4b8ab310e2c536b790d1e7051e37deaa2f05252aeab97ccef8b457db0ad16d5bb786c09856463e6f3693be0b5"
-PONGO_SHA256 = "6b2ac202b748ec17b588687d2214b327dee92431b85c1c4a5aca198a386c8851"
-PONGO_USB_TBNZ_OFF = 0x4250
-PONGO_USB_TBNZ = bytes.fromhex("88000837")
-ARM64_NOP = bytes.fromhex("1f2003d5")
+PONGO_SHA256 = {
+    True: "22f67843aad8d1a46057bfb4ce454ff3d4bd4b1474f8fd8a6a6eb6f1703ab25a",
+    False: "6b2ac202b748ec17b588687d2214b327dee92431b85c1c4a5aca198a386c8851",
+}
+# The last code before the kernel, from start_guard.S. It goes into unused space of PongoOS.
+START_FLUSH = 0x6a4
+START_GUARD = zlib.decompress(base64.b64decode(
+    "eNrtU01IVFEUPm/ue+NrcpyrDCSjzlgqiZFMWTBm1tWmFm2i57QJwWxQg0RQCiKsBvEnsMg3tAhbjFRj8KIfIkhXWpAtJCPlutU0kX50nDY6/b3OmxmlRW1z44OPd8+55+e73z33G4Dd"
+    "lUv4egE2+q9rfzfzcJoBqptl8mkSmtzQ//+iGPW3IY5KoFoVD6+RIPpA6O61QmDculLGrwlWzbqSxeP2UtJeWrUPJG0nDx0kfApRc12IHgLwRYQLT4vxTm3Je/1JnNpHYtIsmLcZkYoY"
+    "qgC+aTgznjfruqoQsa/lNMBNslzG/R8uBslyFjfWs7r+3Kjv6pK567y81otAjzLr6ms5gTnpLzxc9yb8edNlazH5uG4HMhrKZFG/rvumjq3m3lI0gGdG/ipnXCuVWEt8IqiSwe8UibYR"
+    "8HWeqfPUA+wJi6B+1/Ut7SB1F9iA9ttZ3N9pB89P9M8Ri2YWAsp2rPFQCijX0T9HNmtmMaBsQ1/CTtXMckBxJu2CbUcmOiGgONAOAZTe85eroUL2tVZI8JkjorYb9zpAVt2GNtNDGR1g"
+    "VnfGfWnqDiPP0OYPXX6RHE0nLOiqyOQCnsOEIIhhUjM5QuH4/fyR3vlUyNALoXlxGNIj1UL66103HF3Ix6zre404MwmMi3YWk7JZLCWfxebBPPqBSrfDX1onTKyitOYCNM8QUvQedTud"
+    "DRmV55xVDfvlqplse0lDNcW/paTNCwNhCtEXqLtRsx/YYErgjjIFKWdrUdd6AnReBLpAJG3MywYeHYYB3Pt8F+PTsLcNe1PsTWfgXdo+2+3IQuvEIwqxx3aI/YtDE3J4mWMvaUIOL3Ms"
+    "JXfcMGj0BgGoACxmElmMUDaYh9wqk9yMNwh/+XIba8/VlQOszRv1cP/KlaB/5VKQ0MTc/jmTeVDKRdS5Q/R21+W/6g3LLDgkQ9RvAp8Ijni8hDH96Md7UO+7SdUCHT4ZbrRWLZKUordb"
+    "3zie5I44IgItighi0bHLMh+ToPkocsTZa/70S/e1y6CGPBCd/aH7Vnn1TRpn6lEI7WsJ4hz+BhVpWRA="
+))
+PONGO_GUARD = 0x31800
+GUARD_TRIES = 3  # after so many starts that hang, PongoOS's own last steps get a chance
+PONGO_USB = {0x4250: (0x37080088, 0xd503201f)}  # place: (PongoOS's instruction, ours). Shut USB down now instead of waiting for it
+PONGO_WORDS = {
+    0x4a68: (0x97fff72e, 0x94000000 | PONGO_GUARD + START_FLUSH - 0x4a68 >> 2),  # turn the caches off with start_flush
+    0x4b0c: (0xaa1303e2, 0x91410262),  # the last jump goes through a page 256 KB further: the kernel makes its first page tables in this one
+    0x1040: (0x10000183, 0x10000003 | PONGO_GUARD - 0x1040 >> 2 << 5),  # what is copied there: start_guard
+    0x1044: (0x91027064, 0x91000064 | START_FLUSH << 10),  # and how much
+}
 BOOTARGS = "debug=0x14e wdt=-1 amfi_get_out_of_my_way=1 cs_enforcement_disable=1 msgbuf=1048576"
 DFU_VID = 0x05AC
 DFU_PID = 0x1227
@@ -47,7 +71,7 @@ PONGO_PID = 0x4141
 CHIP_ID = 0x8010
 BOARDS = {0x08: "iPhone9,1", 0x0C: "iPhone9,3"}
 USB_WATCH_SECONDS = 180
-USB_HINT_SECONDS = 40  # a start that works shows up after 10 to 17 seconds
+USB_HINT_SECONDS = 30  # a start that works shows up after 10 to 17 seconds
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 def _digest(path, algorithm):
@@ -134,16 +158,29 @@ def build_kpf(turdusra1n):
         raise ValueError("KPF SHA-256 mismatch")
     return result
 
-def build_pongo(turdusra1n):
+def build_pongo(turdusra1n, guard=True):
+    """guard=False: with PongoOS's own last steps."""
     raw = _extract_embedded(turdusra1n, PONGO_RAW_SHA384, 200000)
-    if raw[PONGO_USB_TBNZ_OFF:PONGO_USB_TBNZ_OFF + 4] != PONGO_USB_TBNZ:
-        raise ValueError("unexpected PongoOS usb_teardown branch")
     patched = bytearray(raw)
-    patched[PONGO_USB_TBNZ_OFF:PONGO_USB_TBNZ_OFF + 4] = ARM64_NOP
+    for place, (theirs, ours) in {**PONGO_USB, **(PONGO_WORDS if guard else {})}.items():
+        if struct.unpack_from("<I", raw, place)[0] != theirs:
+            raise ValueError(f"unexpected PongoOS code at {place:#x}")
+        struct.pack_into("<I", patched, place, ours)
+    if guard:
+        if any(raw[PONGO_GUARD:PONGO_GUARD + len(START_GUARD)]):
+            raise ValueError("no space for the start guard in PongoOS")
+        patched[PONGO_GUARD:PONGO_GUARD + len(START_GUARD)] = START_GUARD
     result = bytes(patched)
-    if hashlib.sha256(result).hexdigest() != PONGO_SHA256:
+    if hashlib.sha256(result).hexdigest() != PONGO_SHA256[guard]:
         raise ValueError("PongoOS SHA-256 mismatch")
     return result
+
+def _write_pongo(folder, turdusra1n):
+    """PongoOS with the start guard and without it. Returns a function that picks one by the number of starts that hung."""
+    files = [Path(folder) / name for name in ("pongo.bin", "pongo-plain.bin")]
+    for path, guard in zip(files, (True, False)):
+        path.write_bytes(build_pongo(turdusra1n, guard))
+    return lambda hung: files[hung >= GUARD_TRIES]
 
 def _usb_devices():
     if sys.platform != "darwin":
@@ -354,8 +391,9 @@ def _tee_log(cache, prefix, log):
             suffix += 1
 
     def emit(line):
+        now = time.time()
         with path.open("a", encoding="utf-8") as handle:
-            handle.write(line + "\n")
+            handle.write(f"{time.strftime('%H:%M:%S', time.localtime(now))}.{int(now % 1 * 1000):03d} {line}\n")
         log(line)
 
     return emit, path
@@ -371,8 +409,7 @@ def restore(cache, archive, log=None, offline=False, attempts=4, check=None):
     log(f"IPSW: {archive.name} ({archive.stat().st_size} bytes, sha256={_sha256(archive)[:16]})")
     log(dfu_instructions())
     with tempfile.TemporaryDirectory(prefix="retrora1n-") as tmpdir:
-        pongo = Path(tmpdir) / "pongo.bin"
-        pongo.write_bytes(build_pongo(turdus / "bin" / "turdusra1n"))
+        pongo, hung = _write_pongo(tmpdir, turdus / "bin" / "turdusra1n"), 0
         for attempt in range(1, attempts + 1):
             info = wait_for_dfu(log)
             if check:
@@ -411,10 +448,11 @@ def restore(cache, archive, log=None, offline=False, attempts=4, check=None):
             log(f"Restoring iOS 6.1.4 (attempt {attempt}/{attempts})...")
             try:
                 rc, _ = run_pty([turdus / "bin" / "turdus_merula", "-o", "-P", "-d",
-                                 "--override-pongo", pongo, str(archive.resolve())],
+                                 "--override-pongo", pongo(hung), str(archive.resolve())],
                                 turdus, timeout=7200, watch=watch, on_line=log, abort_if=stalled)
             except TimeoutError as exc:
                 log(str(exc))
+                hung += 1
                 if attempt < attempts:
                     log("Re-enter DFU to retry restore...")
                     continue
@@ -495,8 +533,9 @@ def _wait_for_normal_usb(before, log, timeout=USB_WATCH_SECONDS):
             log("PongoOS stalled (>20s after bootux). Re-enter DFU to retry.")
             return False
         if not hinted and time.monotonic() - started > USB_HINT_SECONDS:
-            log("No iPhone on USB yet, this start probably hangs. If the screen is black or stays on the Apple "
-                "logo, enter DFU again now. If iOS 6 is there, unplug the cable at the Mac and plug it back in.")
+            log("No iPhone on USB yet, this start probably hangs. If the screen is black, stays at \"Booting\" or on the "
+                "Apple logo, look at the colour of the thin line at its lower end, then enter DFU again. If iOS 6 is there, "
+                "unplug the cable at the Mac and plug it back in.")
             hinted = True
         time.sleep(2)
     log("Timed out waiting for iPhone USB.")
@@ -511,9 +550,8 @@ def boot(cache, log=None, offline=False, attempts=5):
     log(dfu_instructions())
     with tempfile.TemporaryDirectory(prefix="retrora1n-") as tmpdir:
         kpf = Path(tmpdir) / "kpf.bin"
-        pongo = Path(tmpdir) / "pongo.bin"
         kpf.write_bytes(build_kpf(turdus / "bin" / "turdusra1n"))
-        pongo.write_bytes(build_pongo(turdus / "bin" / "turdusra1n"))
+        pongo, hung = _write_pongo(tmpdir, turdus / "bin" / "turdusra1n"), 0
         original_ecid = None
         for attempt in range(1, attempts + 1):
             info = wait_for_dfu(log, timeout=120)
@@ -523,11 +561,11 @@ def boot(cache, log=None, offline=False, attempts=5):
                 raise ValueError("different device connected between attempts")
             files = find_boot_files(turdus, ecid=original_ecid, product=info["product"])
             before = _normal_iphones(_usb_devices())
-            log(f"Booting (attempt {attempt}/{attempts})...")
+            log(f"Booting (attempt {attempt}/{attempts}{'' if hung < GUARD_TRIES else ', without the start guard'})...")
             command = [
                 turdus / "bin" / "turdusra1n",
                 "-t", files["iboot"], "-i", files["sep_img4"], "-p", files["sep_im4p"],
-                "-k", pongo, "-K", kpf, "-V", "-e", BOOTARGS,
+                "-k", pongo(hung), "-K", kpf, "-V", "-e", BOOTARGS,
             ]
             pwn_at = [None]
 
@@ -549,6 +587,7 @@ def boot(cache, log=None, offline=False, attempts=5):
             if sent_boot:
                 if _wait_for_normal_usb(before, log):
                     return files
+                hung += 1
                 if attempt < attempts:
                     log("Re-enter DFU for next attempt...")
                     continue

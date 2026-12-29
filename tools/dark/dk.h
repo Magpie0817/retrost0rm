@@ -81,7 +81,7 @@ int dk_on_dark(UIView *v);                                              // not 0
 BOOL dk_left_alone(UIView *v);                                          // YES if v is a DK_LEAVE view or in one
 UIColor *dk_edge(UIView *v, UIColor *c);                                // for classes that draw an engraved edge as a second string: c = its colour. Returns what to use while v is drawn on a dark surface: a light edge
                                                                         // gets dark (then turn its offset around: it belongs on the other side), a dark one stays; strings in this colour don't get lighter
-void dk_set_paper(UIView *web, int surface); int dk_paper(UIView *web);   // for web views: DK_DARK = its page has no backgrounds of its own, so the white gets dark while it is painted; anything else = the page stays as it is
+void dk_set_paper(UIView *web, int surface); int dk_paper(UIView *web);   // for web views: DK_DARK = its page has no backgrounds of its own, so the white gets dark while it is painted; DK_NONE = one sees through it, on something dark (dk_web.m); anything else = the page stays as it is
 int dk_paper_surface(UIView *web, CGColorRef *was, CGColorRef *now);    // for SURFACE_BY lines of such web views
 void dk_sheet(BOOL on);                                                  // while on: light areas get dark that the app fills in pictures it makes
 void dk_white_edges(BOOL on);                                            // while on: white strings of the view being drawn are the light edges of engraved ones, drawn first and a point lower
@@ -99,8 +99,13 @@ static inline UIColor *dk_ui(CGColorRef c) { return [objc_getClass("UIColor") co
 static inline UIColor *dk_map(CGColorRef (*map)(CGColorRef), UIColor *c) { CGColorRef o = [c CGColor], n = o ? map(o) : 0; return n == o ? c : dk_ui(n); }
 
 // ---- for the core only
-BOOL dk_wanted_now(void);                                               // what the switch in Settings says right now
-void dk_watch_switch(void);                                             // dk_switch.m
+#define DK_APP_KEY "darkMode "                                             // and the bundle id: the switch of one app, on if missing
+CFDictionaryRef dk_settings(void);                                      // the file with the switches as it is right now, to be released; 0 = none
+BOOL dk_wants(CFDictionaryRef settings, const char *id);                // is this app to be dark? "" = the main switch only
+BOOL dk_wanted_for(const char *id);                                     // the same with the settings of right now
+BOOL dk_can(const char *id);                                            // NO for apps that always keep their look
+BOOL dk_is_page(UIView *v); void dk_page_ground(UIView *v, BOOL dark);  // the page of a UIWebView; it lies on something dark, or not any more (dk_web.m)
+void dk_watch_switch(void), dk_watch_launch(void), dk_settings_page(void);      // dk_switch.m, dk_launch.m, dk_settings.m
 int dk_draws_itself(UIView *v);                                         // 0 = no (or only a text or picture), 1 = in a drawRect: of a framework, 2 = of the app
 void dk_settle(UIView *v), dk_drawn(UIView *v, BOOL dark), dk_painted(UIView *v, int surface, CGColorRef was, CGColorRef now);      // v is about to be drawn; its text was drawn, as on a dark surface or not; what its drawRect: painted over its area
 

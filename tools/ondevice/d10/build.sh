@@ -40,6 +40,11 @@ xcrun clang -target arm64-apple-ios10.0 -O1 -fblocks -fno-stack-protector -Wall 
 xcrun ld -arch arm64 -platform_version ios 10.0 10.0 -bind_at_load -e _main \
     -o h9stream h9stream.o "$od"/tbd64/*.tbd
 "${PYTHON:-python3}" "$od/macho64_relink.py" h9stream
+xcrun clang -target arm64-apple-ios10.0 -isysroot "$(xcrun --show-sdk-path)" -O1 -fno-stack-protector -Wall -Werror \
+    -Wno-incompatible-sysroot -c "$src/fairplay.c" -o fairplay.o
+xcrun ld -arch arm64 -platform_version ios 10.0 10.0 -dylib -not_for_dyld_shared_cache -no_warn_inits -bind_at_load \
+    -install_name /usr/lib/libSkeuseFairPlay.dylib -compatibility_version 1 -current_version 1 \
+    -o FairPlay fairplay.o "$od"/tbd64/*.tbd
 xcrun clang -target armv7s-apple-ios6.0 -O2 -marm -fno-stack-protector -Wall -Wno-incompatible-sysroot -DSKEUSE_D10 \
     -c "$od/h6isp_mediacapture.c" -o bridge.o
 xcrun ld -arch armv7s -dylib -platform_version ios 6.0 6.0 \
@@ -54,7 +59,7 @@ xcrun ld -arch armv7s -dylib -platform_version ios 6.0 6.0 \
 "${cc[@]}" -Os -c "$src/sleepwatch.c" -o sleepwatch.o
 "${ld[@]}" -e _main -o sleepwatch sleepwatch.o "$od/tbd/libSystem.tbd"
 
-for binary in start Level Gain h9stream HDISP.mediacapture heartbeat radio sleepwatch; do
+for binary in start Level Gain h9stream FairPlay HDISP.mediacapture heartbeat radio sleepwatch; do
     codesign -f -s - "$binary"
     codesign --verify "$binary"
 done

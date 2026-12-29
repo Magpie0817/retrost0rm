@@ -17,5 +17,9 @@ exports:
                _xpc_dictionary_set_data, _xpc_dictionary_set_int64, _xpc_dictionary_set_string, _xpc_dictionary_set_value,
                _xpc_get_type, _xpc_release,
                _sysctlbyname, _xpc_dictionary_create, _xpc_dictionary_set_double,
-               _NDR_record, _bzero, _inet_pton, _ioctl, _strncmp, _mach_msg, _mig_dealloc_reply_port, _mig_get_reply_port, _fcntl, _open_dprotected_np ]
+               _NDR_record, _bzero, _inet_pton, _ioctl, _strncmp, _mach_msg, _mig_dealloc_reply_port, _mig_get_reply_port, _fcntl, _open_dprotected_np,
+               __xpc_type_array, __xpc_type_error, _clock_gettime, _dispatch_after_f, _dispatch_async_f, _dispatch_queue_create, _dispatch_time, _strtoull, _sysctl, _time, _xpc_array_get_count,
+               _xpc_array_get_int64, _xpc_array_get_string, _xpc_connection_copy_entitlement_value, _xpc_connection_set_event_handler,
+               _xpc_dictionary_create_reply, _xpc_dictionary_get_data, _xpc_dictionary_get_double, _xpc_dictionary_get_remote_connection,
+               _xpc_dictionary_get_uint64, _xpc_retain ]
 ...

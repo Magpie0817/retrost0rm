@@ -204,9 +204,15 @@ extern void xpc_connection_send_message(xpc_t c, xpc_t m);
 
 /* Call state (bits 0-3 of kCallFlags): iOS 10 added "waiting to dial" as 2, so dialing, ringing, ended, ...
  * moved up by one. iOS 6 would take an outgoing call for an incoming one. */
-static uint32_t ios6_flags(uint32_t f) { return (f & 0xf) >= 3 ? f - 1 : f; }
+static uint32_t ios6_state(uint32_t f) { return (f & 0xf) >= 3 ? f - 1 : f; }
+/* The caller's number (bits 16-17): iOS 10 has 0 for known, 1 for withheld and 2 for none, also for outgoing calls.
+ * iOS 6 has 1, 2 and 3, and 1 for outgoing calls: with a 2 they would be listed as "Blocked". Bit 31: incoming. */
+static uint32_t ios6_number(uint32_t f) {
+    uint32_t n = f >> 31 ? (f >> 16 & 3) + 1 : 1;
+    return (f & ~0x30000u) | (n < 3 ? n : 3) << 16;
+}
 extern uint32_t _ZNK8CallInfo14getLegacyFlagsEv(const void *self);
-static uint32_t my_call_flags(const void *self) { return ios6_flags(_ZNK8CallInfo14getLegacyFlagsEv(self)); }
+static uint32_t my_call_flags(const void *self) { return ios6_number(ios6_state(_ZNK8CallInfo14getLegacyFlagsEv(self))); }
 DYLD_INTERPOSE(my_call_flags, _ZNK8CallInfo14getLegacyFlagsEv)
 
 /* Ids of the active (0) and the held (1) call, for requests that name no call. */
@@ -261,6 +267,8 @@ static void copy_str(xpc_t m, const char *to, xpc_t d, const char *k) {
     if (s && *s) xpc_dictionary_set_string(m, to, s);
 }
 
+#include "call_history.h"
+
 /* iOS 6 reads kEvent/kUuid/kArgs/kStr1/kStr2/kLStr when kNotificationFlag is there. The iOS 10 keys stay. */
 static void event_for_ios6(xpc_t m) {
     static const char *const mgmt[] = { "IsSwappable", "IsMergeable", "IsAmbiguousMultiParty", "MaxMultiPartyCallCount",
@@ -304,15 +312,16 @@ static void event_for_ios6(xpc_t m) {
         call = sub(sub(m, "kNotificationAdditional"), "kCTCallProcessing");
         if (call) {
             int st = (int)num(call, "kCallStatus");
-            uint32_t f = ((uint32_t)num(call, "kCallFlags") & ~0xfu) | (ios6_flags((uint32_t)st & 0xf));
+            uint32_t f = ((uint32_t)num(call, "kCallFlags") & ~0xfu) | (ios6_state((uint32_t)st & 0xf));
             uint8_t id[16];
             if (parse_uuid(xpc_dictionary_get_string(call, "kUuid"), id)) {
                 xpc_dictionary_set_data(m, "kUuid", id, sizeof id);
                 remember_call(id, st);
+                if (st != 5) call_seen(id);
             }
             a[0] = num(call, "kCallStartTime");
             a[1] = num(call, "kCallDuration");
-            a[2] = -1;                       /* no row in the call history yet */
+            a[2] = -1;                       /* no row in the list of calls yet */
             a[3] = (int32_t)f;
             a[4] = num(call, "kExternalId");
             a[5] = num(call, "kBBCallDisconnectCause");
@@ -338,6 +347,7 @@ static void event_for_ios6(xpc_t m) {
 static void my_xpc_connection_send_message(xpc_t c, xpc_t m) {
     event_for_ios6(m);
     xpc_connection_send_message(c, m);
+    call_ended(c, m);
 }
 DYLD_INTERPOSE(my_xpc_connection_send_message, xpc_connection_send_message)
 
@@ -759,6 +769,7 @@ __attribute__((constructor)) static void cc10_init(void) {
     hook_os_log_impl();
     xpc_accept_v3();
 #ifndef LOG_ONLY
+    list_init();
     ids_off();
     radio_stability();
     no_callkit();

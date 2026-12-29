@@ -364,8 +364,12 @@ static int paints(UIView *v, BOOL drawn, CGColorRef *was, CGColorRef *now) {    
 int dk_surface(UIView *v) { CGColorRef a, b; return paints(v, YES, &a, &b); }
 static BOOL seen_there(UIView *v) { return ![v isHidden] && [v alpha] >= .4f; }
 // The background of a table moves along while the table scrolls. A header or footer that is just coming in lies outside of it at first, but never will when it is seen.
+// The rows of a picker are the same: they are drawn above or below their wheel, before they roll onto it.
 @interface UIView (DKTable) - (UIView *)backgroundView; @end
-static BOOL goes_along(UIView *up, UIView *x) { return [up isKindOfClass:objc_getClass("UITableView")] && [up backgroundView] == x; }
+static BOOL goes_along(UIView *up, UIView *x, float px) {
+    if ([up isKindOfClass:objc_getClass("UITableView")]) return [up backgroundView] == x;
+    CGRect f = [x frame]; return px >= f.origin.x && px <= f.origin.x + f.size.width && [x isKindOfClass:objc_getClass("_UIPickerWheelView")];
+}
 static int behind(UIView *v, BOOL own, UIView **who) {   // the nearest surface behind the middle of v, and the view that paints it (0 = nobody does)
     CGRect b = [v bounds]; CGPoint p = {b.origin.x + b.size.width / 2, b.origin.y + b.size.height / 2}; if (who) *who = 0;
     CGColorRef c, d; for (UIView *w = v, *up; w; w = up) {
@@ -376,7 +380,7 @@ static int behind(UIView *v, BOOL own, UIView **who) {   // the nearest surface 
         for (int i = at - 1, n = 0; i >= 0; i--, n++) {                                            // what lies below it: the nearest eight and the lowest three
             if (n == 8 && i > 2) i = 2;
             UIView *x = [all objectAtIndex:i]; f = [x frame]; if (!seen_there(x)) continue;
-            BOOL off = p.x < f.origin.x || p.y < f.origin.y || p.x > f.origin.x + f.size.width || p.y > f.origin.y + f.size.height; if (off && !goes_along(up, x)) continue;
+            BOOL off = p.x < f.origin.x || p.y < f.origin.y || p.x > f.origin.x + f.size.width || p.y > f.origin.y + f.size.height; if (off && !goes_along(up, x, p.x)) continue;
             NSArray *in = [x subviews]; s = dk_surface(x); if (s != DK_NONE) { if (who) *who = x; return s == DK_DARK ? s : DK_KEEP; }
             q = [x bounds]; float px = p.x - f.origin.x + q.origin.x, py = p.y - f.origin.y + q.origin.y; if (off) { px = fminf(fmaxf(px, q.origin.x), q.origin.x + q.size.width); py = fminf(fmaxf(py, q.origin.y), q.origin.y + q.size.height); }
             for (int k = (int)[in count] - 1, z = 0; k >= 0 && z < 8; k--, z++) {

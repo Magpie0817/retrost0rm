@@ -32,14 +32,15 @@ Tested on an iPhone 7 A1660 (`iPhone9,1`), unless it says otherwise. ✅ works, 
 | ✅ Home button click | Three strengths, like on iOS 10. |
 | ✅ Haptics and vibration | Taps for switches, pickers, sliders, icons, the passcode and more. The phone vibrates again for calls and messages. |
 | 🧪 Microphone | Recordings, video, Siri and calls. In calls, the other side now hears you better, without the gaps from before. |
-| ✅ App Store | Works without extra tweaks. |
+| ✅ App Store | Works without extra tweaks. Most apps made for iOS 5 or later used to fail when they opened their database. That is fixed, tested with Core Data itself, but not with many apps yet. |
 | 🧪 Signal and carrier name | Works on `iPhone9,1`, it can take a few minutes after a start. Not tested on `iPhone9,3`. |
 | ✅ Mobile data | Works over LTE on `iPhone9,1`, also with your own APN. Not tested on `iPhone9,3`. |
-| 🧪 SMS | Works with Skeuse on the iPhone SE. Not tested here yet. |
+| 🧪 SMS | The hidden messages that the phone exchanges with the carrier for voicemail go out and arrive over LTE. Writing with someone in the Messages app hasn't been tested yet. |
 | ✅ Calls (VoLTE) | Work over LTE on `iPhone9,1`, on the earpiece and the loudspeaker. Not tested on `iPhone9,3`. |
 | 🧪 Recents, call time and data usage | Calls show up in Recents, missed calls get their badge, and Settings > General > Usage counts call time and cellular data. Recents has only been tested with simulated calls so far. |
+| 🧪 Alarms | Ring on time with the screen off. Not tested yet after a longer sleep without the cable. |
 | 🧪 Camera | No longer refocuses all the time. Only tested in a dark room so far. |
-| ✅ Dark mode | In Apple's apps, in Cydia, on the search page of the Home Screen, on the keyboard, and from the first moment while an app opens. Each app can keep its light look. Apps with a theme of their own stay as they are: Maps, Calculator, Compass, Voice Memos, Stocks and Game Center. Other apps may have details that are still light. |
+| ✅ Dark mode | In Apple's apps, in Cydia, on the search page of the Home Screen, on the keyboard, and from the first moment while an app opens. Each app can keep its light look. Apps with a theme of their own stay as they are: Maps, Calculator, Compass, Voice Memos, Stocks and Game Center. The pages of the App Store and the iTunes Store come from Apple's servers and stay light. Other apps may have details that are still light. |
 | ✅ Swipe from the left edge to go back | Like in newer versions of iOS: the page follows your finger and glides on at its speed. |
 | ✅ Modern websites in Safari | WebKit6 replaces the engine under Apple's Safari. Tested with eleven big sites, for example Wikipedia, Reddit, Amazon and OpenStreetMap. You can leave Safari while a page is still saving something. It carries on when you come back. |
 | ✅ Emoji keyboard | The bar with the categories used to be empty. Fixed, along with other pictures that stayed blank because of their width. |
@@ -180,6 +181,7 @@ To connect another iPhone or to remove it, double-click **reminders.command** ag
 - **Haptics:** **Settings > Sounds**, at the end. *Keyboard Haptics* is off at first.
 - **Go back:** swipe from the left edge to the right, in apps with a back button at the top. Switch it off in **Settings > Skeuse** if an app doesn't get along with it. Safari's pages aren't part of it.
 - **More options** are in **Settings > Skeuse**.
+- **Passcode:** it locks the screen, but unlike on a normal iPhone it doesn't encrypt your data. Someone who has your phone and a cable can read what is on it. Don't keep anything on it that has to stay secret if you lose it.
 - **Keep the project folder.** `inputs` holds the files that start *your* phone, and your activation files. Without it you have to install again. To use a newer version of this project, move `inputs` into the new folder.
 
 ## Problems

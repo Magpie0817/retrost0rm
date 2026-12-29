@@ -219,6 +219,20 @@ int main(int argc, char **argv) {
     CHECK("the list can be kept", g_list);
     connect_programs();
 
+    /* what the log leaves out */
+    static const char *const line[][2] = {
+        { "Own phone number: 15551234567", "Own phone number: #########67" }, { "to sip:+15551234567@ims", "to sip:+#########67@ims" },
+        { "bytes = 0x98104301325476981032}", "bytes = 0x####################}" }, { "PDU (as hex str): 440a81555123456700f5", "PDU (as hex str): ####################" },
+        { "bytes = 0x3581234567890123", "bytes = 0x################" }, { "be5551234567", "be########67" }, { "1234567", "#####67" },
+        { "123456", 0 }, { "", 0 }, { "f", 0 }, { "call 0x1054f3a20 pid 12345 port 5496", 0 }, { "0x123456789012", 0 }, { "id E621E1F8-C36C-495A-93FC-0C247A3E6E5F", 0 },
+    };
+    for (unsigned i = 0; i < sizeof line / sizeof line[0]; i++) {
+        char t[80];
+        strcpy(t, line[i][0]);
+        hide(t, strlen(t));
+        CHECK(line[i][0], !strcmp(t, line[i][1] ? line[i][1] : line[i][0]));
+    }
+
     /* the status word */
     static const uint32_t word[][2] = { { 0x000a0005, 0x00090004 }, { 0x000a0003, 0x00090002 }, { 0x00020000, 0x00010000 }, { 0x80000004, 0x80010003 },
                                         { 0x80010004, 0x80020003 }, { 0x80020004, 0x80030003 }, { 0x80030005, 0x80030004 }, { 0xc0080001, 0xc0090001 } };

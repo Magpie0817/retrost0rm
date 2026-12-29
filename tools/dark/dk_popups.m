@@ -46,5 +46,18 @@ WHEEL("UIPickerViewWheelBackground.png") WHEEL("UIPickerViewWheelBackground-162.
 #define BLACK(name) ART(name, 0, 1)
 BLACK("UIPickerViewShadowsAboveWheel.png") BLACK("UIPickerViewShadowsAboveWheel-162.png") BLACK("UIPickerViewShadowsAboveWheel-180.png") BLACK("UITimerPickerViewShadowsAboveWheel.png")
 ART("UIPickerViewSelectionBar.png", .32f, 1.2f) ART("UITimerPickerSelectionBar.png", .32f, 1.2f)
-ART("UIPickerViewSelectionBarAboveWheel.png", .5f, 1.2f) ART("UITimerPickerSelectionBarAboveWheel.png", .5f, 1.2f) ART("UIPickerViewSelectionBarAboveDivider.png", .5f, 1.2f) ART("UITimerPickerSelectionBarAboveDivider.png", .5f, 1.2f)
+// The glass over the chosen row is made for black text. With the lights down it would dim the white text of just this row, so it gets thinner instead and stays bright.
+static void glass(uint32_t *px, int w, int h) {
+    for (int i = 0; i < w * h; i++) {
+        uint32_t q = px[i]; float a = (q >> 24) / 255.f, c[3], y, k; if (a <= 0) continue;
+        for (int j = 0; j < 3; j++) c[j] = (q >> (16 - 8 * j) & 255) / a;       // the colour itself
+        y = c[0] * .3f + c[1] * .59f + c[2] * .11f; float n = a;
+        if (y < 140) { k = .5f; if (a < .25f) n = a * .5f; }                       // its edges and its shade
+        else { k = 190 / y; n = .18f + (a - .33f) * .4f; if (n < .08f) n = .08f; }
+        q = (uint32_t)(n * 255 + .5f); uint32_t out = q << 24; for (int j = 0; j < 3; j++) { float v = c[j] * k * n; out |= (v > q ? q : (uint32_t)v) << (16 - 8 * j); }
+        px[i] = out;
+    }
+}
+static UIImage *thin(UIImage *i) { return dk_redrawn(i, glass); }
+ART_BY("UIPickerViewSelectionBarAboveWheel.png", thin) ART_BY("UITimerPickerSelectionBarAboveWheel.png", thin) ART_BY("UIPickerViewSelectionBarAboveDivider.png", thin) ART_BY("UITimerPickerSelectionBarAboveDivider.png", thin)
 SURFACE("UIPickerView", DK_AUTO) SURFACE("_UIPickerWheelView", DK_DARK) SURFACE("_UIPickerViewSelectionBar", DK_NONE)

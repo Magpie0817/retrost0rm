@@ -137,6 +137,10 @@ def profiles(stage, donor, cellular):
         prefs = plistlib.loads(settings.read_bytes())
         prefs["items"] = [item for item in prefs["items"] if item.get("key") != "safari"]
         settings.write_bytes(plistlib.dumps(prefs, fmt=plistlib.FMT_BINARY))
+    # That switch was for the release's own modern Safari, which isn't part of this port. Its page renderer
+    # would still run all the time, with 190 wake-ups a second and one per cent of a processor core.
+    renderer = "com.skeuse.webd2.plist"
+    (stage / JOBS / renderer).rename(stage / ".skeuse_backup/disabled_daemons" / renderer)
     general = stage / "Applications/Preferences.app/General.plist"
     prefs = plistlib.loads(general.read_bytes())
     search = [item.get("bundle") for item in prefs["items"]].index("SearchSettings")

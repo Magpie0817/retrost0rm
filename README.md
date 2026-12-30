@@ -30,7 +30,7 @@ Tested on an iPhone 7 A1660 (`iPhone9,1`), unless it says otherwise. ✅ works, 
 |---|---|
 | ✅ Wi-Fi | WPA, WPA2 and WPA2/WPA3 mixed. Networks that only allow WPA3 can't be joined. |
 | ✅ Home button click | Three strengths, like on iOS 10. |
-| ✅ Haptics and vibration | Taps for switches, pickers, sliders, icons, the passcode and more. The phone vibrates again for calls and messages. |
+| 🧪 Haptics and vibration | Taps at the places where newer iPhones have them, for example switches, pickers, sliders, lists, menus, the keyboard, notifications and a wrong passcode. Apps and tweaks can ask for taps of their own, as on iOS 10 and later. This version of the taps hasn't been felt on a real phone yet. The phone vibrates again for calls and messages. |
 | 🧪 Microphone | Recordings, video, Siri and calls. In calls, the other side now hears you better, without the gaps from before. |
 | ✅ App Store | Works without extra tweaks. Most apps made for iOS 5 or later used to fail when they opened their database. That is fixed, tested with Core Data itself, but not with many apps yet. |
 | 🧪 Signal and carrier name | Works on `iPhone9,1`, it can take a few minutes after a start. Not tested on `iPhone9,3`. |
@@ -200,7 +200,7 @@ To connect another iPhone or to remove it, double-click **reminders.command** ag
 - **Restarting:** turn the phone off with the slider, enter DFU mode and press **3**. If you have to force it off, wait half a minute after your last change. The phone writes everything down for good every 30 seconds, and whenever the screen turns on or off. What came after that can get lost.
 - **Home button:** choose how strong the click feels in **Settings > General > Home Button**.
 - **Dark mode:** **Settings > Dark Mode**, with a switch for everything and one for each app. It keeps the textures and the shine of iOS 6. Apps in the background are closed when you switch, so they start with the new look. Websites in Safari and the pictures in designed emails stay as they are.
-- **Haptics:** **Settings > Sounds**, at the end. *Keyboard Haptics* is off at first.
+- **Haptics:** **Settings > Sounds**, at the end. *System Haptics* is for everything except the keyboard. *Keyboard Haptics* is off at first. While something records sound, nothing taps, so that you don't hear it in the recording.
 - **Go back:** swipe from the left edge to the right, in apps with a back button at the top. Switch it off in **Settings > Skeuse** if an app doesn't get along with it. Safari's pages aren't part of it.
 - **More options** are in **Settings > Skeuse**.
 - **Passcode: don't set one on iOS 6 yet.** It hasn't been tested on this build, and in a related project a passcode locked the phone again right after every unlock. It wouldn't encrypt your data either, see [Security](#security).

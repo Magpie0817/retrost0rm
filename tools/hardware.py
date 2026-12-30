@@ -11,6 +11,7 @@ import tempfile
 from zipfile import ZipFile
 
 import d10_fixes
+import roots
 
 CACHE = "System/Library/Caches/com.apple.dyld/dyld_shared_cache_"
 GPU = "System/Library/Extensions/AGXMetalA10.bundle"
@@ -215,7 +216,7 @@ def own_keychain(path):
     if data.count(old) != 1 or len(old) != len(new):
         raise ValueError(f"unexpected folder in {path}")
     rights = entitlements(path)
-    path.write_bytes(data.replace(old, new))
+    path.write_bytes(roots.add_anchors(data.replace(old, new)))
     with tempfile.TemporaryDirectory() as work:
         sign(path, rights, Path(work))
 
@@ -405,7 +406,6 @@ def patch_locationd(stage):
     return True
 
 def configure(inputs, stock, donor, release, ipsw, cellular=False, chosen=(), packages=None):
-    import roots
     import staging
     import tweaks
 

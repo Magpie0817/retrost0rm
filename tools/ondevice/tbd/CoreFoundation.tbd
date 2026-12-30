@@ -7,5 +7,6 @@ exports:
     symbols: [ _CFStringCreateWithCString, _kCFAllocatorDefault, _CFCopyDescription, _CFStringGetCString, _CFRelease, _CFArrayGetCount, _CFArrayGetValueAtIndex, _CFDictionaryGetValue, _CFGetTypeID, _CFStringGetTypeID, _CFArrayGetTypeID, _CFBooleanGetTypeID, _CFBooleanGetValue,
                _CFDictionaryCreate, _CFDictionaryGetTypeID, _CFEqual, _CFNotificationCenterGetLocalCenter, _CFNotificationCenterPostNotification, _CFPreferencesAppSynchronize, _CFPreferencesCopyAppValue, _CFStringCreateCopy, _CFStringGetLength, _OBJC_CLASS_$_NSArray, _OBJC_CLASS_$_NSDictionary, ___CFConstantStringClassReference, _kCFCoreFoundationVersionNumber, _kCFTypeDictionaryKeyCallBacks, _kCFTypeDictionaryValueCallBacks,
                _CFAbsoluteTimeGetCurrent, _CFArrayCreate, _CFNumberGetTypeID, _CFNumberGetValue, _CFNumberIsFloatType, _CFRunLoopAddSource, _CFRunLoopGetCurrent, _CFRunLoopRunInMode, _CFStringCreateMutableCopy, _CFStringReplace, _kCFBooleanTrue, _kCFRunLoopDefaultMode, _kCFTypeArrayCallBacks,
-               _CFDataCreate, _CFDataGetBytePtr, _CFDataGetLength, _CFDataGetTypeID, _CFDictionaryCreateMutable, _CFDictionarySetValue, _CFPropertyListCreateWithData ]
+               _CFDataCreate, _CFDataGetBytePtr, _CFDataGetLength, _CFDataGetTypeID, _CFDictionaryCreateMutable, _CFDictionarySetValue, _CFPropertyListCreateWithData,
+               _CFUserNotificationCancel, _CFUserNotificationCreate, _CFUserNotificationReceiveResponse, _kCFBooleanFalse ]
 ...

@@ -13,6 +13,7 @@ from zipfile import ZipFile
 import d10_fixes
 import old_decoders
 import roots
+import worker_threads
 
 CACHE = "System/Library/Caches/com.apple.dyld/dyld_shared_cache_"
 GPU = "System/Library/Extensions/AGXMetalA10.bundle"
@@ -538,6 +539,8 @@ def configure(inputs, stock, donor, release, ipsw, ffmpeg, key, cellular=False, 
     print("Keeping messages, mail and web pages away from old decoders...", flush=True)
     old_decoders.patch_cache(stage / (CACHE + "armv7s"))
     old_decoders.convert_icons(stage)
+    print("Giving urgent work and background work their own threads...", flush=True)
+    old_decoders.patch_cache(stage / (CACHE + "armv7s"), worker_threads.CHANGES)
     if "dark" in chosen:
         print("Adding dark mode...", flush=True)
         dark_mode(stage)

@@ -74,6 +74,7 @@ int main(void) {
     TRUE_THAT([boxes[0] objectForKey:@"TextFieldTitles"] && ![boxes[0] objectForKey:@"OtherButtonTitle"]);
     CHECK(code, 1, @"code", @"012345", {LAST, " 012 345"});
     CHECK(code, 4, @"code", @"012345", {LAST, "12345"}, {LAST, "1234567"}, {LAST, ""}, {LAST, "012345"});
+    CHECK(code, 2, @"code", @"012345", {LAST, "1234567890123456789012345678901234567890123456789012345678901234567890"}, {LAST, "012345"});
     CHECK(code, 1, @"cancel", nil, {FIRST, "012345"});
     CHECK(code, 1, @"cancel", nil, {GONE});
     CHECK(question(@"code", title, text, 8, nil), 2, @"code", @"12345678", {LAST, "123456"}, {LAST, "12345678"});

@@ -15,6 +15,8 @@
 //   networkd waits for its answer for ever, and without networkd there are no push notifications and no iMessage.
 // - An error on the Wi-Fi chip's connection stops the kernel if debugging is allowed, and kernel_patch.py allows it. An iPhone nobody changed goes on.
 // - The Wi-Fi chip gets half a second to start. Newer versions of its software need longer.
+// - The answer to a packet that can't be delivered quotes that packet. With long IP or TCP options the kernel wrote the quote outside its buffer
+//   (CVE-2018-4407), so anybody in the same Wi-Fi could stop it or worse. Now it quotes 56 bytes at most, which always fit.
 //
 // What it leaves behind: a bar at the lower end of the screen (grey, blue, orange = still at work, green = no error, yellow = cleared, red = they don't
 // stop), a second bar above it if the kernel runs into one of its endless loops (white = late error, red = any other), and
@@ -273,6 +275,9 @@ repairs:
     repair  0xfffffff0071d12c4, 0x51001ee2, 0x52800082      // the eighth argument: mov w2, #4 instead of sub w2, w23, #7
     repair  0xfffffff006511cf4, 0x1a9f07e8, 0x52800008      // Wi-Fi chip: mov w8, #0 instead of cset w8, ne
     repair  0xfffffff006d22200, 0x52803e80, 0x5280bb80      // Wi-Fi chip: mov w0, #1500 instead of #500
+    repair  0xfffffff0072ed6a0, 0x79400689, 0x52800709      // icmp_error: mov w9, #56 instead of the packet's length
+    repair  0xfffffff0072ed60c, 0xb4000ae8, 0x14000057      // icmp_error: always as if there's no second buffer, was cbz x8
+    repair  0xfffffff0072ed664, 0xb4001188, 0x1400008c      // the same
     .long   0
 .globl _start_flush
 _start_flush:                       // In: x21 = the page of PongoOS's variables. Everything above is copied, this isn't

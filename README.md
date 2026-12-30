@@ -12,12 +12,12 @@ This is a fork of [epf78tv/retrora1n](https://github.com/epf78tv/retrora1n), whi
 - a working microphone, and a camera that stops refocusing all the time
 - your iCloud Reminders, with the help of your Mac
 - Safari with a current engine, by [WebKit6](https://github.com/aronsz26/WebKit6)
-- saving the phone's activation files, tweaks for today's services, and a brightness slider in the app switcher
+- saving the phone's activation files and its device key, tweaks for today's services, and a brightness slider in the app switcher
 
 ![Dark mode in Messages, Settings, Calendar, Notes and Reminders](docs/dark-mode.png)
 
 > [!WARNING]
-> **Work in progress.** This is a first version of the guide, and [some parts](#what-works) don't work or haven't been tested yet. All steps have now run on a real iPhone 7, once. Installing and starting often need several tries. Unless you want to help with testing, wait for the first release.
+> **Work in progress.** This is a first version of the guide, and [some parts](#what-works) don't work or haven't been tested yet. All steps have run on a real iPhone 7, once, but the new way of saving in [step 1](#1-save-your-activation-files) is still being tested. Installing and starting often need several tries. Unless you want to help with testing, wait for the first release.
 >
 > Installing **erases the phone**. And iOS 6 only starts with help from your Mac: after every restart you have to [boot it](#4-boot) again.
 
@@ -48,7 +48,7 @@ Tested on an iPhone 7 A1660 (`iPhone9,1`), unless it says otherwise. ✅ works, 
 | 🧪 iCloud | See [iCloud](#icloud). |
 | ✅ Long running times | Programs used to leave memory of the kernel behind, until iOS closed apps and services after some days of use. Fixed: 12,000 program starts in a row leave nothing behind. |
 | 🧪 Siri | Apple's own Siri signs in and answers, with your phone's activation certificate from step 1. It knows the time, dates and jokes, and looks up most other questions in Safari. Apple's server doesn't answer questions about stocks for iOS 6 anymore. The sound of the answers was distorted. A fix is in, but not confirmed yet. |
-| ❌ iMessage and push notifications | Apple only lets a phone in that shows its own device key. iOS 15 keeps this key in its protected storage, so step 1 can't save it. Turning iMessage on would only send a text message to Apple. |
+| 🧪 iMessage and push notifications | **Nobody has confirmed yet that they work.** Apple only lets a phone in that shows its own device key. Step 1 now saves this key from iOS 15, and installing puts it back on the phone. Turning iMessage on also sends a text message to Apple. |
 | ❌ Bluetooth headphones | [Reported](https://github.com/epf78tv/retrora1n/issues/9) to disconnect right after connecting. |
 
 ## What you need
@@ -56,10 +56,10 @@ Tested on an iPhone 7 A1660 (`iPhone9,1`), unless it says otherwise. ✅ works, 
 - **Its original screen.** With some replacement screens, touch [doesn't work](https://github.com/epf78tv/retrora1n/issues/3).
 - **It must be your own phone, and it has to activate normally on iOS 15.** This project doesn't remove Activation Lock or a carrier lock.
 - **A Mac** with 25 GB of free space and [Python](https://www.python.org/downloads/) 3.10 or newer. Apple's command line tools are installed automatically if they are missing.
-- **A Lightning cable.**
+- **A Lightning cable.** One with the older USB-A plug works best.
 - **A backup of your data.** Everything on the phone is erased, and iOS 6 can't use a backup from a newer iOS.
 
-Download the project with the green **Code** button above > **Download ZIP**, and unpack it to a place where it can stay. You need this folder every time you start the phone. Then double-click **retrora1n.command** to open the menu. If macOS blocks it the first time, open **System Settings > Privacy & Security**, scroll down and click **Open Anyway**.
+Download the project with the green **Code** button above > **Download ZIP**, and unpack it to a place where it can stay. You need this folder every time you start the phone. Then double-click **retrora1n.command** to open the menu. Press **h** there for a short explanation of every step. If macOS blocks it the first time, open **System Settings > Privacy & Security**, scroll down and click **Open Anyway**.
 
 ### DFU mode
 Several steps ask for DFU mode. Connect the phone to the Mac, then:
@@ -72,7 +72,13 @@ The screen stays black. If the Apple logo or a cable shows up, try again. The sc
 If Finder offers to update or restore the phone during any of the steps, click **Cancel**. Restoring erases the phone.
 
 ## 1. Save your activation files
-**Do this before you install.** Siri and cellular need two files that Apple makes for your phone when it is activated: an activation certificate and a modem ticket. iOS 6 can't get them on its own, and installing erases them. Without them iOS 6 still runs, but Siri and cellular don't.
+**Do this before you install.** When an iPhone is activated, Apple makes files for this one phone. iOS 6 can't get them on its own, and installing erases them. Without them iOS 6 still runs, but the parts that need them don't:
+
+| File | Needed for |
+|---|---|
+| Activation certificate | Siri |
+| Modem ticket | Calls and mobile data |
+| Device key | Push notifications and iMessage. The script saves the key and puts it back, but nobody has confirmed yet that they work with it. The key is good for three years after the activation, then you need iOS 15 once more for a new one. |
 
 > [!IMPORTANT]
 > **Everybody has to save their own files.** They are made for one single phone, so files from someone else are useless on yours. They also identify your phone, so never upload or share them.
@@ -80,16 +86,20 @@ If Finder offers to update or restore the phone during any of the steps, click *
 The phone has to run iOS 15 for this step. If it already has iOS 6, [go back to iOS 15](#back-to-ios-15) first.
 
 1. Update the phone to the newest iOS 15, or restore it in Finder.
-2. Put in your SIM card and set the phone up as usual, with Wi-Fi. **Skip the passcode and Touch ID.** You don't need an Apple ID, choose **Set Up Later** when it asks for one.
+2. Put in your SIM card and set the phone up as usual, with Wi-Fi. **Skip the passcode and Touch ID.** You don't need an Apple ID, choose **Set Up Later** when it asks for one. The setup doesn't have to be finished, as long as the phone is activated.
 3. Check that the carrier name and signal show up, and that a call or mobile data works.
-4. If the phone has a passcode, turn it off in **Settings > Touch ID & Passcode**.
-5. Press **4** in the menu and put the phone in [DFU mode](#dfu-mode).
-6. The script lists what it found. The *activation certificate* and the *modem ticket* have to say **found**, the other lines are extras. The phone's data is only read, and it restarts into iOS 15 afterwards.
-7. Copy the folder `inputs/phone` to a safe place, for example a USB stick. Each phone has its own folder in there.
+4. If the phone has a passcode, turn it off in **Settings > Touch ID & Passcode**. If you signed in with an Apple ID, also turn off **Settings > your name > Find My > Find My iPhone**.
+5. Connect the phone to the Mac, unlock it and tap **Trust**. Unplug all other iPhones and iPads.
+6. Press **4** in the menu. The script checks the phone, says what is still missing, and then asks for [DFU mode](#dfu-mode).
+7. The script starts iOS 15 once with a jailbreak, see below. This takes a few minutes and can need several tries.
+8. The script lists what it found. The *activation certificate*, the *modem ticket* and the *device key* have to say **found**, the other lines are extras.
+9. Copy the folder `inputs/phone` to a safe place, for example a USB stick. Each phone has its own folder in there. Keep it private: whoever has it can pretend to be your iPhone.
 
-If one of the two is missing, the script saves the rest and says so. Start iOS 15, wait a few minutes and save again, that completes it.
+If something is missing, the script saves the rest and says so. Start iOS 15, wait a few minutes and save again, that completes it.
 
-Installing puts the files back by itself, but only on the phone they came from. If there are none for your phone, the script asks before it erases anything.
+Installing puts the files back by itself, every time, but only on the phone they came from. If there are none for your phone, the script asks before it erases anything.
+
+**Why a jailbreak?** iOS 15 keeps the device key where only the running system can read it. So the script starts iOS 15 with [palera1n](https://github.com/palera1n/palera1n), in the mode that only lives in memory: Apple's system isn't changed, your data stays, and the next restart ends the jailbreak. If an app called palera1n shows up on the phone, leave it alone. The script downloads the official version 2.4 and checks that the file is the right one. If you don't want a jailbreak, `python3 build.py save --without-key` saves the other two files without it.
 
 ## 2. Build
 Press **1**. The script asks two questions and then builds iOS 6. The first time, it also downloads Apple's firmware (iOS 6.1.4 for the iPhone 5 and iOS 10.2.1 for the iPhone 7, about 3.5 GB) and the tools it needs. The questions:
@@ -161,7 +171,7 @@ Sign in under **Settings > iCloud** with your Apple ID and password. If Apple se
 | Mail | Works with the tweak iCloudMailFix, see [Extras](#extras). |
 | Reminders | iCloud stores them in a new format that iOS 6 can't read. Your Mac can pass them on, see below. |
 | Notes | Only notes that are kept in your mail account. iOS 6 can't read the new format. |
-| Messages | iMessage doesn't work yet, see [What works](#what-works). Messages in iCloud came later than iOS 6 and can't work. |
+| Messages | Nobody has confirmed yet that iMessage works, see [What works](#what-works). Messages in iCloud came later than iOS 6 and can't work. |
 | Photo Stream, documents, backup | Switched off by Apple for iOS 6. |
 
 ### Reminders from iCloud
@@ -190,7 +200,11 @@ To connect another iPhone or to remove it, double-click **reminders.command** ag
 - **The screen is black, but the script keeps waiting for DFU mode:** the Mac's USB connection can get stuck. Unplug the cable at the Mac and plug it back in. The phone stays in DFU mode, and the script finds it right away.
 - **The phone doesn't enter DFU mode:** use another cable or another port, and connect it directly instead of through a hub or display. Timing matters, so just try again.
 - **It hangs while installing or booting:** a part of the process fails often on this chip. The script notices it and asks for DFU mode again. Several tries are normal.
+- **It stops at "Checkmate!" while you save:** if nothing moves for 15 seconds, unplug the cable at the Mac and plug it back in, once. The script tells you when. This happens mostly with USB-C on newer Macs.
+- **The iPhone shows "pongoOS>":** it just waits for the Mac. Leave the phone and the cable alone. If palera1n doesn't see the phone, the script starts it again by itself.
+- **The jailbreak doesn't work:** enter DFU mode again when the script asks for it, it tries four times. Keep a MacBook open and unlocked. Another cable (USB-A is best), another port or restarting the Mac can help. After the fourth try, the script offers to save the activation certificate and the modem ticket without it.
 - **The activation certificate or the modem ticket is missing when you save:** the phone wasn't fully activated, or it has a passcode. Start iOS 15, check that the SIM works, wait a few minutes and save again.
+- **Only the device key is missing, or "iOS 15 isn't activated":** restart the phone, which ends the jailbreak. Check that iOS 15 is activated and save again.
 - **"could not open the phone's storage":** the phone needs iOS 15 without a passcode.
 - **An app or tweak crashes the home screen:** remove it in Cydia. Install tweaks one at a time, so you know which one it was.
 - **Something else:** the logs in `inputs/ipsw/logs` say more. Before you show them to anyone, remove serial numbers, other long numbers and your Mac's user name. Please don't report problems with this fork to the original project or to Skeuse.
@@ -205,6 +219,7 @@ Please share this page, and not your finished build. The file in `out` contains 
 The menu runs `build.py`, which you can also use directly:
 
 ```sh
+python3 build.py help      # explains every step
 python3 build.py save      # step 1: save the phone's activation files (iOS 15)
 python3 build.py build     # step 2, with --extras and --cellular as you like
 python3 build.py check     # check a finished build
@@ -213,13 +228,15 @@ python3 build.py boot      # step 4
 python3 build.py fix-var   # set up the phone's storage again, erases all data on it
 ```
 
+`save --without-key` saves without the jailbreak, but then the device key is missing.
+
 `--extras` takes `all`, `none`, or a list like `dark,swipe`. Without it, a build has all of them. `python3 build.py build --help` shows the names.
 
 `python3 build.py fetch` downloads the files for building beforehand, and `--offline` builds without a connection afterwards.
 
 ## Plans
 - Testing text messages
-- iMessage and push notifications
+- Testing iMessage and push notifications
 - Turning cellular on without Terminal
 - Linux
 
@@ -237,8 +254,9 @@ Thanks to everyone who made this project possible!
 ### Tools
 - turdus_merula team (turdusra1n)
 - checkra1n team and downstream contributors (pongoOS)
+- palera1n team (palera1n)
 - LukeZGD (Legacy iOS Kit)
-- libimobiledevice (irecovery)
+- libimobiledevice (irecovery, ideviceinfo, idevicediagnostics, iproxy)
 - axi0mX (checkm8)
 - Jay “Saurik” Freeman (Cydia, and Substrate)
 

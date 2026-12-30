@@ -38,6 +38,8 @@ CLOSED_SERVICES = (
     "hpd.mobile", "mobile.MDMService", "purpletestr", "radios.wirelesstester.mobile", "radios.wirelesstester.root", "rasd",
     "thermalmonitor.thermtgraphrelay",
 )
+# MobileGestalt: whether this model takes panoramas. Yes.
+PANORAMA = ((0x8718AB8, "80b545f6", "01207047"),)
 HELPERS = (
     ("usr/libexec/mtmergeprops", "mtmergeprops"),
     ("usr/sbin/cfprefsd", "cfprefsd"),
@@ -511,6 +513,16 @@ def video_encoder(stage):
             shutil.copyfile(Path(work) / name, stage / folder / name)
             (stage / folder / name).chmod(0o755)
 
+def panorama(stage):
+    """The Camera app's panorama mode. iOS 6 only knows the models of its time that have it, this one gets the iPhone 5's settings."""
+    for path in (stage / "System/Library/PrivateFrameworks/ACTFramework.framework").glob("firebreak-*.plist"):
+        settings = plistlib.loads(path.read_bytes())
+        for board in ("D10AP", "D101AP"):
+            settings[board] = settings["N41AP"]
+            settings["Whitelist"].append(board)
+        path.write_bytes(plistlib.dumps(settings, fmt=plistlib.FMT_BINARY))
+    old_decoders.patch_cache(stage / (CACHE + "armv7s"), PANORAMA)
+
 def configure(inputs, stock, donor, release, ipsw, ffmpeg, key, cellular=False, chosen=(), packages=None):
     import ssh_key
     import staging
@@ -555,6 +567,8 @@ def configure(inputs, stock, donor, release, ipsw, ffmpeg, key, cellular=False, 
     old_decoders.convert_icons(stage)
     print("Giving urgent work and background work their own threads...", flush=True)
     old_decoders.patch_cache(stage / (CACHE + "armv7s"), worker_threads.CHANGES)
+    print("Giving the Camera app its panoramas...", flush=True)
+    panorama(stage)
     if "dark" in chosen:
         print("Adding dark mode...", flush=True)
         dark_mode(stage)

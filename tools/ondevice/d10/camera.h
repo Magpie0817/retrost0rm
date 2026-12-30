@@ -25,6 +25,8 @@ typedef struct { uint32_t what, a, b; } CameraRequest;
 typedef struct {
     int32_t focus_status, focus_stable, focus_position, focus_score, exposure_ready, iso, exposure_us;
     int32_t age_us;                    /* how long ago it was taken */
+    int32_t locked;                    /* what stays as it is: 1 the exposure, 2 the white balance, 4 the tone curve, 8 the tones of single parts */
+    int32_t skew_us;                   /* from the first to the last row */
 } CameraReport;
 
 typedef struct {
@@ -33,7 +35,7 @@ typedef struct {
     CameraReport report;
 } CameraAnswer;
 
-_Static_assert(sizeof(CameraRequest) == 12 && sizeof(CameraAnswer) == 56, "layout");
+_Static_assert(sizeof(CameraRequest) == 12 && sizeof(CameraAnswer) == 64, "layout");
 
 /* Where the photo starts in the shared memory. */
 static inline uint32_t camera_preview_bytes(uint32_t width, uint32_t height) { return (width * height * 4 + 16383) & ~16383u; }

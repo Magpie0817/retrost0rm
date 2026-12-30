@@ -344,6 +344,11 @@ static CFStringRef *p_kFigCaptureStreamMetadata_ExposureTime;
 static CFStringRef *p_kFigCaptureStreamMetadata_ISOSpeedRating;
 static CFStringRef *p_kFigCaptureStreamMetadata_Fnumber;
 static CFStringRef *p_kFigCaptureStreamMetadata_FocalLength;
+static CFStringRef *p_kFigCaptureStreamMetadata_AELocked;
+static CFStringRef *p_kFigCaptureStreamMetadata_AWBLocked;
+static CFStringRef *p_kFigCaptureStreamMetadata_DynamicToneCurveLocked;
+static CFStringRef *p_kFigCaptureStreamMetadata_DRCLocked;
+static CFStringRef *p_kFigCaptureStreamMetadata_RollingShutterSkew;
 
 static int g_symbols_resolved = 0;
 
@@ -548,6 +553,11 @@ static int resolve_all_symbols(void) {
     OPT_SYM(hMT, kFigCaptureStreamMetadata_ISOSpeedRating);
     OPT_SYM(hMT, kFigCaptureStreamMetadata_Fnumber);
     OPT_SYM(hMT, kFigCaptureStreamMetadata_FocalLength);
+    OPT_SYM(hMT, kFigCaptureStreamMetadata_AELocked);
+    OPT_SYM(hMT, kFigCaptureStreamMetadata_AWBLocked);
+    OPT_SYM(hMT, kFigCaptureStreamMetadata_DynamicToneCurveLocked);
+    OPT_SYM(hMT, kFigCaptureStreamMetadata_DRCLocked);
+    OPT_SYM(hMT, kFigCaptureStreamMetadata_RollingShutterSkew);
 
     g_symbols_resolved = 1;
     h6log("[h6isp] resolve_all_symbols OK\n");
@@ -681,7 +691,7 @@ typedef struct H6Stream {
     size_t               memory_bytes;
     int                  memory_fd;
     unsigned             format_used;
-    uint8_t              care[5];       /* for each format: what h9stream could do last time */
+    uint8_t              care[6];       /* for each format: what h9stream could do last time */
     unsigned             photo_w, photo_h; /* 0: a photo is like any other picture */
     int64_t              last_taken;
 #endif
@@ -690,7 +700,7 @@ typedef struct H6Stream {
     uint32_t             channel;
     pthread_mutex_t      lock;
 
-    H6FormatDesc         formats[5];
+    H6FormatDesc         formats[6];
     int                  num_formats;
     CFArrayRef           supported_formats_array;
     int32_t              format_index;
@@ -1168,6 +1178,14 @@ static void d10_focus_metadata(H6Stream *st, CFMutableDictionaryRef m) {
         dict_set_f64(m, *p_kFigCaptureStreamMetadata_ExposureTime, st->report.exposure_us > 0 ? st->report.exposure_us / 1e6 : 0.033);
     if (p_kFigCaptureStreamMetadata_ISOSpeedRating)
         dict_set_i32(m, *p_kFigCaptureStreamMetadata_ISOSpeedRating, st->report.iso > 0 ? st->report.iso : 100);
+    /* A panorama begins as soon as all of these are true, and 30 pictures late without them. */
+    CFStringRef *const locks[] = {p_kFigCaptureStreamMetadata_AELocked, p_kFigCaptureStreamMetadata_AWBLocked,
+                                  p_kFigCaptureStreamMetadata_DynamicToneCurveLocked, p_kFigCaptureStreamMetadata_DRCLocked};
+    for (int i = 0; i < 4; i++)
+        if (locks[i])
+            p_CFDictionarySetValue(m, *locks[i], st->report.locked >> i & 1 ? *p_kCFBooleanTrue : *p_kCFBooleanFalse);
+    if (p_kFigCaptureStreamMetadata_RollingShutterSkew)
+        dict_set_i32(m, *p_kFigCaptureStreamMetadata_RollingShutterSkew, st->report.skew_us);
 }
 #else
 #define H6_REAR_FNUMBER 2.2
@@ -2013,6 +2031,13 @@ static OSStatus h6_stream_copy_property(CMBaseObjectRef obj, CFStringRef key,
         *(CFTypeRef *)valueOut = p_CFStringCreateWithCString(NULL, mode, 0x08000100);
         return 0;
     }
+    /* For a panorama iOS 6 adds the phone's motion to every picture, and it doesn't start the camera without this number: by how
+       many nanoseconds a picture's time is off. */
+    if (strcmp(kname, "AdditionalPTSOffset") == 0) {
+        int32_t none = 0;
+        *(CFTypeRef *)valueOut = p_CFNumberCreate(NULL, kCFNumberSInt32Type, &none);
+        return 0;
+    }
 #endif
     if (strcmp(kname, "ColorPrimaries") == 0 && p_kCVImageBufferColorPrimaries_ITU_R_709_2 && *p_kCVImageBufferColorPrimaries_ITU_R_709_2) {
         *(CFTypeRef *)valueOut = p_CFRetain(*p_kCVImageBufferColorPrimaries_ITU_R_709_2);
@@ -2397,27 +2422,30 @@ static const CMBaseVTable kH6StreamVTable = {
 
 static int init_stream_formats(H6Stream *st, uint32_t channel) {
     typedef struct { uint32_t w, h, pf; int32_t min_fps, max_fps; } FmtSpec;
-    static const FmtSpec kBackFormats[5] = {
+    /* iOS 6 looks for exactly the size and the kind it wants, and silently takes the first format if there is none. Because
+     * ColorRange is a property of its own here, it looks for 420v even when it wants the full range. */
+    static const FmtSpec kBackFormats[] = {
         {  640,  480, PIXFMT_420V,  1, 30 },
         {  960,  540, PIXFMT_420V,  1, 30 },
         { 1280,  720, PIXFMT_420V,  1, 30 },
         { 1920, 1080, PIXFMT_420V,  1, 30 },
-        { 3264, 2448, PIXFMT_420F, 15, 20 },
+        { 3264, 2448, PIXFMT_420V, 15, 20 },   /* photos */
+        { 2592, 1936, PIXFMT_420V, 15, 20 },   /* panoramas: every picture has this size */
     };
-    static const FmtSpec kFrontFormats[5] = {
+    static const FmtSpec kFrontFormats[] = {
         {  640,  480, PIXFMT_420V,  1, 30 },
         {  352,  288, PIXFMT_420V,  1, 30 },
         {  960,  540, PIXFMT_420V,  1, 30 },
         { 1280,  720, PIXFMT_420V,  1, 30 },
-        { 1280,  960, PIXFMT_420F, 15, 30 },
+        { 1280,  960, PIXFMT_420V, 15, 30 },
     };
     const FmtSpec *specs = (channel == 0) ? kBackFormats : kFrontFormats;
-    st->num_formats = 5;
+    st->num_formats = channel == 0 ? sizeof kBackFormats / sizeof *kBackFormats : sizeof kFrontFormats / sizeof *kFrontFormats;
 
-    CFMutableArrayRef arr = p_CFArrayCreateMutable(NULL, 5, p_kCFTypeArrayCallBacks);
+    CFMutableArrayRef arr = p_CFArrayCreateMutable(NULL, st->num_formats, p_kCFTypeArrayCallBacks);
     if (!arr) return -1;
 
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < st->num_formats; i++) {
         CMVideoFormatDescriptionRef fdesc = NULL;
         OSStatus err = p_CMVideoFormatDescriptionCreate(
             NULL, specs[i].pf, (int32_t)specs[i].w, (int32_t)specs[i].h, NULL, &fdesc);

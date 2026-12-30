@@ -19,13 +19,13 @@ SPEECH = TUNINGS + "bottom_mic_voice_recognition.austrip"
 SPEAKER = [TUNINGS + f"speaker_{use}.austrip" for use in ("general", "movie", "latenight_general", "latenight_movie")]
 MEDIA = "System/Library/LaunchDaemons/com.apple.mediaserverd.plist"
 ISP = "System/Library/PrivateFrameworks/H9ISPServices.framework"
-CELLULAR = "634d1b28ef0b3ae29a13369f5b9475f40b4faf2eb9ea542a077c140b7d4968ba"
+CELLULAR = "3eab5301c236746bc9133e3cb09e585810954635681755fdbd15ad6ed28e4a49"
 CAMERA_CACHES = {
-    "4a84bb773fedc92559e28a654e67119125fcef4424afeb602afe37ae81e63131":
-        "6b3ed4c5755ca2f57f4f295294577db86858588c10bed420acbee6fbd9ccfdfd",
+    "cbb954323dc25e4dc5394b034578dcd0305f4af486f98651a076f67d4a80b717":
+        "b4fbd7c41df98c5c23bac8da447fe9e3180aab8f90bf89a53c46bf26eafc4dee",
     # build --cellular
     CELLULAR:
-        "1b72effac03566d8f229a7d2ca354b7201dae89a0e5a2b6ff9c5e28b52ad2d28",
+        "92eeb7873f380181e4997d17129d9274c6cea1105c1a6d46280d4b79e80ac674",
 }
 RESOURCES = {
     "Info.plist": "cf477adf6b6b6feac0c173bfb36fb85c83a55255aef3e03e3a50ab3ba9866c8b",
@@ -103,6 +103,13 @@ def camera_cache(path):
         raise ValueError(f"hash mismatch: {path}")
     data[0x3E9AA40] = ord("9")
     data[0x3E9AAAD] = ord("D")
+    # Celestial: how bright the lamp may get depends on how warm the phone is. Nothing in iOS 6 can tell on this model, and then
+    # the limit stayed at zero: no light for videos, no flashlight apps.
+    data[0x3E16886:0x3E16888] = bytes.fromhex("00bf")
+    # Celestial: pictures an app switched off and on again within a tenth of a second never came back, for example those for a
+    # second panorama. The addition is restart.S, in place of stub helpers nobody uses.
+    data[0x3E94EFC:0x3E94F20] = bytes.fromhex("10b5307a68b140f2901496f8c10040b196f8c00028b941f28830fff7c8ef641ef3d110bd")
+    data[0x3E2D478:0x3E2D47E] = bytes.fromhex("67f040fd3046")
     if original == CELLULAR:
         data[0xB5908C] = 3  # AudioToolbox: connect the modem's call audio on this board too
     if hashlib.sha256(data).hexdigest() != patched:

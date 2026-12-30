@@ -169,7 +169,7 @@ static int tell_window(H6Stream *st, uint32_t what, const uint32_t *window) {
 static int tell_changes(H6Stream *st) {
     unsigned what = __atomic_exchange_n(&st->pending, 0, __ATOMIC_ACQ_REL);
     /* The full-size photos' own limit is 20 pictures per second, for the sake of the iPhone 5. */
-    return (what & DO_RATE && tell(st, CAMERA_RATE, st->min_fps, st->photo_w && st->max_fps == 20 ? 30 : st->max_fps)) ||
+    return (what & DO_RATE && tell(st, CAMERA_RATE, st->min_fps, st->photo_w && st->min_fps < 20 && st->max_fps == 20 ? 30 : st->max_fps)) ||
            (what & DO_HOLD && tell(st, CAMERA_HOLD, __atomic_load_n(&st->hold, __ATOMIC_ACQUIRE), 0)) ||
            (what & DO_TORCH && !st->channel && tell(st, CAMERA_TORCH, __atomic_load_n(&st->torch_milli, __ATOMIC_ACQUIRE), 0)) ||
            (what & DO_SPOT && !st->channel && tell_window(st, CAMERA_SPOT, &st->spot)) ||
@@ -397,7 +397,7 @@ static OSStatus h6_stream_start(FigCaptureStreamRef ref) {
     const H6FormatDesc *format = &st->formats[i];
     unsigned w = st->alt_w && st->alt_h ? st->alt_w : format->width;
     unsigned h = st->alt_w && st->alt_h ? st->alt_h : format->height;
-    if (w > 1920 || h > 1440) {
+    if (w > 2592 || h > 1936) {                              /* that large only as a photo */
         w = 1024;
         h = 768;
     }
@@ -409,7 +409,7 @@ static OSStatus h6_stream_start(FigCaptureStreamRef ref) {
     st->out_h = (h + 1) & ~1u;
     st->out_pixfmt = 0x42475241;
     /* A photo has the size of its format, the pictures before it only that of the screen. */
-    bool photo = format->pixfmt == PIXFMT_420F && (format->width > st->out_w || format->height > st->out_h);
+    bool photo = format->width > st->out_w || format->height > st->out_h;
     st->photo_w = photo ? format->width : 0;
     st->photo_h = photo ? format->height : 0;
     st->format_used = i;

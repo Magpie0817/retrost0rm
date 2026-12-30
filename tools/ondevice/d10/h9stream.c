@@ -82,7 +82,11 @@ static void set_rate(uint32_t least, uint32_t most) {
     if (least && least < 1000) set("MinimumFrameRate", number(least));
 }
 static void hold(uint32_t what) {
-    if ((what ^ held) & 1) set(what & 1 ? "LockAENow" : "UnlockAENow", CFRetain(kCFBooleanTrue));
+    if ((what ^ held) & 1) {
+        set(what & 1 ? "LockAENow" : "UnlockAENow", CFRetain(kCFBooleanTrue));
+        /* Otherwise single parts still get brighter and darker, and a panorama gets stripes. */
+        set(what & 1 ? "LockLTMNow" : "UnlockLTMNow", CFRetain(kCFBooleanTrue));
+    }
     if ((what ^ held) & 2) set(what & 2 ? "LockAWBNow" : "UnlockAWBNow", CFRetain(kCFBooleanTrue));
     held = what;
 }
@@ -124,6 +128,10 @@ static double about(CFDictionaryRef d, CFStringRef key, double missing) {
     if (n && CFGetTypeID(n) == CFNumberGetTypeID()) CFNumberGetValue(n, kCFNumberDoubleType, &missing);
     return missing;
 }
+static bool yes(CFDictionaryRef d, CFStringRef key) {
+    CFTypeRef b = CFDictionaryGetValue(d, key);
+    return b && CFGetTypeID(b) == CFBooleanGetTypeID() && CFBooleanGetValue(b);
+}
 static void read_report(CMSampleBufferRef picture, bool more) {
     CFStringRef key = name("SampleBufferAttachmentKey_MetadataDictionary");
     CFDictionaryRef d = key ? CMGetAttachment(picture, key, NULL) : NULL;
@@ -138,6 +146,9 @@ static void read_report(CMSampleBufferRef picture, bool more) {
     r->exposure_ready = about(d, CFSTR("AEStable"), 1) || about(d, CFSTR("AELimitsReached"), 0);
     r->iso = about(d, CFSTR("ISOSpeedRating"), 0);
     r->exposure_us = about(d, CFSTR("ExposureTime"), 0) * 1e6;
+    r->skew_us = about(d, CFSTR("RollingShutterSkew"), 0);
+    r->locked = yes(d, CFSTR("AELocked")) | yes(d, CFSTR("AWBLocked")) << 1 | yes(d, CFSTR("DynamicToneCurveLocked")) << 2 |
+                (yes(d, CFSTR("LTMLocked")) || !about(d, CFSTR("LTMEnabled"), 0)) << 3;
     /* Of the pictures a scan went through unseen the sharpest one counts. */
     if (more && old.focus_status == 2 && r->focus_status == 2 && old.focus_stable &&
         (!r->focus_stable || old.focus_score > r->focus_score)) {
@@ -272,23 +283,24 @@ static void light_up(void) {
 /* The camera library's list of formats belongs to the sensor. Rear: 0 = 4032x3024, 1 = 1440x1080, 3 = 1024x768, 8 = 1920x1080,
  * 10 = 1920x1080 with up to 30 pictures per second, 12 = 1280x720. Front: 4 and 10 = 1440x1080, 5 = 1024x768, 7 = 1920x1080,
  * 8 = 1280x720. */
-static int choose(int care, uint32_t width, uint32_t height, bool photo) {
-    bool wide = width * 2 > height * 3, simple = care == CAMERA_SIMPLE;      /* the larger one of preview and photo */
+static int choose(int care, uint32_t width, uint32_t height) {               /* the larger one of preview and photo */
+    bool wide = width * 2 > height * 3, simple = care == CAMERA_SIMPLE;
     if (care == CAMERA_PLAIN) return rear ? 3 : 5;
-    if (rear && photo) return 0;
+    if (rear && width > (wide ? 1920 : 1440)) return 0;
     if (rear) return wide ? (width > 1280 ? (simple ? 8 : 10) : (simple ? 10 : 12)) : width > 1024 && !simple ? 1 : 3;
     return wide ? (width > 1280) != simple ? 7 : 8 : width > 1024 ? (simple ? 4 : 10) : 5;
 }
 static void set_up(int care, uint32_t width, uint32_t height, uint32_t photo_width, uint32_t photo_height) {
     static const char *const size[] = {"StreamPropertyValue_OutputWidth", "StreamPropertyValue_OutputHeight"};
-    bool larger = photo_width > width, own_size = care == CAMERA_BEST && rear && photo_width;
-    int format = choose(care, larger ? photo_width : width, larger ? photo_height : height, photo_width);
-    Frame f = {.width = own_size ? photo_width : 4, .height = own_size ? photo_height : 3};
+    uint32_t w = photo_width > width ? photo_width : width, h = photo_width > width ? photo_height : height;
+    int format = choose(care, w, h);
+    bool own_size = care == CAMERA_BEST && rear && !format;
+    Frame f = {.width = own_size ? w : 4, .height = own_size ? h : 3};
     if (rear ? format >= 8 : format == 7 || format == 8) f.width = 16, f.height = 9;
     draw_kept(&f, width, height, kept);                           /* a window can come before the first picture */
     set("FormatIndex", number(format));
     if ((plain = care == CAMERA_PLAIN)) return;
-    if (own_size) set("AlternateOutputSize", numbers(2, size, (int32_t[]){photo_width, photo_height}));
+    if (own_size) set("AlternateOutputSize", numbers(2, size, (int32_t[]){w, h}));
     set("ColorRange", word("PropertyValue_ColorRangeFull"));
 }
 
@@ -300,7 +312,7 @@ int main(int argc, char **argv) {
     for (int i = 0; i < 7 && !light; i++) v[i] = strtoul(argv[i + 1], NULL, 10);
     rear = !v[0];
     if (light) torch = fmin(strtoul(argv[2], NULL, 10), 1000) * .001f;
-    else if (v[0] > 1 || v[1] > CAMERA_PLAIN || v[2] < 32 || v[2] > 1920 || v[3] < 32 || v[3] > 1440 || (v[2] | v[3] | v[4] | v[5]) & 1 ||
+    else if (v[0] > 1 || v[1] > CAMERA_PLAIN || v[2] < 32 || v[3] < 32 || (v[2] | v[3] | v[4] | v[5]) & 1 || v[2] > DRAW_MAX || v[3] > DRAW_MAX ||
              v[4] > DRAW_MAX || v[5] > DRAW_MAX || !v[4] != !v[5]) return 2;
 
     size_t bytes = camera_preview_bytes(v[2], v[3]) + 4 * v[4] * v[5];

@@ -123,7 +123,13 @@ static NSString *string_in(id message, NSString *key) {
 
 // --- Dialogs ----------------------------------------------------------------------------------------------------------
 
-enum { PLAIN = 3, OK = 0, OTHER_ONE = 1, THIRD_ONE = 2, CLOSED = 3, NUMBER_PAD = 4, ANSWER_WITHIN = 900 };
+enum { PLAIN = 3, SECRET = 1 << 16, OK = 0, OTHER_ONE = 1, THIRD_ONE = 2, CLOSED = 3, NUMBER_PAD = 4, ANSWER_WITHIN = 900 };
+
+typedef struct {
+    NSString *name;  // what is written in it while it's empty
+    int digits;      // of a code. 0 is for any other text
+    BOOL secret;     // a password: it shows dots only
+} Field;
 
 // iOS 6's own word for it, in the phone's language.
 static NSString *in_the_phones_language(NSString *word) {
@@ -137,9 +143,9 @@ static NSString *in_the_phones_language(NSString *word) {
     return interface ? [(id)CFBundleCopyLocalizedString(interface, word, word, @"Localizable") autorelease] : word;
 }
 
-// Shows a message box and says which button was pressed. With a number of digits it has a field, and *code gets what's in it.
+// Shows a message box and says which button was pressed. If it has a field, *typed gets what's in it.
 // iOS 6 leaves such a box only so much room above the keyboard that it can't have more than two buttons.
-static int show(NSString *title, NSString *text, NSString *first, NSString *second, NSString *third, int digits, NSString **code) {
+static int show(NSString *title, NSString *text, NSString *first, NSString *second, NSString *third, const Field *field, NSString **typed) {
     id box = [objc_getClass("NSMutableDictionary") dictionary], array = objc_getClass("NSArray"), number = objc_getClass("NSNumber");
     [box setObject:[title length] ? title : @"Apple ID" forKey:@"AlertHeader"];
     if ([text length])
@@ -149,22 +155,25 @@ static int show(NSString *title, NSString *text, NSString *first, NSString *seco
         [box setObject:second forKey:@"AlternateButtonTitle"];
     if (third)
         [box setObject:third forKey:@"OtherButtonTitle"];
-    if (digits) {
-        [box setObject:[array arrayWithObject:@""] forKey:@"TextFieldTitles"];
-        [box setObject:[array arrayWithObject:[number numberWithInt:NUMBER_PAD]] forKey:@"KeyboardTypes"];
+    if (field) {
+        [box setObject:[array arrayWithObject:field->name ? field->name : @""] forKey:@"TextFieldTitles"];
+        [box setObject:[array arrayWithObject:[number numberWithInt:field->digits ? NUMBER_PAD : 0]] forKey:@"KeyboardTypes"];
+        // no capital at the start, and nothing gets corrected
+        [box setObject:[array arrayWithObject:[number numberWithInt:0]] forKey:@"SBUserNotificationTextAutocapitalizationType"];
+        [box setObject:[array arrayWithObject:[number numberWithInt:1]] forKey:@"SBUserNotificationTextAutocorrectionType"];
     } else  // side by side, longer names would be cut off
         [box setObject:[number numberWithInt:1] forKey:@"SBUserNotificationOneButtonPerLine"];
     // iOS 6's setup hides the message boxes of others unless they say this.
     [box setObject:[number numberWithInt:1] forKey:@"SBUserNotificationAllowInSetup"];
     int error = 0;
     unsigned long pressed = CLOSED;
-    CFTypeRef shown = CFUserNotificationCreate(NULL, ANSWER_WITHIN, PLAIN, &error, box);
+    CFTypeRef shown = CFUserNotificationCreate(NULL, ANSWER_WITHIN, field && field->secret ? PLAIN | SECRET : PLAIN, &error, box);
     if (!shown)
         return CLOSED;
     if (error || CFUserNotificationReceiveResponse(shown, ANSWER_WITHIN + 5, &pressed))
         pressed = CLOSED;
-    else if (digits)
-        *code = [[(id)CFUserNotificationGetResponseValue(shown, @"TextFieldValues", 0) retain] autorelease];
+    else if (field)
+        *typed = [[(id)CFUserNotificationGetResponseValue(shown, @"TextFieldValues", 0) retain] autorelease];
     CFRelease(shown);
     return pressed & 3;
 }
@@ -207,24 +216,25 @@ static int lines_of(NSString *text, int characters_in_one) {
     return lines;
 }
 
-static id ask_for_code(id question) {
+// A code, or another text such as the password that Apple wants once more
+static id ask_for_text(id question, NSString *kind) {
+    BOOL is_code = [kind isEqualToString:@"code"];
     int digits = [[question objectForKey:@"digits"] intValue];
-    if (digits < 1 || digits > 12)
-        digits = 6;
+    Field field = { string_in(question, @"name"), !is_code ? 0 : digits < 1 || digits > 12 ? 6 : digits, [[question objectForKey:@"secret"] boolValue] };
     NSString *title = string_in(question, @"title"), *text = string_in(question, @"text"), *ok = in_the_phones_language(@"OK");
     // Above the keyboard there's only room for a title and two lines. A longer text gets a box of its own first.
     if (lines_of(title, 28) + lines_of(text, 32) > 3) {
-        if (show(title, text, ok, nil, nil, 0, NULL) != OK)
+        if (show(title, text, ok, nil, nil, NULL, NULL) != OK)
             return YES_TO(@"cancel");
         text = nil;
     }
     for (;;) {
         NSString *typed = nil;
-        if (show(title, text, ok, in_the_phones_language(@"Cancel"), nil, digits, &typed) != OK)
+        if (show(title, text, ok, in_the_phones_language(@"Cancel"), nil, &field, &typed) != OK)
             return YES_TO(@"cancel");
-        NSString *code = digits_of(typed, digits);
-        if (code)
-            return answer(@"code", code);
+        NSString *wanted = is_code ? digits_of(typed, field.digits) : [typed length] ? typed : nil;
+        if (wanted)
+            return answer(kind, wanted);
     }
 }
 
@@ -235,7 +245,7 @@ static id ask_for_choice(id question) {
     while (at < count) {
         BOOL two = count - at == 2, more = count - at > 2;
         int pressed = show(string_in(question, @"title"), string_in(question, @"text"), in_the_phones_language(@"Cancel"), [choices objectAtIndex:at],
-                           two ? [choices objectAtIndex:at + 1] : more ? in_the_phones_language(@"More") : nil, 0, NULL);
+                           two ? [choices objectAtIndex:at + 1] : more ? in_the_phones_language(@"More") : nil, NULL, NULL);
         if (pressed == OTHER_ONE || (pressed == THIRD_ONE && two))
             return answer(@"choice", [objc_getClass("NSNumber") numberWithInt:(int)at + (pressed == THIRD_ONE)]);
         if (pressed != THIRD_ONE)
@@ -247,11 +257,11 @@ static id ask_for_choice(id question) {
 
 static id reply_to(id question) {
     NSString *kind = string_in(question, @"ask");
-    if ([kind isEqualToString:@"code"])
-        return ask_for_code(question);
+    if ([kind isEqualToString:@"code"] || [kind isEqualToString:@"text"])
+        return ask_for_text(question, kind);
     if ([kind isEqualToString:@"choose"])
         return ask_for_choice(question);
-    show(string_in(question, @"title"), string_in(question, @"text"), in_the_phones_language(@"OK"), nil, nil, 0, NULL);
+    show(string_in(question, @"title"), string_in(question, @"text"), in_the_phones_language(@"OK"), nil, nil, NULL, NULL);
     return YES_TO(@"ok");
 }
 

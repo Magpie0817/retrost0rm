@@ -59,6 +59,7 @@ __attribute__((objc_root_class)) @interface NSObject <NSObject> { Class isa; }
 @interface NSArray : NSObject
 + (instancetype)arrayWithObjects:(const id [])objects count:(NSUInteger)count;
 @property (readonly) NSUInteger count;
+@property (readonly) id firstObject;
 - (id)objectAtIndexedSubscript:(NSUInteger)index;
 - (BOOL)containsObject:(id)object;
 - (NSString *)componentsJoinedByString:(NSString *)between;
@@ -66,6 +67,7 @@ __attribute__((objc_root_class)) @interface NSObject <NSObject> { Class isa; }
 @end
 @interface NSMutableArray : NSArray
 - (void)addObject:(id)object;
+- (void)removeObject:(id)object;
 @end
 @interface NSDictionary : NSObject
 + (instancetype)dictionaryWithObjects:(const id [])objects forKeys:(const id [])keys count:(NSUInteger)count;
@@ -94,6 +96,13 @@ __attribute__((objc_root_class)) @interface NSObject <NSObject> { Class isa; }
 @interface NSPropertyListSerialization : NSObject
 + (NSData *)dataWithPropertyList:(id)list format:(NSUInteger)format options:(NSUInteger)options error:(NSError **)error;
 + (id)propertyListWithData:(NSData *)data options:(NSUInteger)options format:(NSUInteger *)format error:(NSError **)error;
+@end
+// It takes no notice of capitals.
+@interface NSScanner : NSObject
++ (instancetype)scannerWithString:(NSString *)text;
+@property (readonly, getter=isAtEnd) BOOL atEnd;
+- (BOOL)scanUpToString:(NSString *)stop intoString:(NSString **)text;
+- (BOOL)scanString:(NSString *)part intoString:(NSString **)text;
 @end
 @protocol NSXMLParserDelegate <NSObject>
 @end

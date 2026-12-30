@@ -16,8 +16,24 @@ static const char PAGE[] = "<?xml version='1.0' encoding='UTF-8'?>\
 <page id='more'><navigationBar title='Bar'/><header>No code?</header><tableView><section><linkRow label='Resend' url='/resend' httpMethod='POST'/>\
 <linkRow url='/none'/><linkRow label='Cancel' url='/cancel'/><footer footer='Phone' footerLinkURL='/phone'/></section></tableView></page></xmlui>";
 
+static const char TEXT_MESSAGE[] = "<xmlui action='showModal'><page><navigationBar title='Two-Factor Authentication'>\
+<linkBarItem label='Stop' position='left' httpMethod='GET' url='/dismiss' type='cancel'/></navigationBar>\
+<pinView id='code' url='/submit' httpMethod='POST' numberOfFields='6'><htmlHeader><![CDATA[<html lang='en'><head><meta charset='UTF-8'/><style>body {\n\
+padding: 0px 10px;\n}\n@media (prefers-color-scheme: dark) { body {color: white;} }</style></head><body><div class='subheader' style='margin: 1px'>\
+Enter the code sent as a&nbsp;message<br/>to &lt;you&gt; &amp; \u2022\u202212.</div></body></html>]]></htmlHeader><footer url='#none'>No code?</footer></pinView><htmlFooter><![CDATA[<p>Below</p>]]></htmlFooter></page>\
+<alert id='none' title='No code?' message='Get another one.'><button httpMethod='POST' url='/again'>Text Again</button>\
+<button httpMethod='POST' url='/call'>Get a Call</button><cancelButton>Cancel</cancelButton></alert><serverInfo mode='sms'/></xmlui>";
+
+static const char PASSWORD[] = "<xmlui style='setupAssistant'><script><![CDATA[\nfunction ready() { return xmlui.getFieldValue('password') != ''; }\n]]></script>\
+<page><navigationBar title='Re-Enter Password'><linkBarItem httpMethod='GET' label='Forgot?' url='/forgot'/><linkBarItem httpMethod='POST' label='Next' enabledFunction='ready' url='/next'/></navigationBar>\
+<tableView image='https://a.b/c.png'><subHeader>Because it's old.</subHeader><section><labelRow label='A NAME' disabled='true'/>\
+<editableTextRow id='password' placeholder='Password' secure='true'/><editableTextRow label='nothing to send'/></section></tableView></page></xmlui>";
+
 static NSData *data_of(const char *text) {
     return [NSData dataWithBytes:text length:strlen(text)];
+}
+static NSDictionary *sent(Node *document, NSDictionary *entered) {
+    return [NSPropertyListSerialization propertyListWithData:answer_for(document, entered) options:0 format:NULL error:NULL];
 }
 
 int main(void) {
@@ -30,9 +46,23 @@ int main(void) {
         CHECK([links_of(more)[0][@"method"] isEqualToString:@"POST"] && [links_of(more)[1][@"name"] isEqualToString:@"Phone"]);
         CHECK([title_of(alert_of(document)) isEqualToString:@"Incorrect code"]);
         CHECK([text_of(named(document, @"info")) isEqualToString:@"Something to read"] && !named(document, @"none"));
-        NSDictionary *answer = [NSPropertyListSerialization propertyListWithData:answer_for(document, [page first:@"pinView"], @"012345")
-                                                                         options:0 format:NULL error:NULL];
-        CHECK([answer isEqual:(@{@"code": @"012345", @"form": @"7", @"serverInfo": @{@"trust": @"yes"}})]);
+        CHECK([sent(document, @{@"code": @"012345"}) isEqual:(@{@"code": @"012345", @"form": @"7", @"serverInfo": @{@"trust": @"yes"}})]);
+        CHECK([sent(document, nil) isEqual:(@{@"form": @"7", @"serverInfo": @{@"trust": @"yes"}})] && !fields_of(page).count);
+        // The page for a code from a text message: its header is a whole page of HTML with styles.
+        Node *message = read_page(data_of(TEXT_MESSAGE)), *sms = [message first:@"page"];
+        CHECK([title_of(sms) isEqualToString:@"Enter the code sent as a message to <you> & \u2022\u202212."] && [text_of(sms) isEqualToString:@"Below"]);
+        CHECK([links_of(sms) isEqual:(@[@{@"name": @"No code?", @"link": @"#none", @"method": @"GET"}])]);
+        CHECK(links_of(named(message, @"none")).count == 2 && ![tidy(read_html(@"a<style>b")) isEqualToString:@"a b"]);
+        CHECK([tidy(read_html(@"a<!-- <b> -->b<BR>c<Script type='x'>d<e</Script >f< g>h &amp;lt; i<")) isEqualToString:@"a b c f h &lt; i"]);
+        CHECK(!read_html(@"").length && !tidy(read_html(@"<head>a</head>")).length);
+        // The page that wants the password once more
+        Node *again = read_page(data_of(PASSWORD)), *row = [fields_of(again) firstObject];
+        CHECK([title_of([again first:@"page"]) isEqualToString:@"Re-Enter Password"] && [text_of([again first:@"page"]) isEqualToString:@"Because it's old.\nA NAME"]);
+        CHECK(fields_of(again).count == 1 && [row.attributes[@"id"] isEqualToString:@"password"]);
+        CHECK([sent(again, @{@"password": @"a b"}) isEqual:(@{@"password": @"a b"})]);
+        CHECK([link_to_send(links_of([again first:@"page"])) isEqual:(@{@"name": @"Next", @"link": @"/next", @"method": @"POST"})]);
+        CHECK([link_to_send(@[@{@"method": @"get"}, @{@"method": @"post"}]) isEqual:(@{@"method": @"post"})]);
+        CHECK([link_to_send(@[@{@"method": @"GET"}]) isEqual:(@{@"method": @"GET"})] && !link_to_send(@[]));
         // Without a page, a message box is what there is to see.
         Node *locked = read_page(data_of("<xmlui><alert id='a' title='Locked'/></xmlui>"));
         CHECK([title_of(alert_of(locked)) isEqualToString:@"Locked"]);

@@ -1,6 +1,6 @@
 // Reads the pages Apple's server sends during a sign-in. They're made for iOS's own page framework (RemoteUI), which
 // iOS 6 has in a version that doesn't know the field for a code yet. This only looks for what a dialog can show: texts,
-// the field for the code and the links ("Didn't get a code?").
+// the fields for a code or a password and the links ("Didn't get a code?").
 @interface Node : NSObject <NSXMLParserDelegate>
 @property (nonatomic, copy) NSString *name;
 @property (nonatomic, copy) NSDictionary *attributes;
@@ -69,9 +69,35 @@ static NSString *tidy(NSString *text) {
     return [words componentsJoinedByString:@" "];
 }
 
+// Apple puts whole pages of HTML with their styles into some elements. This is what can be read of them.
+static NSString *read_html(NSString *html) {
+    NSMutableArray *pieces = [NSMutableArray new];
+    NSScanner *scanner = [NSScanner scannerWithString:html];
+    while (!scanner.atEnd) {
+        NSString *piece = @"", *tag = @"";
+        [scanner scanUpToString:@"<" intoString:&piece];
+        [pieces addObject:piece];
+        if ([scanner scanString:@"<!--" intoString:NULL]) {
+            [scanner scanUpToString:@"-->" intoString:NULL];
+            [scanner scanString:@"-->" intoString:NULL];
+        } else if ([scanner scanString:@"<" intoString:NULL]) {
+            [scanner scanUpToString:@">" intoString:&tag];
+            [scanner scanString:@">" intoString:NULL];
+            NSString *name = [[tag componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]][0] lowercaseString];
+            if ([@[@"head", @"style", @"script"] containsObject:name])
+                [scanner scanUpToString:[NSString stringWithFormat:@"</%@", name] intoString:NULL];
+        }
+    }
+    NSString *text = [pieces componentsJoinedByString:@" "];
+    NSArray *signs = @[@"&nbsp;", @" ", @"&lt;", @"<", @"&gt;", @">", @"&quot;", @"\"", @"&#39;", @"'", @"&apos;", @"'", @"&amp;", @"&"];
+    for (NSUInteger i = 0; i < signs.count; i += 2)
+        text = [text stringByReplacingOccurrencesOfString:signs[i] withString:signs[i + 1]];
+    return text;
+}
+
 // The text of an element is in it, or in one of these attributes.
 static NSString *words_of(Node *node) {
-    NSString *text = tidy(node.text);
+    NSString *text = tidy([node.name hasPrefix:@"html"] ? read_html(node.text) : node.text);
     for (NSString *key in @[@"label", @"title", @"value", @"header", @"message"])
         if (!text.length && [node.attributes[key] isKindOfClass:[NSString class]])
             text = tidy(node.attributes[key]);
@@ -127,7 +153,7 @@ static NSString *text_of(Node *page) {
     NSMutableArray *texts = [NSMutableArray new];
     NSString *title = title_of(page);
     for (Node *node in page.all) {
-        if (link_of(node) || !is_one_of(node.name, @[@"subHeader", @"detailHeader", @"footer", @"footerView", @"header", @"labelRow", @"label"]))
+        if (link_of(node) || !is_one_of(node.name, @[@"subHeader", @"detailHeader", @"footer", @"footerView", @"header", @"labelRow", @"label", @"htmlHeader", @"htmlFooter"]))
             continue;
         NSString *text = words_of(node);
         if (text.length && ![text isEqualToString:title] && ![texts containsObject:text])
@@ -156,6 +182,23 @@ static NSArray *links_of(Node *page) {
     return links;
 }
 
+// The rows to enter a text in, such as the password that Apple wants once more from an older version of iOS
+static NSArray *fields_of(Node *page) {
+    NSMutableArray *fields = [NSMutableArray new];
+    for (Node *node in page.all)
+        if ([node.name isEqualToString:@"editableTextRow"] && [node.attributes[@"id"] length])
+            [fields addObject:node];
+    return fields;
+}
+
+// The link that sends what was entered in them
+static NSDictionary *link_to_send(NSArray *links) {
+    for (NSDictionary *link in links)
+        if ([[link[@"method"] uppercaseString] isEqualToString:@"POST"])
+            return link;
+    return links.firstObject;
+}
+
 // A message box that is shown together with the page, for example for a wrong code.
 static Node *alert_of(Node *document) {
     for (Node *node in document.all)
@@ -165,13 +208,13 @@ static Node *alert_of(Node *document) {
     return [document first:@"page"] ? nil : [document first:@"alert"];
 }
 
-// What goes back to the server. The code is under the name of its field.
-static NSData *answer_for(Node *document, Node *field, NSString *code) {
+// What goes back to the server: what was entered, under the names of the fields, and what the page wants to get back.
+static NSData *answer_for(Node *document, NSDictionary *entered) {
     NSMutableDictionary *answer = [NSMutableDictionary new];
-    NSString *name = field.attributes[@"id"];
-    if (name.length && code)
-        answer[name] = code;
+    [answer addEntriesFromDictionary:entered ?: @{}];
     [answer addEntriesFromDictionary:[document first:@"updateInfo"].attributes ?: @{}];
-    answer[@"serverInfo"] = [document first:@"serverInfo"].attributes ?: @{};
+    Node *info = [document first:@"serverInfo"];
+    if (info)
+        answer[@"serverInfo"] = info.attributes;
     return [NSPropertyListSerialization dataWithPropertyList:answer format:NSPropertyListXMLFormat_v1_0 options:0 error:NULL];
 }

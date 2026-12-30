@@ -50,7 +50,8 @@ Tested on an iPhone 7 A1660 (`iPhone9,1`), unless it says otherwise. ✅ works, 
 | ✅ Modern websites in Safari | WebKit6 replaces the engine under Apple's Safari. Tested with big sites such as Wikipedia, Reddit, Amazon, YouTube and OpenStreetMap. You can leave Safari while a page is still saving something. It carries on when you come back. This build repairs two faults of WebKit6 1.1.3: a known security hole (CVE-2026-111497), and a crash on this iPhone in the login window of public Wi-Fi networks and in other apps. |
 | ✅ Emoji keyboard | The bar with the categories used to be empty. Fixed, along with other pictures that stayed blank because of their width. |
 | ✅ Software updates are off | iOS 6 would otherwise find iOS 15 for the iPhone 7, download it by itself on Wi-Fi and offer to install it. **Settings > General > Software Update** now says that your software is up to date. |
-| 🧪 Signing in with your Apple ID | iOS 6 now asks for the six-digit code by itself, see [Signing in with your Apple ID](#signing-in-with-your-apple-id). This works up to Apple's server, but nobody has signed in with a real account yet. |
+| ✅ Signing in to iCloud | iOS 6 now asks for the six-digit code by itself, see [Signing in with your Apple ID](#signing-in-with-your-apple-id). Tried with a real account that has two-factor authentication. |
+| 🧪 Signing in to the other services | Messages, FaceTime, Game Center, the App Store and iTunes ask for the code in the same way. Nobody has signed in to them with a real account yet. |
 | 🧪 iCloud | See [iCloud](#icloud). |
 | 🧪 After January 2027 | Apple is replacing the certificates that older iPhones need for signing in, push notifications, iMessage and FaceTime. This version already has the new ones. The servers of today all pass. The rest will show when Apple switches over. |
 | 🧪 Standby | About 1.2 % of the battery per hour with Wi-Fi and cellular on, measured over two hours without the cable. |
@@ -171,8 +172,9 @@ The same option turns everything off again.
 iOS 6 is older than Apple's two-factor authentication. This version adds it for iCloud, Messages, FaceTime, Game Center, the App Store and iTunes:
 
 1. Enter your Apple ID and your password and sign in, as usual.
-2. Tap **Allow** on your other Apple device. It shows a six-digit code. If you have no other device, the code comes as a text message.
-3. A box for the code appears on the iPhone. Type it in and tap **OK**.
+2. Apple sends you a six-digit code. Either your other Apple device shows it after you tap **Allow**, or the iPhone asks which of your phone numbers should get it as a text message.
+3. Type the code into the box on the iPhone and tap **OK**.
+4. Apple may want your password once more, because iOS on this iPhone is an older version. Type it into the next box.
 
 Each of these services signs in on its own, so you may need a code more than once. If the sign-in doesn't work during the iOS 6 setup, skip the Apple ID there and sign in later in the Settings app.
 

@@ -5,6 +5,8 @@
 //   {user, password, service, quiet}  ->
 //                                     <-      {ask: "code", title, text, digits}            as often as needed
 //   {code} or {cancel}                ->
+//                                     <-      {ask: "text", title, text, name, secret}
+//   {text} or {cancel}                ->
 //                                     <-      {ask: "choose", title, text, choices}
 //   {choice} or {cancel}              ->
 //                                     <-      {ask: "tell", title, text}

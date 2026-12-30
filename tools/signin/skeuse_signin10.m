@@ -136,6 +136,20 @@ static NSMutableURLRequest *request_for(NSString *link, NSString *method, NSURL 
     return request;
 }
 
+// Asks for each of a page's texts. Nil if the person doesn't want to.
+static NSDictionary *texts_for(NSArray *fields, NSString *title, NSString *text) {
+    NSMutableDictionary *entered = [NSMutableDictionary new];
+    for (Node *field in fields) {
+        NSString *name = tidy(field.attributes[@"placeholder"] ?: field.attributes[@"label"]);
+        NSString *typed = string_in(ask(@{@"ask": @"text", @"title": title ?: @"", @"text": entered.count ? @"" : text, @"name": name ?: @"",
+                                          @"secret": @([field.attributes[@"secure"] boolValue])}), @"text");
+        if (!typed)
+            return nil;
+        entered[field.attributes[@"id"]] = typed;
+    }
+    return entered;
+}
+
 #define UNKNOWN_PAGE @"Apple's server sent something that this iPhone can't show. Please try again later."
 
 // Shows one page after the other until Apple's server says that it's done. Its last answer has the tokens, for akd.
@@ -183,19 +197,20 @@ static NSMutableURLRequest *request_for(NSString *link, NSString *method, NSURL 
             }
         }
         Node *field = [page first:@"pinView"];
-        NSArray *links = links_of(page);
+        NSArray *links = links_of(page), *fields = field ? nil : fields_of(page);
         NSString *title = title_of(page), *text = text_of(page);
         if (notice.length && ![page.name isEqualToString:@"alert"])
             // The box for a code has only room for two lines.
             text = field ? [notice stringByReplacingOccurrencesOfString:@"\n\n" withString:@"\n"] : lines(notice, text);
         notice = nil;
-        NSDictionary *chosen = nil;
+        NSDictionary *chosen = nil, *entered = nil;
         if (field) {
             NSInteger digits = [field.attributes[@"numberOfFields"] integerValue];
             NSString *code = string_in(ask(@{@"ask": @"code", @"title": title ?: @"", @"text": text, @"digits": @(digits > 0 && digits < 13 ? digits : 6)}), @"code");
             if (code) {
                 note(@"a code was entered");
-                request = request_for(field.attributes[@"url"], field.attributes[@"httpMethod"] ?: @"POST", base, answer_for(document, field, code));
+                request = request_for(field.attributes[@"url"], field.attributes[@"httpMethod"] ?: @"POST", base,
+                                      answer_for(document, @{field.attributes[@"id"] ?: @"": code}));
                 if (!request)
                     return done(nil, nil, failure(CANNOT_SHOW));
                 continue;
@@ -207,11 +222,28 @@ static NSMutableURLRequest *request_for(NSString *link, NSString *method, NSURL 
             if (links.count == 1 && [links[0][@"link"] hasPrefix:@"#"])
                 chosen = links[0];
         }
+        if (fields.count) {
+            chosen = link_to_send(links);
+            if (!chosen) {
+                tell(title, UNKNOWN_PAGE);
+                return done(nil, nil, failure(CANNOT_SHOW));
+            }
+            entered = texts_for(fields, title, text);
+            if (!entered) {
+                // Whatever else there is comes after "Cancel" here as well.
+                NSMutableArray *others = [links mutableCopy];
+                [others removeObject:chosen];
+                links = others;
+                chosen = nil;
+                if (!links.count)
+                    return done(nil, nil, cancelled());
+            }
+        }
         if (!chosen && links.count) {
             NSMutableArray *names = [NSMutableArray new];
             for (NSDictionary *link in links)
                 [names addObject:link[@"name"]];
-            id answer = ask(@{@"ask": @"choose", @"title": title ?: @"", @"text": field ? @"" : text, @"choices": names})[@"choice"];
+            id answer = ask(@{@"ask": @"choose", @"title": title ?: @"", @"text": field || fields.count ? @"" : text, @"choices": names})[@"choice"];
             NSInteger index = [answer isKindOfClass:[NSNumber class]] ? [answer integerValue] : -1;
             if (index < 0 || index >= (NSInteger)links.count)
                 return done(nil, nil, cancelled());
@@ -236,8 +268,8 @@ static NSMutableURLRequest *request_for(NSString *link, NSString *method, NSURL 
             }
             return done(nil, nil, failure(CANNOT_SHOW));
         }
-        note(@"a link was chosen");
-        request = request_for(link, chosen[@"method"], base, answer_for(document, nil, nil));
+        note(entered ? @"the fields were filled in" : @"a link was chosen");
+        request = request_for(link, chosen[@"method"], base, answer_for(document, entered));
         if (!request)
             return done(nil, nil, failure(CANNOT_SHOW));
     }

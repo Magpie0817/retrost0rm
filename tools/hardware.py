@@ -500,6 +500,15 @@ def video_decoder(stage, ffmpeg):
         shutil.copyfile(Path(work) / target.name, target)
     target.chmod(0o755)
 
+def video_encoder(stage):
+    """What the camera and apps record goes through this one. The release's stores every picture uncompressed, several gigabytes
+    a minute. This one hands them to iOS 10's own encoder, which uses the video chip."""
+    with tempfile.TemporaryDirectory() as work:
+        subprocess.run(["bash", str(Path(__file__).with_name("videoencoder") / "build.sh")], cwd=work, check=True)
+        for name, folder in ("H264H2.videoencoder", "System/Library/VideoEncoders"), ("skeuse_videoenc", "usr/libexec"):
+            shutil.copyfile(Path(work) / name, stage / folder / name)
+            (stage / folder / name).chmod(0o755)
+
 def configure(inputs, stock, donor, release, ipsw, ffmpeg, key, cellular=False, chosen=(), packages=None):
     import ssh_key
     import staging
@@ -512,8 +521,9 @@ def configure(inputs, stock, donor, release, ipsw, ffmpeg, key, cellular=False, 
     graphics(donor, stage, inputs)
     runtime(stage, donor, ipsw)
     profiles(stage, donor, cellular)
-    print("Building the video decoder...", flush=True)
+    print("Building the video decoder and encoder...", flush=True)
     video_decoder(stage, ffmpeg)
+    video_encoder(stage)
     print("Patching launchctl, locationd, wifid and the Bluetooth server...", flush=True)
     launchctl = stage / "bin/launchctl"
     print(" ", d10_fixes.patch_launchctl_file(launchctl, stage / "bin/launchctl.orig"))

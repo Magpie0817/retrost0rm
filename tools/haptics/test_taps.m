@@ -1,16 +1,18 @@
 // Runs the library on a Mac, with small stand-ins for the parts of iOS 6.1.4 it sits on. Everything that is felt is
 // written down and compared, and every call has to arrive where it belongs.
-// xcrun clang -fno-objc-arc -w tools/haptics/test_taps.m -framework Foundation -o /tmp/test_taps && /tmp/test_taps
+// xcrun clang -fno-objc-arc -w tools/haptics/test_taps.m -framework Foundation -o /tmp/test_taps
+// /tmp/test_taps SkeuseHaptics.dylib
 #define strcmp types_differ
 #define notify_post felt
 #define notify_register_check registered
 #define notify_set_state stated
 #define CFAbsoluteTimeGetCurrent clock_now
 #define dispatch_after_f after
+#define _dyld_register_func_for_add_image images
 #include "SkeuseHaptics.m"
 #undef strcmp
 #include <stdio.h>
-#include <string.h>
+extern int strcmp(const char *, const char *);
 
 @interface NSObject (More)
 + (id)new;
@@ -51,6 +53,7 @@ unsigned registered(const char *name, int *token) { *token = tokens++; return 0;
 unsigned stated(int token, unsigned long long state) { percent = state; return token < 0; }
 double clock_now(void) { return pretended; }
 void after(unsigned long long when, void *queue, void *with, void (*work)(void *)) { waiting = work; context = with; }
+void images(void (*callback)(const struct mach_header *, intptr_t)) {}
 
 // ---- iOS 6
 #define ARRIVES { arrived++; }
@@ -601,7 +604,43 @@ static void apps(void) {
     [film endTrackingWithTouch:0 withEvent:0];
     FELT("selection ", 2);
 }
-static void guards(void) {
+static void asked_for(void) {
+    Class impact = objc_getClass("UIImpactFeedbackGenerator"), choice = objc_getClass("UISelectionFeedbackGenerator"),
+          note = objc_getClass("UINotificationFeedbackGenerator");
+    later(5);
+    [[choice new] prepare];
+    [[choice new] selectionChanged];
+    FELT("ready selection ", 0);
+    for (int i = -1; i < 6; i++)
+        [[[impact alloc] initWithStyle:i] impactOccurred];
+    [[impact new] impactOccurred];
+    FELT("light medium heavy soft rigid medium ", 0);
+    id soft = [[impact alloc] initWithStyle:3];
+    static const float hard[] = {.5, 0, -1, 1.5, 0.0 / 0.0, .004, .255, 1};
+    for (int i = 0; i < 8; i++)
+        [soft impactOccurredWithIntensity:hard[i]];
+    FELT("soft:50 soft soft:26 soft ", 0);
+    for (int i = -1; i < 4; i++)
+        [[note new] notificationOccurred:i];
+    FELT("success warning error ", 0);
+    for (unsigned i = 1500; i < 1530; i++)
+        is_tap(i);
+    FELT("peek pop nope ", 0);
+    app_state = 1; // a call comes in, but the app can still be seen
+    [soft impactOccurred];
+    FELT("soft ", 0);
+    app_state = 2;
+    later(5);
+    [soft prepare];
+    [soft impactOccurred];
+    [[choice new] selectionChanged];
+    [[note new] notificationOccurred:0];
+    if (!is_tap(1519))
+        faults++;
+    FELT("", 0);
+    app_state = 0;
+    if ([[UIDevice new] _feedbackSupportLevel] != 2)
+        faults++, printf("no support level\n");
     // A method with other types than expected is left alone, and a class that isn't there is no problem
     void *before = 0;
     hook("Odd", @selector(number:), "v12@0:4@8", undo, &before);
@@ -613,14 +652,50 @@ static void guards(void) {
         faults++, printf("hooked something else\n");
 }
 
-int main(void) {
+// The finished library, laid out in memory as on the phone. A replaced function changes one word and nothing else.
+static void imports(const char *path) {
+    static _Alignas(16384) uint8_t file[1 << 20], room[1 << 20], before[1 << 20];
+    FILE *f = fopen(path, "rb");
+    const struct mach_header *h = (const void *)file;
+    if (!f || !fread(file, 1, sizeof file, f) || h->magic != MH_MAGIC) {
+        faults++, printf("can't read %s\n", path);
+        return;
+    }
+    fclose(f);
+    const struct load_command *c = (const void *)(h + 1);
+    for (unsigned i = 0; i < h->ncmds; i++, c = (const void *)((const char *)c + c->cmdsize)) {
+        const struct segment_command *s = (const void *)c;
+        if (c->cmd == LC_SEGMENT)
+            memcpy(room + s->vmaddr, file + s->fileoff, s->filesize);
+    }
+    static const struct {
+        const char *name;
+        int words;
+    } tries[] = {{"_notify_post", 1}, {"_notify_set_state", 1}, {"_notify", 0}, {"_AudioServicesPlaySystemSound", 0}};
+    for (int t = 0; t < 4; t++) {
+        memcpy(before, room, sizeof room);
+        replace((const void *)room, (intptr_t)room, tries[t].name, sound);
+        int words = 0, right = 0;
+        for (unsigned i = 0; i < sizeof room; i += 4)
+            if (memcmp(room + i, before + i, 4)) {
+                words++;
+                right += *(uint32_t *)(room + i) == (uint32_t)(uintptr_t)sound;
+            }
+        if (words != tries[t].words || right != words)
+            faults++, printf("%s: %d words changed, %d of them right\n", tries[t].name, words, right);
+    }
+}
+
+int main(int count, char **names) {
     starting();
     controls();
     menus();
     typing();
     springboard();
     apps();
-    guards();
+    asked_for();
+    for (int i = 1; i < count; i++)
+        imports(names[i]);
     printf("%d faults\n", faults);
     return faults != 0;
 }

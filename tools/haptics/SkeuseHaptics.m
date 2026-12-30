@@ -1,7 +1,9 @@
 // Taps from the Taptic Engine for controls and actions, in every app, at the places where newer versions of iOS have
-// them. This part only says what happens. The player in mediaserverd (ondevice/d10/Haptic.c) knows how each one feels
-// and whether it's switched on in Settings > Sounds.
+// them, and at the end the classes and numbers that newer apps and tweaks use for taps of their own. This part only says
+// what happens. The player in mediaserverd (ondevice/d10/Haptic.c) knows how each one feels and whether it's switched on
+// in Settings > Sounds.
 // It's built without an iOS SDK, so this declares what it uses.
+#include "../ondevice/d10/imports.h"
 #include "haptic_logic.h"
 typedef signed char BOOL;
 typedef struct { float x, y; } CGPoint;
@@ -22,12 +24,16 @@ extern double CFAbsoluteTimeGetCurrent(void);
 extern char _dispatch_main_q;
 extern unsigned long long dispatch_time(unsigned long long, long long);
 extern void dispatch_after_f(unsigned long long, void *, void *, void (*)(void *));
-extern int strcmp(const char *, const char *);
+extern void *dlsym(void *, const char *);
+extern int dladdr(const void *, void *);
+extern void _dyld_register_func_for_add_image(void (*)(const struct mach_header *, intptr_t));
 
 __attribute__((objc_root_class)) @interface NSObject {
     Class isa;
 }
+- (id)init;
 + (id)sharedInstance;
++ (id)sharedApplication;
 + (id)numberWithInt:(int)value;
 - (int)intValue;
 - (BOOL)isKindOfClass:(Class)class;
@@ -59,10 +65,11 @@ __attribute__((objc_root_class)) @interface NSObject {
 - (float)listViewHeight;
 - (BOOL)isRingerMuted;
 - (id)draggingView;
+- (int)applicationState;
 @end
 
 #define FEEL(name) notify_post("com.skeuse.haptic." name)
-enum { CHANGED = 1 << 12, BEGAN = 1, ENDED = 3, RETAIN = 1, ACCENTS = 16 };
+enum { CHANGED = 1 << 12, BEGAN = 1, ENDED = 3, RETAIN = 1, ACCENTS = 16, BACKGROUND = 2 };
 
 // A weaker one: the player finds the percentage in the notification's state
 typedef struct {
@@ -421,7 +428,7 @@ static void heading(id compass, SEL cmd, double degrees, BOOL animated) {
 static int speed(id slider) {
     void *value = 0;
     object_getInstanceVariable(slider, "_scrubValue", &value);
-    return (int)(long)value;
+    return (int)(intptr_t)value;
 }
 static BOOL (*original_scrub)(id, SEL, id, id);
 static BOOL scrub(id slider, SEL cmd, id touch, id event) {
@@ -437,6 +444,107 @@ static void camera(id control, SEL cmd, id touch, id event) {
     original_camera(control, cmd, touch, event);
     if ([control isOn] != before)
         FEEL("selection");
+}
+
+// ---- Taps that apps ask for. These classes came with iOS 10, "soft" and "rigid" with iOS 13. Only an app that can be
+// seen is felt.
+static BOOL hidden(void) {
+    return [[objc_getClass("UIApplication") sharedApplication] applicationState] == BACKGROUND;
+}
+@interface UIFeedbackGenerator : NSObject
+@end
+@interface UIImpactFeedbackGenerator : UIFeedbackGenerator {
+    int style;
+}
+@end
+@interface UISelectionFeedbackGenerator : UIFeedbackGenerator
+@end
+@interface UINotificationFeedbackGenerator : UIFeedbackGenerator
+@end
+
+@implementation UIFeedbackGenerator
+- (void)prepare {
+    if (!hidden())
+        ready();
+}
+@end
+@implementation UIImpactFeedbackGenerator
+- (id)initWithStyle:(int)wanted {
+    if ((self = [super init]))
+        style = wanted;
+    return self;
+}
+- (id)init {
+    return [self initWithStyle:1];
+}
+- (void)impactOccurredWithIntensity:(float)intensity {
+    static Feel styles[] = {{"com.skeuse.haptic.light", -1}, {"com.skeuse.haptic.medium", -1}, {"com.skeuse.haptic.heavy", -1},
+                            {"com.skeuse.haptic.soft", -1}, {"com.skeuse.haptic.rigid", -1}};
+    int percent = intensity >= 1 ? 100 : intensity > 0 ? intensity * 100 + .5f : 0;
+    if (percent && style >= 0 && style < 5 && !hidden())
+        feel(&styles[style], percent);
+}
+- (void)impactOccurred {
+    [self impactOccurredWithIntensity:1];
+}
+@end
+@implementation UISelectionFeedbackGenerator
+- (void)selectionChanged {
+    if (!hidden())
+        FEEL("selection");
+}
+@end
+@implementation UINotificationFeedbackGenerator
+- (void)notificationOccurred:(int)type {
+    static const char *const names[] = {"com.skeuse.haptic.success", "com.skeuse.haptic.warning", "com.skeuse.haptic.error"};
+    if (type >= 0 && type < 3 && !hidden())
+        notify_post(names[type]);
+}
+@end
+// What apps ask first: an iPhone 7 has a Taptic Engine of the second kind
+static int support(id device, SEL cmd) {
+    return 2;
+}
+
+// AudioServicesPlaySystemSound knows three taps since the iPhone 6s. iOS 6 ignores their numbers.
+static void (*play_sound)(unsigned), (*play_alert)(unsigned);
+static BOOL is_tap(unsigned number) {
+    static const char *const names[] = {"com.skeuse.haptic.peek", "com.skeuse.haptic.pop", "com.skeuse.haptic.nope"};
+    if (number < 1519 || number > 1521)
+        return 0;
+    if (!hidden())
+        notify_post(names[number - 1519]);
+    return 1;
+}
+static void sound(unsigned number) {
+    if (!is_tap(number))
+        play_sound(number);
+}
+static void alert(unsigned number) {
+    if (!is_tap(number))
+        play_alert(number);
+}
+// Only programs that don't belong to iOS 6 can know them: apps from the store and tweaks
+static void loaded(const struct mach_header *header, intptr_t slide) {
+    if ((uintptr_t)header - 0x30000000 < 0x10000000) // iOS 6's libraries
+        return;
+    struct {
+        const char *path;
+        void *base;
+        const char *name;
+        void *symbol;
+    } info;
+    if (!dladdr(header, &info) || !strncmp(info.path, "/System/", 8) || !strncmp(info.path, "/usr/", 5) ||
+        !strncmp(info.path, "/Applications/", 14))
+        return;
+    if (!play_sound || !play_alert) {
+        play_sound = dlsym((void *)-2, "AudioServicesPlaySystemSound");
+        play_alert = dlsym((void *)-2, "AudioServicesPlayAlertSound");
+    }
+    if (!play_sound || !play_alert)
+        return;
+    replace(header, slide, "_AudioServicesPlaySystemSound", sound);
+    replace(header, slide, "_AudioServicesPlayAlertSound", alert);
 }
 
 __attribute__((constructor)) static void start(void) {
@@ -475,4 +583,9 @@ __attribute__((constructor)) static void start(void) {
     hook("CompassController", @selector(setCompassHeading:animated:), "v20@0:4d8c16", heading, &original_heading);
     hook("MPDetailSlider", @selector(continueTrackingWithTouch:withEvent:), "c16@0:4@8@12", scrub, &original_scrub);
     hook("PLCameraVideoSwitch", @selector(endTrackingWithTouch:withEvent:), "v16@0:4@8@12", camera, &original_camera);
+
+    Class device = objc_getClass("UIDevice");
+    if (device)
+        class_addMethod(device, @selector(_feedbackSupportLevel), (IMP)support, "i8@0:4");
+    _dyld_register_func_for_add_image(loaded);
 }

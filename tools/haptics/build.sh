@@ -15,4 +15,4 @@ xcrun clang -O1 -Wall -Wextra -Werror "$src/test_logic.c" -o test_logic
 ./test_logic
 # -w because the stand-ins for iOS 6 only have what the test needs
 xcrun clang -fno-objc-arc -w "$src/test_taps.m" -framework Foundation -o test_taps
-./test_taps
+./test_taps "$name.dylib"

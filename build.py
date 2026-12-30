@@ -167,7 +167,8 @@ def file_chooser(archive, saves, log):
                 for part in phone_files.NEEDED:
                     log(f"  {part}: {gaps.get(part, 'found')}")
                 log(f"These won't work on iOS 6 then: {', '.join(phone_files.NEEDED[part] for part in gaps)}.\n"
-                    "Only stock iOS 15 has the files, see the README.")
+                    "If you saved the missing files with another project folder,\n"
+                    "see \"A newer version\" in the README. Otherwise only iOS 15 has them (option 4).")
                 if ask("Continue without? [y/N]: ").lower() not in ("y", "yes"):
                     raise ValueError("cancelled, nothing on the phone was changed. "
                                      "To restart it, hold Power + Volume Down for about 10 seconds")
@@ -184,8 +185,10 @@ def install(cache, archive, saves, offline=False, log=print):
     if firmware.check_archive(archive) != "patched":
         raise ValueError("stock kernel IPSW; build the patched IPSW first")
     if not any(path.is_dir() for path in saves.glob("*")):
-        log("No saved phone files yet. Siri and cellular need them, and only stock iOS 15 has them.\n"
-            "Save them first: option 4 in the menu, or python3 build.py save")
+        log("No saved phone files in this folder yet. Siri and cellular need them.\n"
+            "If you saved them with another project folder, see \"A newer version\" in the\n"
+            "README. Otherwise save them first, on iOS 15: option 4 in the menu, or\n"
+            "python3 build.py save")
     confirm_erase(archive)
     sources.ensure_runtime(cache, offline)
     ramdisk.prepare_kit(cache, offline, log)

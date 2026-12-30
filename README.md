@@ -20,7 +20,7 @@ This is a fork of [epf78tv/retrora1n](https://github.com/epf78tv/retrora1n), whi
 ![Dark mode in Messages, Settings, Calendar, Notes and Reminders](docs/dark-mode.png)
 
 > [!WARNING]
-> **Work in progress.** This is a first version of the guide, and [some parts](#what-works) don't work or haven't been tested yet. All steps have run on a real iPhone 7, but only on one. Installing often needs several tries. Unless you want to help with testing, wait for the first release.
+> **Work in progress.** This is a first version of the guide, and [some parts](#what-works) don't work or haven't been tested yet. All steps have run on a real iPhone 7, but only on one. The changes of the last days of December 2026 have been tested piece by piece, but **nobody has installed this exact version on a phone yet.** Installing often needs several tries. Unless you want to help with testing, wait for the first release.
 >
 > Installing **erases the phone**. And iOS 6 only starts with help from your Mac: after every restart you have to [boot it](#4-boot) again.
 

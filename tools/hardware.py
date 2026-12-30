@@ -220,6 +220,12 @@ def own_keychain(path):
     with tempfile.TemporaryDirectory() as work:
         sign(path, rights, Path(work))
 
+def drop_retired_roots(path):
+    rights = entitlements(path)
+    path.write_bytes(roots.drop_retired(path.read_bytes()))
+    with tempfile.TemporaryDirectory() as work:
+        sign(path, rights, Path(work))
+
 def sign_in(stage, donor, owners):
     """Two-factor authentication for iOS 6's own sign-ins (tools/signin), with iOS 10's service for it."""
     source, relink = Path(__file__).with_name("signin"), Path(__file__).with_name("ondevice") / "macho64_relink.py"
@@ -426,7 +432,8 @@ def configure(inputs, stock, donor, release, ipsw, cellular=False, chosen=(), pa
     patch_locationd(stage)
     wifid = stage / "usr/sbin/wifid"
     wifid.write_bytes(d10_fixes.patch_wifid(wifid.read_bytes()))
-    print(f"Adding {roots.add(stage)} current root certificates...", flush=True)
+    print(f"Adding {roots.add(stage)} current root certificates and dropping {len(roots.RETIRED)} old ones...", flush=True)
+    drop_retired_roots(stage / "usr/libexec/securityd")
     print("Adding the sign-in with a code...", flush=True)
     sign_in(stage, donor, owners)
     if cellular:

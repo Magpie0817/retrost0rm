@@ -1,4 +1,4 @@
-"""Adds the roots in usr/share/skeuse/cacert.pem and Apple's own current ones to what iOS 6 and iOS 10's service trust."""
+"""The roots that iOS 6 trusts: adds current ones and Apple's own, and drops those that newer systems no longer trust."""
 import ctypes
 import hashlib
 from pathlib import Path
@@ -10,6 +10,18 @@ import struct
 STORE = "private/var/Keychains/TrustStore.sqlite3"
 APPLE = Path(__file__).with_name("apple_roots.pem")
 CERT = re.compile(r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", re.S)
+
+# iOS 6's own list in usr/libexec/securityd: length, address, next root of the same name. Length 0 switches one off.
+# These (number: length) are still valid, but neither Mozilla nor macOS 27 trusts them any more. Eleven have 1024-bit keys.
+BUILT_IN = 0x4A04C
+RETIRED = {9: 1642, 18: 936, 19: 1448, 20: 1002, 21: 1514, 33: 1054, 34: 1053, 35: 1054, 36: 1054, 39: 1460,
+    40: 839, 41: 774, 42: 775, 43: 774, 44: 774, 48: 1091, 49: 1095, 52: 955, 57: 884, 60: 668, 61: 1259, 70: 933,
+    71: 1124, 75: 896, 93: 1524, 94: 881, 103: 1002, 104: 577, 105: 576, 106: 576, 107: 576, 108: 576, 109: 576,
+    119: 1467, 120: 1697, 121: 1217, 122: 1225, 126: 897, 143: 1477, 144: 1473, 145: 953, 150: 1507, 151: 1309,
+    153: 1060, 154: 652, 156: 997, 158: 960, 159: 956, 165: 1430, 166: 904, 178: 1239}
+# Apple's servers still use these: Apple Root CA, AAA Certificate Services (push), DigiCert Global Root CA and
+# DigiCert High Assurance EV Root CA. Most of them are only in this list.
+NEEDED = {24, 47, 53, 54}
 
 # What only Apple may have issued has to end in one of Apple's roots. iOS 10's securityd knows three of them by their
 # SHA-256, and three for tests. Its new list goes into the free space behind the load commands. Everything in
@@ -63,6 +75,17 @@ def add(stage):
         return store.total_changes - before
     finally:
         store.close()
+
+def drop_retired(data):
+    if NEEDED & RETIRED.keys():
+        raise ValueError("a root that Apple's servers still use would be switched off")
+    data = bytearray(data)
+    for number, size in RETIRED.items():
+        entry = BUILT_IN + 12 * number
+        if struct.unpack_from("<I", data, entry)[0] != size:
+            raise ValueError(f"unexpected root {number} in securityd")
+        data[entry:entry + 4] = bytes(4)
+    return bytes(data)
 
 def _adr(register, place, target):
     distance = target - place

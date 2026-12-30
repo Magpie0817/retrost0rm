@@ -10,7 +10,6 @@ import plistlib
 import re
 import select
 import socket
-import ssl
 import subprocess
 import sys
 import tempfile
@@ -32,7 +31,7 @@ PALERA1N = {
                     "a1a798c4b9d9f0c74794f7d8c3bd3a4c01eee1c874b4980096d26e9403293047"),
 }
 FAILED = re.compile(r"Timed out waiting|error code:|Exploit Failed|sep race failed|SEPROM crashed|BPR is set")
-QUIET = 15  # seconds without a word from palera1n until something has to be done, normal are up to 7
+QUIET = 10  # seconds without a word from palera1n until something has to be done, normal are up to 7
 SILENCE = 90  # after so many, the start hangs
 RESTARTS = 3  # palera1n sometimes overlooks a phone that waits in PongoOS, a new one finds it at once
 STARTING = 240  # iOS 15 has to start, and then its new shell makes itself a key. That took 35 seconds
@@ -46,7 +45,11 @@ NO_TICKET = ("The modem isn't activated yet, and without that there are no calls
              "Put in a SIM card that works and wait a few minutes. To go on without it, type skip and press Return.")
 
 class Failed(ValueError):
-    """The jailbreak didn't start. The phone is as it was."""
+    """The jailbreak didn't start. The phone with this ECID is as it was."""
+
+    def __init__(self, message, ecid):
+        super().__init__(message)
+        self.ecid = ecid
 
 def _wrap(text, first="", other=""):
     return textwrap.fill(text, 78, initial_indent=first, subsequent_indent=other)
@@ -74,10 +77,15 @@ def _plist(data):
         return {}
     return data if isinstance(data, dict) else {}
 
-def about(kit):
+def basics(kit):
     """What iOS says about itself, or None if no iPhone here trusts this Mac. Never log it, it identifies the phone."""
     facts = _plist(_ask(kit, "ideviceinfo", "-x"))
-    if "UniqueChipID" not in facts:
+    return facts if "UniqueChipID" in facts else None
+
+def about(kit):
+    """The basics, and what else the jailbreak has to know."""
+    facts = basics(kit)
+    if not facts:
         return None
     facts["FindMy"] = _ask(kit, "ideviceinfo", "-q", "com.apple.fmip", "-k", "IsAssociated").strip() == b"true"
     # PasswordProtected can be false while a phone with a passcode is unlocked.
@@ -214,7 +222,7 @@ def _palera1n(tool, log, patience):
 
     with tempfile.TemporaryDirectory(prefix="retrora1n-") as folder:
         try:
-            device.run_pty(["/usr/bin/env", f"TMPDIR={folder}", tool, "-l", "-v"], folder, on_line=line, abort_if=stuck)
+            device.run_pty([tool, "-l", "-v"], folder, on_line=line, abort_if=stuck, env={**os.environ, "TMPDIR": folder})
         except TimeoutError:
             pass
     if any("Booting Kernel" in text for text in seen):
@@ -231,7 +239,7 @@ def _run(tool, log):
             result = _palera1n(tool, log, QUIET)
     if result == "overlooked":
         _replug(log)
-        result = _palera1n(tool, log, 3 * QUIET)
+        result = _palera1n(tool, log, 4 * QUIET)
     return result == "started"
 
 def start(tool, kit, log, ecid=None, attempts=4):
@@ -247,14 +255,16 @@ def start(tool, kit, log, ecid=None, attempts=4):
                 raise ValueError("this is a different phone than before, nothing on it was changed")
             ecid = found
         log(f"Starting iOS 15 with the jailbreak (attempt {attempt}/{attempts})...")
-        if _run(tool, log):
+        started = _run(tool, log)
+        if started:
             log("iOS 15 is starting, this takes about a minute...")
             if answers(kit, STARTING):
                 return ecid
         if attempt < attempts:
             log("That didn't work, and nothing on the phone was changed.")
-            device.renew_dfu(log)
-    raise Failed(f"the jailbreak didn't work. If the phone stays black, {ramdisk.RESTART}")
+            if not (started and _connected(device._usb_devices(), device.DFU_PID)):  # that would be a new one already
+                device.renew_dfu(log)
+    raise Failed(f"the jailbreak didn't work. If the phone stays black, {ramdisk.RESTART}", ecid)
 
 def read_identity(run, reader):
     """Runs the program from tools/identity/ios15 once on the phone and removes it again."""
@@ -271,24 +281,6 @@ def read_identity(run, reader):
         if result.returncode == 1:  # it ran and said why
             break
     raise ValueError(f"iOS 15 didn't give it ({problem})")
-
-def valid_until(pair):
-    """Checks that key and certificate belong together and returns when the certificate runs out."""
-    def openssl(kind, data, what):
-        result = subprocess.run(["/usr/bin/openssl", kind, "-inform", "DER", "-noout", what],
-                                input=data, capture_output=True)
-        return result.stdout.decode("ascii", "replace").strip() if result.returncode == 0 else ""
-    pair = _plist(pair)
-    if not {"key", "certificate"} <= pair.keys():
-        raise ValueError("damaged")
-    key, certificate = pair["key"], pair["certificate"]
-    modulus = openssl("rsa", key, "-modulus")
-    if not modulus or modulus != openssl("x509", certificate, "-modulus"):
-        raise ValueError("doesn't belong to its certificate")
-    end = ssl.cert_time_to_seconds(openssl("x509", certificate, "-enddate").partition("=")[2])
-    if end < time.time():
-        raise ValueError("its certificate has run out")
-    return time.strftime("%B %Y", time.gmtime(end))
 
 def save(cache, saves, offline=False, log=None):
     log = log or (lambda line: None)
@@ -316,18 +308,18 @@ def save(cache, saves, offline=False, log=None):
             copy, pair = Path(scratch) / "copy", None
             try:  # first of all, because iOS 15 can replace the key at any time
                 found = read_identity(run, reader)
-                state = f"found, valid until {valid_until(found)}"
+                state = f"found, valid until {phone_files.valid_until(found)}"
                 pair = found
             except ValueError as error:
                 state = str(error)
-            log(_wrap(f"device key: {state}", "  ", "    "))
+            log(_wrap(f"{phone_files.KEY}: {state}", "  ", "    "))
             phone_files.fetch(run, copy, log, "/private/var")
             if pair:
                 phone_files.keep_identity(copy, pair)
             gaps = phone_files.keep(copy, target, log)
     for part in gaps:
-        log(_wrap(f"WARNING: {phone_files.NEEDED[part]} won't work on iOS 6 without the {part}. {phone_files.AGAIN}."))
-    if not (target / phone_files.IDENTITY).is_file():
-        log(_wrap("WARNING: push notifications and iMessage can't work on iOS 6 without the device key. "
-                  "Restart the phone, check that it's activated, and save again."))
+        log(phone_files.warning(part))
+    if not pair and phone_files.KEY not in gaps:
+        log(_wrap("WARNING: iOS 15 didn't give the device key this time, so the one from your earlier save stays. If "
+                  f"the phone was erased after that, it's outdated. {phone_files.KEY_AGAIN}."))
     log("\n" + guide.after_saving(saves))

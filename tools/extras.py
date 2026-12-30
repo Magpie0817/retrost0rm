@@ -47,6 +47,10 @@ def titles(names):
     """The extras these packages belong to, for messages."""
     return [extra.title for extra in EXTRAS if set(extra.packages) & set(names)]
 
+def without(chosen, names):
+    """The chosen extras that work without these packages."""
+    return frozenset(extra.key for extra in EXTRAS if extra.key in chosen and not set(extra.packages) & set(names))
+
 class Checklist:
     """What the list looks like and what the keys do, without a terminal."""
 

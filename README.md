@@ -95,7 +95,7 @@ The phone has to run iOS 15 for this step. If it already has iOS 6, [go back to 
 8. The script lists what it found. The *activation certificate*, the *modem ticket* and the *device key* have to say **found**, the other lines are extras.
 9. Copy the folder `inputs/phone` to a safe place, for example a USB stick. Each phone has its own folder in there. Keep it private: whoever has it can pretend to be your iPhone.
 
-If something is missing, the script saves the rest and says so. Start iOS 15, wait a few minutes and save again, that completes it.
+If something is missing, the script saves the rest and says what to do. Save again then, that completes it.
 
 Installing puts the files back by itself, every time, but only on the phone they came from. If there are none for your phone, the script asks before it erases anything.
 
@@ -111,7 +111,7 @@ If you have the firmware files already, put them into the folder `inputs/ipsw` i
 - `iPhone5,1_6.1.4_10B350_Restore.ipsw`
 - `iPhone_7_10.2.1_14D27_Restore.ipsw`
 
-To build again with other answers, delete the file in the `out` folder first.
+To build again with other answers, press **1** again. The old file stays until the new one is finished.
 
 ## 3. Install
 Press **2** and type `ERASE` to confirm.
@@ -166,14 +166,14 @@ iOS 6 is older than Apple's two-factor authentication. It has no field for the s
    ```
 4. Sign in right away, because a code doesn't last long.
 
-This goes for everything that asks for your Apple ID, such as iCloud, Messages, FaceTime, the App Store and Game Center. Expect a new code for each of them. If it doesn't work during the iOS 6 setup, skip the Apple ID there and sign in later in the Settings app.
+This goes for everything that asks for your Apple ID, such as iCloud, Messages, FaceTime, the App Store and Game Center. Not all of them have been tried on this phone yet. Expect a new code for each one. If it doesn't work during the iOS 6 setup, skip the Apple ID there and sign in later in the Settings app.
 
 **No code?** Get one by hand. On an iPhone with a newer iOS, go to **Settings > your name > Sign-In & Security > Two-Factor Authentication > Get Verification Code**. On a Mac, it's the same path in System Settings.
 
 **iCloud Mail** is different, because you add it by hand as a mail account. Use an [app-specific password](https://support.apple.com/102654) for it, without a code.
 
 ## iCloud
-Sign in under **Settings > iCloud**, with the code as described [above](#signing-in-with-your-apple-id). Not every service has been tried on this phone yet.
+Sign in under **Settings > iCloud**, with the code as described [above](#signing-in-with-your-apple-id).
 
 | Service | On iOS 6 |
 |---|---|
@@ -210,7 +210,7 @@ To connect another iPhone or to remove it, double-click **reminders.command** ag
 - **The screen is black, but the script keeps waiting for DFU mode:** the Mac's USB connection can get stuck. Unplug the cable at the Mac and plug it back in. The phone stays in DFU mode, and the script finds it right away.
 - **The phone doesn't enter DFU mode:** use another cable or another port, and connect it directly instead of through a hub or display. Timing matters, so just try again.
 - **It hangs while installing or booting:** a part of the process fails often on this chip. The script notices it and asks for DFU mode again. Several tries are normal.
-- **It stops at "Checkmate!" while you save:** if nothing moves for 15 seconds, unplug the cable at the Mac and plug it back in, once. The script tells you when. This happens mostly with USB-C on newer Macs.
+- **It stops at "Checkmate!" while you save:** if nothing moves for 10 seconds, unplug the cable at the Mac and plug it back in, once. The script tells you when. This happens mostly with USB-C on newer Macs.
 - **The iPhone shows "pongoOS>":** it just waits for the Mac. Leave the phone and the cable alone. If palera1n doesn't see the phone, the script starts it again by itself.
 - **The jailbreak doesn't work:** enter DFU mode again when the script asks for it, it tries four times. Keep a MacBook open and unlocked. Another cable (USB-A is best), another port or restarting the Mac can help. After the fourth try, the script offers to save the activation certificate and the modem ticket without it.
 - **The activation certificate or the modem ticket is missing when you save:** the phone wasn't fully activated, or it has a passcode. Start iOS 15, check that the SIM works, wait a few minutes and save again.

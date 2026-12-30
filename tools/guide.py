@@ -68,7 +68,8 @@ def text():
               "The files are in the folder inputs/phone afterwards.\n" + KEEP),
         _part("1) Build and verify the IPSW",
               "Puts iOS 6 together on this Mac, the iPhone isn't needed for it. The\n"
-              "script asks which extras you want, and whether you want cellular."),
+              "script asks which extras you want, and whether you want cellular. To\n"
+              "change that later, take this option again, and install again."),
         _part("2) Install",
               "Erases the iPhone and installs iOS 6. You have to type ERASE first. The\n"
               "script asks for DFU mode twice: to install, and to put your files back."),
@@ -91,7 +92,7 @@ def text():
         _part("When it stops",
               "Several tries are normal on the iPhone 7, and a failed start loses nothing.\n"
               "The script notices most problems and asks for DFU mode again.",
-              f"- \"Checkmate!\" and nothing moves for 15 seconds:\n  {REPLUG}, once.\n"
+              f"- \"Checkmate!\" and nothing moves for 10 seconds:\n  {REPLUG}, once.\n"
               "- The iPhone shows \"pongoOS>\": it just waits for the Mac. Leave the\n"
               "  phone and the cable alone, the script goes on by itself.\n"
               "- The iPhone stays at \"Booting\" for more than a minute:\n"

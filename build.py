@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -29,6 +30,7 @@ import tweaks
 
 STOCK_HASH = "b1f0a0b7f96ec5639db532409bbd481a6afff32b23d6c2c9de818ced99debbb4"
 DEFAULT_OUTPUT = Path("out/D10-unsigned.ipsw")
+ENDINGS = (signal.SIGHUP, signal.SIGTERM)
 
 @contextmanager
 def mounted(dmg, *, owners):
@@ -56,13 +58,13 @@ def volumes(inputs, stock, donor, output, release, ipsw, cellular, chosen, packa
             "--out", output,
         ], check=True)
 
-def build(cache, offline, output, cellular=False, chosen=frozenset(extras.KEYS)):
+def build(cache, offline, output, cellular=False, chosen=frozenset(extras.KEYS), replace=False):
     if sys.platform != "darwin" or sys.version_info < (3, 10):
         raise ValueError("macOS with Python 3.10+ required")
     for tool in ("xcrun", "codesign", "hdiutil"):
         if not shutil.which(tool):
             raise ValueError(f"missing tool: {tool}")
-    if output.exists() or output.is_symlink():
+    if not replace and (output.exists() or output.is_symlink()):
         raise FileExistsError(f"already exists: {output}")
     if output.is_relative_to(cache.resolve()):
         raise ValueError("output path cannot be inside cache dir")
@@ -87,19 +89,31 @@ def build(cache, offline, output, cellular=False, chosen=frozenset(extras.KEYS))
         print("Patching D10 kernelcache...", flush=True)
         patched = kernel.build(ipsw)
         candidate = work / "unsigned.ipsw"
-        firmware.package(ipsw, member, system, patched, candidate)
+        notes = {"Cellular": cellular, "Extras": extras.text(extras.without(chosen, tweaks.skipped)), "DeviceKey": True}
+        firmware.package(ipsw, member, system, patched, candidate, notes)
         with candidate.open("rb") as src:
             checksum = firmware.digest(src).hex()
-        os.link(candidate, output)
+        if replace:
+            os.replace(candidate, output)
+        else:
+            os.link(candidate, output)
         print(f"Built {output}\nSHA-256: {checksum}")
         if tweaks.skipped:
             missing = extras.titles(tweaks.skipped) or tweaks.skipped
             print(f"WARNING: this build is without {', '.join(missing)}. The reason is further up.")
 
+def about(archive):
+    notes = firmware.contents(archive)
+    if not notes:
+        return ("Built by an older version of this script, which doesn't take over the device\n"
+                "key: push notifications and iMessage can't work. Build it again (option 1).")
+    return f"Cellular: {'yes' if notes['Cellular'] else 'no'}. Extra apps and features: {notes['Extras']}."
+
 def check(path):
     kind = firmware.check_archive(path)
     if kind == "patched":
         print("D10AP/D101AP / 14D27 — IPSW OK (patched kernel + rootfs).")
+        print(about(path))
     else:
         print("D10AP/D101AP / 14D27 — stock unpatched kernel (cannot install/boot).")
     return kind
@@ -115,7 +129,9 @@ def save(cache, saves, offline=False, without_key=False, log=print):
         try:
             jailbreak.save(cache, saves, offline, log)
             return
-        except jailbreak.Failed:
+        except jailbreak.Failed as failed:
+            if failed.ecid and phone_files.missing(phone_files.folder(saves, failed.ecid)).keys() <= {phone_files.KEY}:
+                raise
             log("\nThe jailbreak didn't work. The activation certificate and the modem ticket can\n"
                 "also be saved without it, but not the device key.")
             if ask("Save the other two now? [y/N]: ").lower() not in ("y", "yes"):
@@ -127,26 +143,27 @@ def confirm_erase(archive):
     print()
     print("WARNING: ERASES ALL DATA on the connected iPhone 7 (iPhone9,1 / iPhone9,3).")
     print(f"IPSW: {archive}")
+    print(about(archive))
     if ask("Type ERASE to continue (Enter cancels): ") != "ERASE":
         raise ValueError("cancelled")
 
-def file_chooser(saves, log):
-    """Gives a function that loads the saved files of the phone in DFU mode.
+def file_chooser(archive, saves, log):
+    """Gives a function that loads the saved files of the phone in DFU mode, as far as this build can use them.
 
     It asks before going on without them, and then only accepts this one phone."""
-    chosen = {}
+    chosen, takes_key = {}, firmware.contents(archive).get("DeviceKey")
 
     def choose(ecid):
         if not chosen:
             files, gaps = phone_files.load(saves, ecid)
-            if not any(path == phone_files.IDENTITY_TARGET for path, *_ in files):
-                log("This phone's device key isn't saved. Push notifications and iMessage can't work without it,\n"
-                    "and only stock iOS 15 has it.")
+            if not takes_key:
+                files = [file for file in files if file[0] != phone_files.IDENTITY_TARGET]
             if gaps:
                 log(f"\nThis phone's files in {saves}:")
-                for part, use in phone_files.NEEDED.items():
-                    log(f"  {part}: " + (f"{gaps[part]}, {use} won't work without it" if part in gaps else "found"))
-                log("Only stock iOS 15 has them, see the README.")
+                for part in phone_files.NEEDED:
+                    log(f"  {part}: {gaps.get(part, 'found')}")
+                log(f"These won't work on iOS 6 then: {', '.join(phone_files.NEEDED[part] for part in gaps)}.\n"
+                    "Only stock iOS 15 has the files, see the README.")
                 if ask("Continue without? [y/N]: ").lower() not in ("y", "yes"):
                     raise ValueError("cancelled, nothing on the phone was changed. "
                                      "To restart it, hold Power + Volume Down for about 10 seconds")
@@ -168,7 +185,7 @@ def install(cache, archive, saves, offline=False, log=print):
     confirm_erase(archive)
     sources.ensure_runtime(cache, offline)
     ramdisk.prepare_kit(cache, offline, log)
-    choose = file_chooser(saves, log)
+    choose = file_chooser(archive, saves, log)
     files = device.restore(cache, archive, log=log, offline=offline, check=choose)
     try:
         ramdisk.rebuild_var(cache, archive, choose, offline=offline, log=log)
@@ -184,7 +201,7 @@ def fix_var(cache, archive, saves, offline=False, log=print):
     if not archive.is_file():
         raise FileNotFoundError(f"IPSW not found: {archive}")
     confirm_erase(archive)
-    ramdisk.rebuild_var(cache, archive, file_chooser(saves, log), offline=offline, log=log)
+    ramdisk.rebuild_var(cache, archive, file_chooser(archive, saves, log), offline=offline, log=log)
     log("Done. Enter DFU and run boot.")
 
 def boot(cache, offline=False, log=print):
@@ -192,7 +209,16 @@ def boot(cache, offline=False, log=print):
     return device.boot(cache, log=log, offline=offline)
 
 def cellular(cache, offline=False, log=print):
-    if cellular_switch.switch(cache, ask, offline, log):
+    # Everything that a start needs, before the phone is shut down for it.
+    sources.ensure_runtime(cache, offline)
+    turdus = device.prepare_turdus(cache, offline)
+
+    def can_start(ecid):
+        try:
+            return bool(device.find_boot_files(turdus, ecid))
+        except ValueError:
+            return False
+    if cellular_switch.switch(cache, ask, can_start, offline, log):
         boot(cache, offline, log)
 
 def fetch(cache, offline=False, chosen=frozenset(extras.KEYS)):
@@ -224,6 +250,7 @@ def main(argv=None):
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--out", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--cellular", action="store_true", help="build with experimental cellular support")
+    parser.add_argument("--replace", action="store_true", help="build again and replace the old file at the end")
     parser.add_argument("--without-key", action="store_true",
                         help="save without the jailbreak, the device key can't be saved then")
     parser.add_argument("--extras", type=extra_keys, metavar="LIST",
@@ -233,6 +260,8 @@ def main(argv=None):
         parser.error("boot does not take an archive path")
     if args.cellular and args.action != "build":
         parser.error("--cellular is only for build")
+    if args.replace and args.action != "build":
+        parser.error("--replace is only for build")
     if args.without_key and args.action != "save":
         parser.error("--without-key is only for save")
     if args.extras is not None and args.action not in ("fetch", "build"):
@@ -255,7 +284,7 @@ def main(argv=None):
     elif args.action == "fetch":
         fetch(cache, args.offline, chosen)
     elif args.action == "build":
-        build(cache, args.offline, args.out.absolute(), args.cellular, chosen)
+        build(cache, args.offline, args.out.absolute(), args.cellular, chosen, args.replace)
     elif args.action == "install":
         install(cache, archive.absolute(), saves, args.offline)
     elif args.action == "fix-var":
@@ -267,7 +296,20 @@ def main(argv=None):
     else:
         boot(cache, args.offline)
 
+def end(*_):
+    """Someone closed the Terminal window. Ends like after Ctrl-C, so that no program stays behind and no copy of the
+    phone's files. There is nobody left to print to."""
+    for number in ENDINGS:
+        signal.signal(number, signal.SIG_IGN)
+    nowhere = os.open(os.devnull, os.O_WRONLY)
+    for stream in (1, 2):
+        os.dup2(nowhere, stream)
+    raise KeyboardInterrupt
+
 if __name__ == "__main__":
+    for ending in ENDINGS:
+        if signal.getsignal(ending) != signal.SIG_IGN:  # nohup does that, to go on without the window
+            signal.signal(ending, end)
     try:
         main()
     except (OSError, ValueError, RuntimeError, ImportError, tarfile.TarError,

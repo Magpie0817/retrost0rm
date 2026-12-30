@@ -329,7 +329,8 @@ def _ssh(sshpass, command, timeout=120, stdin=subprocess.DEVNULL, port=SSH_PORT)
     except subprocess.TimeoutExpired:
         raise ValueError("the phone stopped answering") from None
     if not 0 <= result.returncode < 255:
-        raise ValueError("no connection to the phone: " + result.stderr.decode("utf-8", "replace").strip())
+        reason = result.stderr.decode("utf-8", "replace").strip()
+        raise ValueError(f"no connection to the phone, check the cable ({reason})")
     return result
 
 def _text(result):
@@ -499,7 +500,7 @@ def save(cache, saves, offline=False, log=None):
     log(device.dfu_instructions())
     ecid = device.wait_for_dfu(log)["ecid"]
     target = phone_files.folder(saves, ecid)
-    if target.exists() and not phone_files.missing(target):
+    if target.exists() and phone_files.missing(target).keys() <= {phone_files.KEY}:
         raise FileExistsError(f"this phone is already saved in {saves}, nothing was changed. To leave DFU mode, {RESTART}")
     saves.mkdir(parents=True, exist_ok=True)
     run = None
@@ -521,8 +522,9 @@ def save(cache, saves, offline=False, log=None):
     finally:
         if not run:
             log(f"Nothing on the phone was changed. To restart it, {RESTART}.")
+    gaps.pop(phone_files.KEY, None)  # said at the beginning
     for part in gaps:
-        log(f"WARNING: {phone_files.NEEDED[part]} won't work on iOS 6 without the {part}. {phone_files.AGAIN}.")
+        log(phone_files.warning(part))
     if not gaps:
         log("Done. The phone goes back to iOS 15, installing puts the files back.")
 

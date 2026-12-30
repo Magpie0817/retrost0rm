@@ -2,8 +2,11 @@ import io
 from pathlib import Path
 import plistlib
 import shutil
+import ssl
+import subprocess
 import tarfile
 import tempfile
+import textwrap
 import time
 
 # iOS only has these after a real activation, and they only work on the phone they came from.
@@ -22,13 +25,15 @@ PARTS = {
 # The phone's own device certificate and key, for push notifications and iMessage. iOS 15 keeps them in its keychain,
 # so they aren't among the parts above, and only jailbreak.py gets them. tools/identity moves the file into iOS 6's
 # keychain at the first start.
+KEY = "device key"
 IDENTITY = "identity.plist"
 IDENTITY_TARGET = "root/Library/Skeuse/identity.plist"
 # What iOS 6 can't do without them.
-NEEDED = {"activation certificate": "Siri", "modem ticket": "cellular"}
+NEEDED = {"activation certificate": "Siri", "modem ticket": "cellular", KEY: "push notifications and iMessage"}
 NOT_FOUND = 44
 AGAIN = ("Start iOS 15, make sure it has no passcode and the SIM card works, "
          "and wait a few minutes before you save again")
+KEY_AGAIN = "Restart the phone, check that it's activated, and save again"
 
 # Same steps as the kit's mount_filesystems, but the system and data volumes are opened read-only.
 OPEN = """
@@ -59,22 +64,53 @@ def ticket(save):
     try:
         return plistlib.loads(data).get("kPostponementTicket")
     except Exception:  # which one depends on the damage
-        raise ValueError("damaged modem ticket") from None
+        raise ValueError("damaged") from None
 
 def certificate(save):
     path = save / CERTIFICATE
     return path.read_bytes() if path.is_file() else None
 
+def valid_until(pair):
+    """Checks that the device key and its certificate belong together and returns when the certificate runs out."""
+    def openssl(kind, data, what):
+        result = subprocess.run(["/usr/bin/openssl", kind, "-inform", "DER", "-noout", what],
+                                input=data, capture_output=True)
+        return result.stdout.decode("ascii", "replace").strip() if result.returncode == 0 else ""
+    try:
+        pair = plistlib.loads(pair)
+        key, certificate = pair["key"], pair["certificate"]
+    except Exception:  # which one depends on the damage
+        raise ValueError("damaged") from None
+    modulus = openssl("rsa", key, "-modulus")
+    if not modulus or modulus != openssl("x509", certificate, "-modulus"):
+        raise ValueError("doesn't belong to its certificate")
+    end = ssl.cert_time_to_seconds(openssl("x509", certificate, "-enddate").partition("=")[2])
+    if end < time.time():
+        raise ValueError("its certificate has run out")
+    return time.strftime("%B %Y", time.gmtime(end))
+
+def identity(save):
+    path = save / IDENTITY
+    if not path.is_file():
+        return None
+    pair = path.read_bytes()
+    valid_until(pair)
+    return pair
+
 def missing(save):
     """The needed parts that are not in this save, and why."""
     gaps = {}
-    for part, read in (("activation certificate", certificate), ("modem ticket", ticket)):
+    for part, read in (("activation certificate", certificate), ("modem ticket", ticket), (KEY, identity)):
         try:
             if not read(save):
                 gaps[part] = "not found"
-        except ValueError:
-            gaps[part] = "damaged"
+        except ValueError as error:
+            gaps[part] = str(error)
     return gaps
+
+def warning(part):
+    return textwrap.fill(f"WARNING: {NEEDED[part]} won't work on iOS 6 without the {part}. "
+                         f"{KEY_AGAIN if part == KEY else AGAIN}.", 78)
 
 def unpack(data, target):
     count = 0
@@ -121,16 +157,15 @@ def keep(copy, target, log):
     """Move a new copy to its final place and return what it lacks. An earlier save fills the gaps and is never lost."""
     gaps = missing(copy)
     if gaps.keys() == NEEDED.keys():
-        raise ValueError(f"could not get the {' and the '.join(gaps)}, nothing was saved. {AGAIN}")
+        raise ValueError(f"could not get any of the files that iOS 6 needs, nothing was saved. {AGAIN}")
     if target.exists():
-        for part in gaps.keys() - missing(target).keys():
-            path = copy / PARTS[part]
-            path.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy(target / PARTS[part], path)
-            log(f"  {part}: taken from this phone's earlier save")
-        if (target / IDENTITY).is_file() and not (copy / IDENTITY).is_file():
-            keep_identity(copy, (target / IDENTITY).read_bytes())
-            log("  device key: taken from this phone's earlier save")
+        earlier = missing(target)
+        for part in gaps:
+            if part not in earlier:
+                path = {**PARTS, KEY: IDENTITY}[part]
+                (copy / path).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy(target / path, copy / path)
+                log(f"  {part}: taken from this phone's earlier save")
         target.rename(target.with_name(target.name + time.strftime("-until-%Y%m%d-%H%M%S")))
     copy.rename(target)
     return missing(target)
@@ -144,8 +179,8 @@ def load(saves, ecid):
     if "modem ticket" not in gaps:
         settings = {"kPostponementTicket": ticket(save), "kPostponementTicketLock": False}
         files.append((TICKET, 25, 0o600, plistlib.dumps(settings, fmt=plistlib.FMT_BINARY)))
-    if (save / IDENTITY).is_file():
-        files.append((IDENTITY_TARGET, 0, 0o600, (save / IDENTITY).read_bytes()))
+    if KEY not in gaps:
+        files.append((IDENTITY_TARGET, 0, 0o600, identity(save)))
     return files, gaps
 
 def put_back(run, files):

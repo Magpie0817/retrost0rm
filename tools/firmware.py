@@ -130,8 +130,14 @@ D10 = Firmware(
     "e42a25209a78423437db3dca564c3e233e96ace2456958e4906d1d4a3bff4a46",
     "14D27", ("d10ap", "d101ap"))
 D10_PRODUCTS = ("iPhone9,1", "iPhone9,3")
+CONTENTS = "retrora1n.plist"
 
-def package(stock, member, image, kernel, output):
+def contents(path):
+    """What build.py noted about its build in there. Nothing if the build is older than these notes."""
+    with ZipFile(path) as archive:
+        return plistlib.loads(archive.read(CONTENTS)) if CONTENTS in archive.namelist() else {}
+
+def package(stock, member, image, kernel, output, notes):
     kernel = bytes(kernel)
     if hashlib.sha256(kernel).hexdigest() != PATCHED_KERNEL:
         raise ValueError("patched kernel SHA-256 mismatch")
@@ -157,6 +163,7 @@ def package(stock, member, image, kernel, output):
         manifest["BuildIdentities"] = identities
         manifest["SupportedProductTypes"] = list(D10_PRODUCTS)
         dest.writestr("BuildManifest.plist", plistlib.dumps(manifest))
+        dest.writestr(CONTENTS, plistlib.dumps(notes))
         for name in source.namelist():
             if name in {"BuildManifest.plist", member, PATCHED_KERNEL_NAME} or name == "._" + member or name.endswith("/"):
                 continue

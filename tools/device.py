@@ -294,12 +294,12 @@ def dfu_instructions(title="Enter DFU mode on iPhone 7:"):
             "  1. Hold Power + Volume Down for 8s\n"
             "  2. Release Power, keep holding Volume Down ~5s (black screen)")
 
-def run_pty(command, cwd, timeout=300, watch=None, on_line=None, abort_if=None):
+def run_pty(command, cwd, timeout=300, watch=None, on_line=None, abort_if=None, env=None):
     master, slave = pty.openpty()
     try:
         process = subprocess.Popen(
             [str(p) for p in command], cwd=str(cwd), stdin=slave,
-            stdout=slave, stderr=slave, start_new_session=True, close_fds=True,
+            stdout=slave, stderr=slave, start_new_session=True, close_fds=True, env=env,
         )
     except BaseException:
         os.close(master)

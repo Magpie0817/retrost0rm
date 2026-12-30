@@ -69,6 +69,24 @@ ask_options() {
     esac
 }
 
+# Asks what should be in it and builds $OUT. Arguments go to build.py.
+build_ipsw() {
+    ask_options || return 1
+    echo "Building IPSW (first run downloads firmware and tools)..."
+    python3 -B build.py build --out "$OUT" $OPTIONS "$@"
+    last=$?
+}
+
+verify_ipsw() {
+    python3 -B build.py check "$OUT"
+    last=$?
+    if [ "$last" -eq 0 ]; then
+        echo "OK: $PWD/$OUT"
+    else
+        echo "Verify failed." >&2
+    fi
+}
+
 while true; do
     echo
     echo "retrora1n installer"
@@ -90,22 +108,20 @@ while true; do
         select_archive || continue
         if [ -e "$OUT" ] || [ -L "$OUT" ]; then
             echo "IPSW exists, verifying..."
-            python3 -B build.py check "$OUT"
-            last=$?
-        else
-            ask_options || continue
-            echo "Building IPSW (first run downloads firmware and tools)..."
-            python3 -B build.py build $OPTIONS
-            last=$?
-            if [ "$last" -eq 0 ]; then
-                python3 -B build.py check "$OUT"
-                last=$?
-            fi
+            verify_ipsw
+            echo
+            read -r -p "Build it again, for example with other extras? [y/N]: " again || continue
+            case "$again" in
+              [yY]*) ;;
+              *) continue ;;
+            esac
+            echo "The old file stays until the new one is finished."
         fi
+        build_ipsw --replace || continue
         if [ "$last" -eq 0 ]; then
-            echo "OK: $PWD/$OUT"
+            verify_ipsw
         else
-            echo "Build/verify failed." >&2
+            echo "Build failed." >&2
         fi
         pause
         ;;
@@ -113,9 +129,7 @@ while true; do
         select_archive || continue
         if [ "$OUT" = "$DEFAULT_OUT" ] && [ ! -e "$OUT" ] && [ ! -L "$OUT" ]; then
             echo "No IPSW yet, building first..."
-            ask_options || continue
-            python3 -B build.py build $OPTIONS
-            last=$?
+            build_ipsw || continue
             if [ "$last" -ne 0 ]; then
                 echo "Build failed." >&2
                 pause

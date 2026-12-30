@@ -5,11 +5,12 @@ import tempfile
 import time
 
 try:
-    from . import jailbreak, phone_files, ramdisk
+    from . import device, jailbreak, phone_files, ramdisk
 except ImportError:
-    import jailbreak, phone_files, ramdisk
+    import device, jailbreak, phone_files, ramdisk
 
 SSH = 22
+WRONG_PASSWORD = 5  # what sshpass returns then
 SWITCH = "/usr/libexec/skeuse-cellular"
 PREFERENCES = "/private/var/mobile/Library/Preferences"
 SETTINGS = "com.skeuse.enhancements"  # of the page Cellular Data Network in Settings, see cellular.py
@@ -20,14 +21,17 @@ CHOICES = (
     ("Everything off", ("disable",)),
 )
 
-def _settings(run, name):
+def _read(run, path):
     """A settings file from the phone, an empty one if there is none yet."""
-    result = run(f"cd {PREFERENCES} && {{ [ -e {name}.plist ] || exit {phone_files.NOT_FOUND}; }} && cat {name}.plist")
+    result = run(f"if [ -e {path} ]; then cat {path}; else exit {phone_files.NOT_FOUND}; fi")
     if result.returncode == phone_files.NOT_FOUND:
         return {}
-    settings = jailbreak._plist(result.stdout)
-    if result.returncode or not settings:
-        raise ValueError(f"could not read the iPhone's settings {name}")
+    try:
+        settings = plistlib.loads(result.stdout)
+    except Exception:  # which one depends on the damage
+        settings = None
+    if result.returncode or not isinstance(settings, dict):
+        raise ValueError(f"could not read {path.rpartition('/')[2]} on the iPhone")
     return settings
 
 def _switch(run, action):
@@ -38,57 +42,85 @@ def _switch(run, action):
         raise ValueError(f"the iPhone could not switch cellular ({ramdisk.IDENTIFIER.sub('<id>', reason)})")
     return said == "enabled"
 
-def _missing(run):
-    """What has to be done first, in words for the phone's owner."""
+def _missing(kit, run):
+    """What has to be done first, in words for the phone's owner. Also returns what iOS says about itself."""
+    if len(device._normal_iphones(device._usb_devices())) > 1:
+        return "Unplug all other iPhones, iPads and iPods.", None
+    facts = jailbreak.basics(kit)
+    if not facts:
+        return "Connect the iPhone to this Mac and unlock it. It has to run iOS 6 (option 3).", None
+    if facts.get("ProductType") not in device.BOARDS.values() or not str(facts.get("ProductVersion")).startswith("6."):
+        return "This is not an iPhone 7 with iOS 6. Unplug it and connect the right one.", None
     try:
-        if run("id -u", timeout=20).stdout.strip() != b"0":
-            return "Connect the iPhone to this Mac. iOS 6 has to be running (option 3)."
+        answer = run("id -u", timeout=20)
     except ValueError:
-        return "Connect the iPhone to this Mac. iOS 6 has to be running (option 3)."
-    if not _settings(run, "com.apple.purplebuddy").get("SetupDone"):
-        return "Finish the setup on the iPhone first."
-    return None
+        return "Wait until iOS 6 has started.", None
+    if answer.returncode == WRONG_PASSWORD:
+        return "The password for root on the iPhone isn't alpine anymore. Change it back.", None
+    if not _read(run, f"{PREFERENCES}/com.apple.purplebuddy.plist").get("SetupDone"):
+        return "Finish the setup on the iPhone first.", None
+    return None, facts
 
-def _wait_until_ready(run, log):
+def _wait_until_ready(kit, run, log):
     told = None
-    while step := _missing(run):
+    while True:
+        step, facts = _missing(kit, run)
+        if not step:
+            return facts
         if step != told:
             log(f"\n{step}\nThe script goes on by itself then.")
             told = step
         time.sleep(3)
 
-def _ask_apn(run, ask, log):
-    settings = _settings(run, SETTINGS)
-    now = settings.get("apn")
+def _ask_apn(ask, log, now):
+    """Returns the new APN, or None if nothing should change."""
     log("\nSome carriers, mostly resellers, need their own APN for mobile data. It's on\n"
         "their website. Without one, iOS uses what Apple knows about the carrier.")
     while True:
         answer = ask(f"APN (Return {f'keeps {now}, - removes it' if now else 'for none'}): ")
-        if not answer or answer == "-" and not now:
-            return
-        if answer == "-" or APN.fullmatch(answer):
-            break
+        if not answer:
+            return None
+        if answer == "-":
+            return "" if now else None
+        if APN.fullmatch(answer):
+            return answer
         log("An APN only has letters, digits, dots and hyphens.")
-    settings["apn"] = "" if answer == "-" else answer
+
+def _save_apn(run, settings, apn):
+    settings = {**settings, "apn": apn}
     path = f"{PREFERENCES}/{SETTINGS}.plist"
     with tempfile.TemporaryFile() as stream:
         stream.write(plistlib.dumps(settings, fmt=plistlib.FMT_BINARY))
         stream.seek(0)
         result = run(f"umask 077 && cat > {path}.new && chown 501:501 {path}.new && mv {path}.new {path}", stdin=stream)
-    if result.returncode or _settings(run, SETTINGS) != settings:
-        raise ValueError("the APN could not be saved on the iPhone")
+    if result.returncode or _read(run, path) != settings:
+        raise ValueError("the APN could not be saved on the iPhone, nothing was switched")
 
-def switch(cache, ask, offline=False, log=print):
-    """Asks what to turn on or off and does it. Returns whether the iPhone was shut down to be started again."""
+def _shut_down(run, log):
+    try:
+        run("sync; /sbin/halt", timeout=30)
+    except (ValueError, OSError):
+        pass  # the connection ends together with iOS
+    for _ in range(30):
+        if not device._normal_iphones(device._usb_devices()):
+            return
+        time.sleep(1)
+    log("The iPhone is still on. Turn it off with the slider.")
+
+def switch(cache, ask, can_start, offline=False, log=print):
+    """Asks what to turn on or off and does it. Returns whether the iPhone was shut down to be started again.
+
+    can_start says for a phone's ECID whether this folder is able to start it."""
     kit = ramdisk.prepare_kit(cache, offline=offline, log=log)
     with jailbreak.shell(kit, SSH) as run:
-        _wait_until_ready(run, log)
+        facts = _wait_until_ready(kit, run, log)
         if run(f"[ -x {SWITCH} ]").returncode:
-            raise ValueError("this iOS 6 was built without cellular. Build it again with cellular and install it "
-                             "(options 1 and 2). That erases the iPhone")
+            raise ValueError("this iOS 6 was built without cellular. Build it again with cellular (option 1) and "
+                             "install it (option 2). That erases the iPhone")
         before = [_switch(run, state) for state in ("status", "data-status")]
+        settings = _read(run, f"{PREFERENCES}/{SETTINGS}.plist")
         log(f"\nCellular is {'on' if before[0] else 'off'}, mobile data is {'on' if before[1] else 'off'}.")
-        if run(f"[ -s /private/var/{phone_files.TICKET} ]").returncode:
+        if not _read(run, f"/private/var/{phone_files.TICKET}").get("kPostponementTicket"):
             log("WARNING: this iPhone has no modem ticket, and without it there is no network.\n"
                 "Only iOS 15 has it: save this phone's files (option 4) and install again.")
         log("")
@@ -98,12 +130,18 @@ def switch(cache, ask, offline=False, log=print):
         if answer not in map(str, range(1, len(CHOICES) + 1)):
             log("Nothing was changed.")
             return False
+        apn = _ask_apn(ask, log, settings.get("apn")) if answer == "1" else None
+        if apn is not None:
+            _save_apn(run, settings, apn)
         for action in CHOICES[int(answer) - 1][1]:
             _switch(run, action)
-        if answer == "1":
-            _ask_apn(run, ask, log)
         log("\nDone. It counts from the next start of the iPhone.")
+        if not can_start(facts["UniqueChipID"]):
+            log("This folder doesn't have the files that start your iPhone. Use the project\n"
+                "folder that you installed iOS 6 with, or move its folder inputs in here.")
+            return False
         if ask("Shut it down and start it again now? You need DFU mode for that. [y/N]: ").lower() not in ("y", "yes"):
             return False
-        run("sync; /sbin/halt", timeout=30)
+        log("Shutting down...")
+        _shut_down(run, log)
     return True

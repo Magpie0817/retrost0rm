@@ -113,6 +113,8 @@ def profiles(stage, donor, cellular):
     board = stage / "System/Library/CoreServices/SpringBoard.app"
     config = plistlib.loads((board / "N41AP.plist").read_bytes())
     capabilities = config["capabilities"]
+    # With HDR on, the Camera app waits for a second photo that never comes. So it doesn't offer HDR.
+    capabilities.pop("hdr-image-capture", None)
     if cellular:
         capabilities["marketing-name"] = "iPhone 7"
     else:

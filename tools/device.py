@@ -257,13 +257,12 @@ def dfu_ecids():
     return {int(ecid, 16) for d in _usb_devices() if d.get("idVendor") == DFU_VID
             for ecid in re.findall(r"\bECID:([0-9A-Fa-f]+)\b", str(d.get("USB Serial Number", "")))}
 
-def wait_for_dfu(log=None, poll=1.0, timeout=None, hint=45):
-    deadline = None if timeout is None else time.monotonic() + timeout
+def wait_for_dfu(log=None, poll=1.0, hint=45):
     hint_at = time.monotonic() + hint
     announced = False
     hinted = False
     noted_rec = False
-    while deadline is None or time.monotonic() < deadline:
+    while True:
         devices = _usb_devices()
         info = dfu_info(devices)
         if info:
@@ -281,7 +280,6 @@ def wait_for_dfu(log=None, poll=1.0, timeout=None, hint=45):
             log("Device is in Recovery mode — enter DFU.")
             noted_rec = True
         time.sleep(poll)
-    raise ValueError("timed out waiting for DFU")
 
 def renew_dfu(log):
     """Asks for DFU mode again. After a failed try the old one is no use, so this waits until it has ended."""
@@ -566,7 +564,7 @@ def boot(cache, log=None, offline=False, attempts=5):
         pongo, hung = _write_pongo(tmpdir, turdus / "bin" / "turdusra1n"), 0
         original_ecid = None
         for attempt in range(1, attempts + 1):
-            info = wait_for_dfu(log, timeout=120)
+            info = wait_for_dfu(log)
             if original_ecid is None:
                 original_ecid = info["ecid"]
             elif info["ecid"] != original_ecid:

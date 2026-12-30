@@ -95,9 +95,9 @@ The phone has to run iOS 15 for this step. If it already has iOS 6, [go back to 
 8. The script lists what it found. The *activation certificate*, the *modem ticket* and the *device key* have to say **found**, the other lines are extras.
 9. Copy the folder `inputs/phone` to a safe place, for example a USB stick. Each phone has its own folder in there. Keep it private: whoever has it can pretend to be your iPhone.
 
-If something is missing, the script saves the rest and says what to do. Save again then, that completes it.
+If something is missing, the script saves the rest and says what to do. Save again then, that completes it. Do it before you install, because installing erases iOS 15.
 
-Installing puts the files back by itself, every time, but only on the phone they came from. If there are none for your phone, the script asks before it erases anything.
+Installing puts the files back by itself, every time, but only on the phone they came from. If there are none for your phone, the script asks before it erases anything. If you ever set up iOS 15 again, save again before you install: the device key is a new one then.
 
 **Why a jailbreak?** iOS 15 keeps the device key where only the running system can read it. So the script starts iOS 15 with [palera1n](https://github.com/palera1n/palera1n), in the mode that only lives in memory: Apple's system isn't changed, your data stays, and the next restart ends the jailbreak. If an app called palera1n shows up on the phone, leave it alone. The script downloads the official version 2.4 and checks that the file is the right one. If you don't want a jailbreak, `python3 build.py save --without-key` saves the other two files without it.
 
@@ -221,6 +221,8 @@ To connect another iPhone or to remove it, double-click **reminders.command** ag
 
 ## Back to iOS 15
 Connect the phone, put it in [DFU mode](#dfu-mode), open Finder, select the phone and click **Restore**. That installs the newest iOS 15 and erases iOS 6. Your saved activation files stay on the Mac.
+
+If you want iOS 6 again after that, set up iOS 15 and save your files again first (option **4**): the device key is a new one then.
 
 ## Sharing
 Please share this page, and not your finished build. The file in `out` contains Apple's software, and `inputs` holds your phone's own files. Everybody can build it for themselves with the steps above.

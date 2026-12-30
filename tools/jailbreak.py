@@ -320,6 +320,5 @@ def save(cache, saves, offline=False, log=None):
     for part in gaps:
         log(phone_files.warning(part))
     if not pair and phone_files.KEY not in gaps:
-        log(_wrap("WARNING: iOS 15 didn't give the device key this time, so the one from your earlier save stays. If "
-                  f"the phone was erased after that, it's outdated. {phone_files.KEY_AGAIN}."))
-    log("\n" + guide.after_saving(saves))
+        log(phone_files.OLD_KEY)
+    log("\n" + guide.after_saving(saves, pair and not gaps))

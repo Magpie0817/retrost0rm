@@ -29,8 +29,11 @@ ends it. If an app called palera1n shows up on the phone, leave it alone."""
 KEEP = """\
 Copy that folder to another drive, and keep it private: whoever has it can
 pretend to be your iPhone. The files work on no other phone. Every time you
-install iOS 6, they go back on the phone by themselves. The device key runs
-out three years after the activation, then you need iOS 15 for a new one."""
+install iOS 6, they go back on the phone by themselves.
+
+If you ever set up iOS 15 again, save again before you install: the device
+key is a new one then. It also runs out three years after the activation,
+and only iOS 15 can get a new one."""
 
 DFU = device.dfu_instructions() + """
 The screen stays black. If the Apple logo shows up, try again. The script
@@ -47,17 +50,19 @@ def before_saving():
         "This saves what Apple made for this iPhone when it was activated:", indent(FILES, "  "),
         JAILBREAK, "On the iPhone, before you start:", indent(BEFORE, "  ")))
 
-def after_saving(folder):
-    return (f"Saved in {folder}.\n{KEEP}\n\n"
-            "Next, build and install iOS 6 (options 1 and 2). If you erase the phone and\n"
-            "set up iOS 15 again before that, save again: the device key is a new one then.")
+def after_saving(folder, complete):
+    return f"Saved in {folder}.\n{KEEP}\n\n" + (
+        "Next, build and install iOS 6 (options 1 and 2)." if complete else
+        "Something is still missing, see the warning above. If you want it, save again\n"
+        "before you install: installing erases iOS 15, and only iOS 15 has it. If you\n"
+        "can do without it, build and install iOS 6 (options 1 and 2).")
 
 def text():
     return "\n\n".join((
         "retrora1n: iOS 6.1.4 for the iPhone 7",
         "Installing erases the iPhone, and iOS 6 only starts with help from this Mac.\n"
         "The first time, take the steps in this order: 4, 1, 2, 3, and 5 for cellular.",
-        _part("4) Save this phone's files: once, while it still runs iOS 15",
+        _part("4) Save this phone's files, while it still runs iOS 15",
               "When an iPhone is activated, Apple makes files for this one phone. iOS 6\n"
               "can't get them by itself, and installing erases them:",
               indent(FILES, "  "),

@@ -14,7 +14,9 @@ HERE = Path(__file__).resolve().parent
 DATA = "private/var/db/skeuse-d10-camera"
 CACHE = "System/Library/Caches/com.apple.dyld/dyld_shared_cache_armv7s"
 AUDIO = "Library/Audio/Plug-Ins/HAL/VirtualAudio.plugin/VirtualAudio"
-SPEECH = "Library/Audio/Tunings/N69/VAD/N41_bottom_mic_voice_recognition.austrip"
+TUNINGS = "Library/Audio/Tunings/N69/VAD/N41_"
+SPEECH = TUNINGS + "bottom_mic_voice_recognition.austrip"
+SPEAKER = [TUNINGS + f"speaker_{use}.austrip" for use in ("general", "movie", "latenight_general", "latenight_movie")]
 MEDIA = "System/Library/LaunchDaemons/com.apple.mediaserverd.plist"
 ISP = "System/Library/PrivateFrameworks/H9ISPServices.framework"
 CELLULAR = "466c3a2b3c6c82ddb9cdde9501fccbc713179c63c3b242cc41eb820ec1897583"
@@ -81,6 +83,16 @@ def speech_tuning(path):
         raise ValueError(f"unexpected tuning: {path}")
     struct.pack_into(">f", data, 16, 24.0)
     preset["data"] = bytes(data)
+    return plistlib.dumps(strip)
+
+def speaker_tuning(path):
+    """Without the iPhone 5's loudness booster. It turns quiet sound up by as much as 18 dB and is late to turn it down
+    again: here the first moment after every pause came out up to 11 dB too loud, so Siri's voice crackled."""
+    strip = plistlib.loads(path.read_bytes())
+    boosters = [effect for effect in strip["strips"][0]["effects"] if effect["unit"]["subtype"] == 0x62636C69]  # "bcli"
+    if len(boosters) != 1:
+        raise ValueError(f"unexpected tuning: {path}")
+    boosters[0]["bypass"] = 1
     return plistlib.dumps(strip)
 
 def camera_cache(path):
@@ -178,6 +190,8 @@ def build(stage, donor, output):
             add(archive, "usr/lib/libSkeuseFairPlay.dylib", (tmp / "FairPlay").read_bytes(), 0o755)
             add(archive, AUDIO, (tmp / "VirtualAudio").read_bytes(), 0o755)
             add(archive, SPEECH, speech_tuning(stage / SPEECH))
+            for name in SPEAKER:
+                add(archive, name, speaker_tuning(stage / name))
             plugin = "HDISP.mediacapture"
             add(archive, f"System/Library/MediaCapture/{plugin}", (tmp / plugin).read_bytes(), 0o755)
             add(archive, "Library/LaunchDaemons/com.skeuse.speakerlevel.plist", (HERE / "level.plist").read_bytes())

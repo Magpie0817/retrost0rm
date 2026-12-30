@@ -99,7 +99,7 @@ If something is missing, the script saves the rest and says what to do. Save aga
 
 Installing puts the files back by itself, every time, but only on the phone they came from. If there are none for your phone, the script asks before it erases anything. If you ever set up iOS 15 again, save again before you install: the device key is a new one then.
 
-**Why a jailbreak?** iOS 15 keeps the device key where only the running system can read it. So the script starts iOS 15 with [palera1n](https://github.com/palera1n/palera1n), in the mode that only lives in memory: Apple's system isn't changed, your data stays, and the next restart ends the jailbreak. If an app called palera1n shows up on the phone, leave it alone. The script downloads the official version 2.4 and checks that the file is the right one. If you don't want a jailbreak, `python3 build.py save --without-key` saves the other two files without it.
+**Why a jailbreak?** iOS 15 keeps the device key where only the running system can read it. So the script starts iOS 15 with [palera1n](https://github.com/palera1n/palera1n), in the mode that only lives in memory: Apple's system isn't changed, your data stays, and the next restart ends the jailbreak. If an app called palera1n shows up on the phone, leave it alone. The script downloads the official version 2.4 and checks that the file is the right one. If you don't want a jailbreak, run `python3 build.py save --without-key` in Terminal, see [Command line](#command-line). That saves the other two files without it.
 
 ## 2. Build
 Press **1**. The script asks two questions and then builds iOS 6. The first time, it also downloads Apple's firmware (iOS 6.1.4 for the iPhone 5 and iOS 10.2.1 for the iPhone 7, about 3.5 GB) and the tools it needs. The questions:
@@ -116,7 +116,7 @@ To build again with other answers, press **1** again. The old file stays until t
 ## 3. Install
 Press **2** and type `ERASE` to confirm.
 
-The script asks for [DFU mode](#dfu-mode) **twice**: once to install iOS 6, and once more to prepare the storage and put your saved files back. Installing often needs several tries on this chip. That is normal, just enter DFU mode again when the script asks for it. If it stops after iOS 6 is installed, it shows the command that repeats only the second part.
+The script asks for [DFU mode](#dfu-mode) **twice**: once to install iOS 6, and once more to prepare the storage and put your saved files back. Installing often needs several tries on this chip. That is normal, just enter DFU mode again when the script asks for it. If it stops after the first part, press **2** again. The script also shows a command that repeats only the second part, see [Command line](#command-line).
 
 ## 4. Boot
 Press **3** and put the phone in [DFU mode](#dfu-mode) again. If the first try fails, the script asks you to repeat it. After a while iOS 6 appears.
@@ -217,6 +217,7 @@ A newer version of this project only gets onto the phone when you install it, an
 - **The screen is black, but the script keeps waiting for DFU mode:** the Mac's USB connection can get stuck. Unplug the cable at the Mac and plug it back in. The phone stays in DFU mode, and the script finds it right away.
 - **The phone doesn't enter DFU mode:** use another cable or another port, and connect it directly instead of through a hub or display. Timing matters, so just try again.
 - **It hangs while installing or booting:** a part of the process fails often on this chip. The script notices it and asks for DFU mode again. Several tries are normal.
+- **The window was closed, or the Mac went off, while installing:** press **2** again, even if the script already said that part 1 is done.
 - **It stops at "Checkmate!" while you save:** if nothing moves for 10 seconds, unplug the cable at the Mac and plug it back in, once. The script tells you when. This happens mostly with USB-C on newer Macs.
 - **The iPhone shows "pongoOS>":** it just waits for the Mac. Leave the phone and the cable alone. If palera1n doesn't see the phone, the script starts it again by itself.
 - **The jailbreak doesn't work:** enter DFU mode again when the script asks for it, it tries four times. Keep a MacBook open and unlocked. Another cable (USB-A is best), another port or restarting the Mac can help. After the fourth try, the script offers to save the activation certificate and the modem ticket without it.
@@ -237,7 +238,7 @@ If you want iOS 6 again after that, set up iOS 15 and save your files again firs
 Please share this page, and not your finished build. The file in `out` contains Apple's software, and `inputs` holds your phone's own files. Everybody can build it for themselves with the steps above.
 
 ## Command line
-The menu runs `build.py`, which you can also use directly:
+The menu runs `build.py`, which you can also use directly. Open Terminal, type `cd ` with a space after it, drag the project folder into the window and press Return. Then type one of these commands:
 
 ```sh
 python3 build.py help      # explains every step

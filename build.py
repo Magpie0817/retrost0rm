@@ -194,8 +194,9 @@ def install(cache, archive, saves, offline=False, log=print):
     try:
         ramdisk.rebuild_var(cache, archive, choose, offline=offline, log=log)
     except (Exception, KeyboardInterrupt):
-        log("\niOS 6 is installed, but its storage isn't ready yet. Install again, or only repeat this part with:\n"
-            f"  python3 build.py fix-var {shlex.quote(str(archive))}")
+        log("\niOS 6 is installed, but its storage isn't ready yet. Install again (option 2).\n"
+            "To repeat only the second part, run this in Terminal, see \"Command line\" in\n"
+            f"the README:\n  python3 build.py fix-var {shlex.quote(str(archive))}")
         raise
     log("Done. Enter DFU and run boot.")
     return files

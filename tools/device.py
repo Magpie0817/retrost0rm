@@ -466,7 +466,7 @@ def restore(cache, archive, log=None, offline=False, attempts=4, check=None):
                 raise
             if rc == 0:
                 files = find_boot_files(turdus, ecid=info["ecid"], product=info["product"])
-                log("Restore done.")
+                log("Part 1 of 2 is done. Leave this window open, part 2 needs DFU mode again.")
                 return files
             if attempt < attempts:
                 log("Restore interrupted. Re-enter DFU to retry...")

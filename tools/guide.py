@@ -106,6 +106,8 @@ def text():
               f"- The screen is black, but the script still waits for DFU:\n  {REPLUG}.\n"
               "- It keeps failing: try another cable (USB-A is best) and another port,\n"
               "  and restart the Mac.\n"
+              "- The window was closed or the Mac went off while installing: take option 2\n"
+              "  again, even if the script already said that part 1 is done.\n"
               "- iOS 6 is on the iPhone already, but its files were never saved: restore\n"
               "  the iPhone in Finder. That erases it and brings iOS 15 back for option 4.\n"
               "  Quit the menu before that, because a step that still waits takes the\n"

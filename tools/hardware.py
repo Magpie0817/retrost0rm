@@ -423,6 +423,13 @@ def patch_locationd(stage):
     path.chmod(0o755)
     return True
 
+def close_bluetooth(stage):
+    import btguard
+    program = stage / "usr/sbin/BTServer"
+    btguard.protect(program)
+    with tempfile.TemporaryDirectory() as work:
+        sign(program, entitlements(program), Path(work))
+
 def configure(inputs, stock, donor, release, ipsw, cellular=False, chosen=(), packages=None):
     import staging
     import tweaks
@@ -434,7 +441,7 @@ def configure(inputs, stock, donor, release, ipsw, cellular=False, chosen=(), pa
     graphics(donor, stage, inputs)
     runtime(stage, donor, ipsw)
     profiles(stage, donor, cellular)
-    print("Patching launchctl, locationd and wifid...", flush=True)
+    print("Patching launchctl, locationd, wifid and the Bluetooth server...", flush=True)
     launchctl = stage / "bin/launchctl"
     print(" ", d10_fixes.patch_launchctl_file(launchctl, stage / "bin/launchctl.orig"))
     no_updates(stage)
@@ -444,6 +451,7 @@ def configure(inputs, stock, donor, release, ipsw, cellular=False, chosen=(), pa
     patch_locationd(stage)
     wifid = stage / "usr/sbin/wifid"
     wifid.write_bytes(d10_fixes.patch_wifid(wifid.read_bytes()))
+    close_bluetooth(stage)
     print(f"Adding {roots.add(stage)} current root certificates and dropping {len(roots.RETIRED)} old ones...", flush=True)
     drop_retired_roots(stage / "usr/libexec/securityd")
     print("Adding the sign-in with a code...", flush=True)

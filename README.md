@@ -36,7 +36,7 @@ Tested on an iPhone 7 A1660 (`iPhone9,1`), unless it says otherwise. ✅ works, 
 | 🧪 Signal and carrier name | Works on `iPhone9,1`, it can take a few minutes after a start. Not tested on `iPhone9,3`. |
 | ✅ Mobile data | Works over LTE on `iPhone9,1`, also with your own APN. Not tested on `iPhone9,3`. |
 | 🧪 SMS | The hidden messages that the phone exchanges with the carrier for voicemail go out and arrive over LTE. Writing with someone in the Messages app hasn't been tested yet. |
-| ✅ Calls (VoLTE) | Work over LTE on `iPhone9,1`, on the earpiece and the loudspeaker. Not tested on `iPhone9,3`. |
+| ✅ Calls (VoLTE) | Work over LTE on `iPhone9,1`, on the earpiece and the loudspeaker. A call also wakes the phone from sleep, it rings within a second or two. Not tested on `iPhone9,3`. |
 | 🧪 Recents, call time and data usage | Calls show up in Recents, missed calls get their badge, and Settings > General > Usage counts call time and cellular data. Recents has only been tested with simulated calls so far. |
 | 🧪 Alarms | Ring on time with the screen off. The phone also wakes up by itself from deep sleep at a planned time. A real alarm after a night without the cable hasn't been tested yet. |
 | 🧪 Camera | No longer refocuses all the time. Only tested in a dark room so far. |

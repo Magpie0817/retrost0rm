@@ -284,6 +284,10 @@ def wait_for_dfu(log=None, poll=1.0, hint=45):
 def in_dfu():
     return any(d.get("idVendor") == DFU_VID and d.get("idProduct") == DFU_PID for d in _usb_devices())
 
+def ask_for_dfu(log):
+    """If the phone is in DFU mode already, a try starts right away, and the buttons would end it."""
+    log(dfu_instructions("It's in DFU mode already. If this try fails, enter DFU mode again:") if in_dfu() else dfu_instructions())
+
 def renew_dfu(log):
     """Asks for DFU mode again. After a failed try the old one is no use, so this waits until it has ended."""
     log(dfu_instructions("Enter DFU mode again, even if the screen is black:"))
@@ -414,7 +418,7 @@ def restore(cache, archive, log=None, offline=False, attempts=4, check=None):
     archive = Path(archive)
     log(f"Log: {log_path}")
     log(f"IPSW: {archive.name} ({archive.stat().st_size} bytes, sha256={_sha256(archive)[:16]})")
-    log(dfu_instructions())
+    ask_for_dfu(log)
     with tempfile.TemporaryDirectory(prefix="retrora1n-") as tmpdir:
         pongo, hung = _write_pongo(tmpdir, turdus / "bin" / "turdusra1n"), 0
         for attempt in range(1, attempts + 1):
@@ -564,7 +568,7 @@ def boot(cache, log=None, offline=False, attempts=5):
     turdus = prepare_turdus(cache, offline)
     log, log_path = _tee_log(cache, "boot", log)
     log(f"Log: {log_path}")
-    log(dfu_instructions("It's in DFU mode already. If this try fails, enter DFU mode again:") if in_dfu() else dfu_instructions())
+    ask_for_dfu(log)
     with tempfile.TemporaryDirectory(prefix="retrora1n-") as tmpdir:
         kpf = Path(tmpdir) / "kpf.bin"
         kpf.write_bytes(build_kpf(turdus / "bin" / "turdusra1n"))

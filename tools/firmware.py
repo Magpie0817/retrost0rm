@@ -225,7 +225,7 @@ def check_archive(path):
             if hashlib.new(_digest_alg(expected_kernel), kernel).digest() != expected_kernel:
                 raise ValueError("kernel digest mismatch")
             if kernel_path != PATCHED_KERNEL_NAME or hashlib.sha256(kernel).hexdigest() != PATCHED_KERNEL:
-                raise ValueError("kernel does not match pinned D10 kernelcache")
+                raise ValueError("this file was built by another version of this script.\nBuild it again (option 1)")
             parsed = im4p.parse(kernel)
             if parsed.fourcc != FOURCC or parsed.description != DESCRIPTION:
                 raise ValueError("bad kernel IM4P")

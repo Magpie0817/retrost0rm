@@ -522,10 +522,12 @@ def save(cache, saves, offline=False, log=None):
     finally:
         if not run:
             log(f"Nothing on the phone was changed. To restart it, {RESTART}.")
-    gaps.pop(phone_files.KEY, None)  # said at the beginning
+    no_key = gaps.pop(phone_files.KEY, None)  # said at the beginning
     for part in gaps:
         log(phone_files.warning(part))
-    if not gaps:
+    if not no_key:  # this way never reads one, so it's from an earlier save
+        log(phone_files.OLD_KEY)
+    elif not gaps:
         log("Done. The phone goes back to iOS 15, installing puts the files back.")
 
 def rebuild_var(cache, ipsw_path, choose, offline=False, log=None):

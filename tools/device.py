@@ -281,10 +281,13 @@ def wait_for_dfu(log=None, poll=1.0, hint=45):
             noted_rec = True
         time.sleep(poll)
 
+def in_dfu():
+    return any(d.get("idVendor") == DFU_VID and d.get("idProduct") == DFU_PID for d in _usb_devices())
+
 def renew_dfu(log):
     """Asks for DFU mode again. After a failed try the old one is no use, so this waits until it has ended."""
     log(dfu_instructions("Enter DFU mode again, even if the screen is black:"))
-    while any(d.get("idVendor") == DFU_VID and d.get("idProduct") == DFU_PID for d in _usb_devices()):
+    while in_dfu():
         time.sleep(1)
 
 def dfu_instructions(title="Enter DFU mode on iPhone 7:"):
@@ -463,7 +466,7 @@ def restore(cache, archive, log=None, offline=False, attempts=4, check=None):
                 raise
             if rc == 0:
                 files = find_boot_files(turdus, ecid=info["ecid"], product=info["product"])
-                log("Restore done.")
+                log("Part 1 of 2 is done. Leave this window open, part 2 needs DFU mode again.")
                 return files
             if attempt < attempts:
                 log("Restore interrupted. Re-enter DFU to retry...")
@@ -489,7 +492,10 @@ def find_boot_files(turdus, ecid=None, product=None):
                 continue
             groups[(prefix, prod)] = {"iboot": iboot.resolve(), "sep_img4": sep_img4.resolve(), "sep_im4p": sep_im4p.resolve()}
     if not groups:
-        raise ValueError("missing personalized boot files in inputs/ipsw/turdus/image4 (run Install first)")
+        raise ValueError("this folder doesn't have the files that start this iPhone. If iOS 6 is\n"
+                         "on it already, use the project folder that you installed it with, or move\n"
+                         "its folder inputs in here, see \"A newer version\" in the README. Otherwise\n"
+                         "install iOS 6, which erases the iPhone: options 4, 1 and 2")
     if len(groups) != 1:
         raise ValueError("multiple device boot-file sets found")
     return next(iter(groups.values()))
@@ -515,7 +521,7 @@ def wait_until_alone(log):
         log("Unplug all other iPhones, iPads and iPods.")
         time.sleep(5)
 
-def _wait_for_normal_usb(before, log, timeout=USB_WATCH_SECONDS):
+def _wait_for_normal_usb(before, log, guard, timeout=USB_WATCH_SECONDS):
     started = time.monotonic()
     deadline = started + timeout
     last_state = None
@@ -543,9 +549,9 @@ def _wait_for_normal_usb(before, log, timeout=USB_WATCH_SECONDS):
             log("PongoOS stalled (>20s after bootux). Re-enter DFU to retry.")
             return False
         if not hinted and time.monotonic() - started > USB_HINT_SECONDS:
+            line = "look at the colour of the thin line at its lower end, then " if guard else ""  # only the guard draws it
             log("No iPhone on USB yet, this start probably hangs. If the screen is black, stays at \"Booting\" or on the "
-                "Apple logo, look at the colour of the thin line at its lower end, then enter DFU again. If iOS 6 is there, "
-                "unplug the cable at the Mac and plug it back in.")
+                f"Apple logo, {line}enter DFU again. If iOS 6 is there, unplug the cable at the Mac and plug it back in.")
             hinted = True
         time.sleep(2)
     log("Timed out waiting for iPhone USB.")
@@ -557,7 +563,7 @@ def boot(cache, log=None, offline=False, attempts=5):
     turdus = prepare_turdus(cache, offline)
     log, log_path = _tee_log(cache, "boot", log)
     log(f"Log: {log_path}")
-    log(dfu_instructions())
+    log(dfu_instructions("It's in DFU mode already. If this try fails, enter DFU mode again:") if in_dfu() else dfu_instructions())
     with tempfile.TemporaryDirectory(prefix="retrora1n-") as tmpdir:
         kpf = Path(tmpdir) / "kpf.bin"
         kpf.write_bytes(build_kpf(turdus / "bin" / "turdusra1n"))
@@ -595,15 +601,14 @@ def boot(cache, log=None, offline=False, attempts=5):
                 log(str(exc))
             sent_boot = any(re.search(r"\bSent\s+bootux\b", line, re.I) for line in lines)
             if sent_boot:
-                if _wait_for_normal_usb(before, log):
+                if _wait_for_normal_usb(before, log, hung < GUARD_TRIES):
                     if hung >= GUARD_TRIES:
                         log("This was a start without the start guard: push notifications and iMessage only work after the next restart.")
                     return files
                 hung += 1
-                if attempt < attempts:
-                    log("Re-enter DFU for next attempt...")
-                    continue
-                raise ValueError(f"boot failed (log: {log_path})")
+                if attempt < attempts:  # the hint during a start that hangs asks for DFU mode, too
+                    log("It's in DFU mode, trying again. Leave the buttons alone." if in_dfu() else "Re-enter DFU for next attempt...")
+                continue
             if attempt < attempts:
                 log("Failed before bootux. Re-enter DFU...")
-    raise ValueError(f"boot failed (log: {log_path})")
+    raise ValueError(f"iOS 6 didn't start. Nothing on the iPhone is lost, take option 3 again (log: {log_path})")

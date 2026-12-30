@@ -97,19 +97,19 @@ def _connected(devices, product):
     return any((d.get("idVendor"), d.get("idProduct")) == (device.DFU_VID, product) for d in devices)
 
 def to_do(facts, devices):
-    """What is still missing, in words for the phone's owner."""
+    """What is still missing, in words for the phone's owner. None if waiting for it makes no sense."""
     if len(device._normal_iphones(devices)) > 1:
         return ["Unplug all other iPhones, iPads and iPods."]
     if not facts:
         if _connected(devices, RECOVERY):
-            return [f"It's in recovery mode. To restart it, {ramdisk.RESTART}."]
+            return [f"It's in recovery mode. To restart it, {ramdisk.RESTART}. If iOS 6 is on it, press Control-C "
+                    "and start it with option 3 first."]
         return ["Plug it into this Mac, unlock it and tap Trust."]
     if facts.get("ProductType") not in device.BOARDS.values():
         return ["This is not an iPhone 7. Unplug it and connect the iPhone 7."]
     version = str(facts.get("ProductVersion"))
-    if version.startswith("6."):
-        return ["It runs iOS 6 already, and only iOS 15 has these files. Restore the phone in Finder, "
-                "which erases it, and set it up again."]
+    if version.startswith("6."):  # its owner may restore it now, and a script that waits would take it from Finder
+        return None
     if not version.startswith("15."):
         return [f"It runs iOS {version}. Update it to iOS 15: Settings > General > Software Update."]
     steps = []
@@ -120,6 +120,20 @@ def to_do(facts, devices):
     if facts["FindMy"]:
         steps.append("Turn Find My iPhone off: Settings > your name > Find My.")
     return steps
+
+def _with_ios6(saves, ecid, log):
+    """iOS 6 is on the phone already, which has none of the files. Says what that means for the phone's owner."""
+    gaps = phone_files.missing(phone_files.folder(saves, ecid))
+    if not gaps:
+        return log("\nThis iPhone runs iOS 6 already, and its files are saved.\nYou don't need this step.")
+    names = ", ".join(f"{part} (for {phone_files.NEEDED[part]})" for part in gaps)
+    raise ValueError("this iPhone runs iOS 6 already, and only iOS 15 has its files.\n"
+                     + _wrap(f"Missing in this folder, or no longer valid: {names}.") + "\n"
+                     "- If you saved them with another project folder, move its folder inputs in\n"
+                     "  here, see \"A newer version\" in the README.\n"
+                     "- If you can do without them, you don't need this step.\n"
+                     "- Otherwise go back to iOS 15, which erases the iPhone: restore it in Finder,\n"
+                     "  set it up and take option 4 again. See \"Back to iOS 15\" in the README.")
 
 def _skipped(seconds):
     """Waits that long for the word skip. Without a keyboard nobody can type it, that counts as well."""
@@ -143,6 +157,8 @@ def wait_until_ready(kit, log, started=False, ticket=True):
             # iOS 15 throws the key away by itself when it isn't content with its activation.
             raise ValueError("iOS 15 isn't activated. Restart the phone, activate it and save again")
         steps = to_do(facts, devices)
+        if steps is None:
+            return facts
         waiting = ticket and not steps and facts.get(TICKET) not in (None, "kCTPostponementStatusActivated")
         if waiting:
             steps = [NO_TICKET]
@@ -245,8 +261,9 @@ def _run(tool, log):
 def start(tool, kit, log, ecid=None, attempts=4):
     """Starts iOS 15 with the jailbreak. Every attempt needs DFU mode again, only a phone that waits in PongoOS already
     is taken as it is. Returns the phone's ECID, or None if it never was in DFU mode here."""
-    waits = _connected(device._usb_devices(), device.PONGO_PID)
-    if not waits:
+    devices = device._usb_devices()
+    waits = _connected(devices, device.PONGO_PID)
+    if not (waits or _connected(devices, device.DFU_PID)):
         log("\n" + guide.DFU + "\n")
     for attempt in range(1, attempts + 1):
         if attempt > 1 or not waits:
@@ -293,6 +310,8 @@ def save(cache, saves, offline=False, log=None):
         reader = build_reader(folder)
         log("\n" + guide.before_saving())
         facts = wait_until_ready(kit, log)
+        if facts and facts["ProductVersion"].startswith("6."):
+            return _with_ios6(saves, facts["UniqueChipID"], log)
         if facts:
             log(f"\niOS {facts['ProductVersion']}, activated, no passcode: fine.")
         if not (facts and answers(kit)):
@@ -320,6 +339,5 @@ def save(cache, saves, offline=False, log=None):
     for part in gaps:
         log(phone_files.warning(part))
     if not pair and phone_files.KEY not in gaps:
-        log(_wrap("WARNING: iOS 15 didn't give the device key this time, so the one from your earlier save stays. If "
-                  f"the phone was erased after that, it's outdated. {phone_files.KEY_AGAIN}."))
-    log("\n" + guide.after_saving(saves))
+        log(phone_files.OLD_KEY)
+    log("\n" + guide.after_saving(saves, pair and not gaps))

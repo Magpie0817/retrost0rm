@@ -3,6 +3,7 @@
 // iOS 6 has for the earpiece and plays it there, quietly enough for an ear. In a call on the loudspeaker iOS 6 uses
 // the same way (overlay.py), and this plays loudly on both speakers.
 #include "Gain.h"
+#include "dsp.h"
 #include "bridge.h"
 #include "device.h"
 extern P dispatch_queue_create(const char *, P);
@@ -67,13 +68,18 @@ static int listen(U dev, const void *now, const List *in, const void *it, List *
 // The audio thread of the speaker
 static int play(U dev, const void *now, const List *in, const void *it, List *out, const void *ot, P context) {
     static U rate;
+    static Split split;
     if (!out || !out->count || !out->b[0].data || out->b[0].channels != 2)
         return 0;
     if (fresh_start || rate != call.rate) {
         fresh_start = 0;
         bridge_reset(&bridge, rate = call.rate, RATE);
+        memset(&split, 0, sizeof split);
     }
-    bridge_read(&bridge, out->b[0].data, out->b[0].bytes / 4, 2, UPPER, loud, goal);
+    int both = loud;
+    bridge_read(&bridge, out->b[0].data, out->b[0].bytes / 4, 2, UPPER, both, goal);
+    if (both)
+        render(out, 16, GAIN_ONE, GAIN_ONE, &split, &(U){0});
     note(7, &out->b[0], 0);
     meter(state)->dry = bridge.dry;
     return 0;

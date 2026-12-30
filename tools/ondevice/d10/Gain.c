@@ -14,6 +14,7 @@ typedef struct {
     U has_level, updates, live;
     uint64_t started, published;
     State *state;
+    Split split;
 } Speaker;
 static Speaker speakers[8];
 static const char *core = "/System/Library/Frameworks/CoreAudio.framework/CoreAudio";
@@ -57,7 +58,7 @@ static int output(U dev, const void *now, const List *in, const void *it, List *
             s->bytes = own->b[0].bytes;
             s->bufferchannels = own->b[0].channels;
         }
-        U active = 0, n = render(own, p->bits, p->gain, target, &active);
+        U active = 0, n = render(own, p->bits, p->gain, target, route == 2 ? 0 /* headphones */ : &p->split, &active);
         if (n) {
             p->gain = target;
             p->has_level |= fresh;
@@ -132,6 +133,7 @@ int AudioDeviceCreateIOProcID(U dev, Proc proc, P arg, P *result) {
                 p->published = p->started;
                 p->updates = s->updates;
                 p->state = s;
+                memset(&p->split, 0, sizeof p->split);
                 int rc = create(dev, output, p, result);
                 if (rc)
                     p->dev = 0;

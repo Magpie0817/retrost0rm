@@ -125,18 +125,22 @@ def ask(question):
         return ""
 
 def save(cache, saves, offline=False, without_key=False, log=print):
-    if not without_key:
-        try:
-            jailbreak.save(cache, saves, offline, log)
-            return
-        except jailbreak.Failed as failed:
-            if failed.ecid and phone_files.missing(phone_files.folder(saves, failed.ecid)).keys() <= {phone_files.KEY}:
-                raise
-            log("\nThe jailbreak didn't work. The activation certificate and the modem ticket can\n"
-                "also be saved without it, but not the device key.")
-            if ask("Save the other two now? [y/N]: ").lower() not in ("y", "yes"):
-                raise
-            device.renew_dfu(log)
+    try:
+        if not without_key:
+            try:
+                jailbreak.save(cache, saves, offline, log)
+                return
+            except jailbreak.Failed as failed:
+                if failed.ecid and phone_files.missing(phone_files.folder(saves, failed.ecid)).keys() <= {phone_files.KEY}:
+                    raise
+                log("\nThe jailbreak didn't work. The activation certificate and the modem ticket can\n"
+                    "also be saved without it, but not the device key.")
+                if ask("Save the other two now? [y/N]: ").lower() not in ("y", "yes"):
+                    raise
+                device.renew_dfu(log)
+    except KeyboardInterrupt:
+        log(f"\nNothing on the phone was changed. If it stays black,\n{ramdisk.RESTART}.")
+        raise
     ramdisk.save(cache, saves, offline, log)
 
 def confirm_erase(archive):

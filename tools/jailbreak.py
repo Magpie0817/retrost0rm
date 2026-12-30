@@ -245,8 +245,9 @@ def _run(tool, log):
 def start(tool, kit, log, ecid=None, attempts=4):
     """Starts iOS 15 with the jailbreak. Every attempt needs DFU mode again, only a phone that waits in PongoOS already
     is taken as it is. Returns the phone's ECID, or None if it never was in DFU mode here."""
-    waits = _connected(device._usb_devices(), device.PONGO_PID)
-    if not waits:
+    devices = device._usb_devices()
+    waits = _connected(devices, device.PONGO_PID)
+    if not (waits or _connected(devices, device.DFU_PID)):
         log("\n" + guide.DFU + "\n")
     for attempt in range(1, attempts + 1):
         if attempt > 1 or not waits:

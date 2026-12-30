@@ -326,8 +326,8 @@ def lockdown_rights(stage):
         sign(program, {**entitlements(stage / ".skeuse_backup/lockdownd.orig"), **entitlements(program)}, Path(scratch))
 
 def closed_ports(stage):
-    """Rules for the kernel's packet filter and switches for its network code at each start, and lockdownd listens to the
-    USB cable only."""
+    """Rules for the kernel's packet filter and switches for its network code at each start. lockdownd listens to the USB cable
+    only, and the release's helper for secure connections to programs on the phone only."""
     source = Path(__file__).with_name("firewall")
     for name in ("skeuse_firewall.conf", "sysctl.conf"):
         shutil.copyfile(source / name, stage / "private/etc" / name)
@@ -337,6 +337,16 @@ def closed_ports(stage):
     job["Sockets"]["MyIPv4Socket"]["SockNodeName"] = "127.0.0.1"
     job["Sockets"]["MyIPv6Socket"]["SockNodeName"] = "::1"
     path.write_bytes(plistlib.dumps(job, fmt=plistlib.FMT_BINARY))
+    # The helper also listens on a port for programs in a sandbox, which can't reach its socket. There is no sandbox here, and
+    # every computer at the cable could use the phone's Internet connection through the port.
+    helper, port = stage / "usr/libexec/skeuse_tlsd", 0x43178
+    data = bytearray(helper.read_bytes())
+    if data[port:port + 4] != bytes.fromhex("40008052"):  # mov w0, #2, for socket(AF_INET, ...)
+        raise ValueError(f"unexpected bytes in {helper}")
+    data[port:port + 4] = bytes.fromhex("00008012")  # mov w0, #-1: it goes on without the port
+    helper.write_bytes(data)
+    with tempfile.TemporaryDirectory() as work:
+        sign(helper, entitlements(helper), Path(work))
 
 def trust_question(stage, donor):
     """The phone asks before a new computer may pair (tools/pairing), and a paired one gets fewer services."""

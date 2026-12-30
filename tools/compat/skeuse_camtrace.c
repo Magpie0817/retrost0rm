@@ -16,7 +16,8 @@ static id (*o_send)(id, SEL, ...);
 static void clog(const char *fmt, const char *a, long b, long c) {
     char t[500]; int n = snprintf(t, sizeof t, "Camera[%d] ", (int)getpid());
     n += snprintf(t + n, sizeof t - n, fmt, a ? a : "", b, c);
-    if (n < (int)sizeof t - 1) t[n++] = '\n';
+    if (n > (int)sizeof t - 1) n = sizeof t - 1;
+    t[n++] = '\n';
     int fd = open("/private/var/tmp/skeuse_camtrace.log", O_WRONLY | O_CREAT | O_APPEND, 0666);
     if (fd >= 0) { write(fd, t, n); close(fd); }
 }

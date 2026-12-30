@@ -26,6 +26,7 @@ import kernel
 import phone_files
 import ramdisk
 import sources
+import ssh_key
 import tweaks
 
 STOCK_HASH = "b1f0a0b7f96ec5639db532409bbd481a6afff32b23d6c2c9de818ced99debbb4"
@@ -90,7 +91,8 @@ def build(cache, offline, output, key, cellular=False, chosen=frozenset(extras.K
         print("Patching D10 kernelcache...", flush=True)
         patched = kernel.build(ipsw)
         candidate = work / "unsigned.ipsw"
-        notes = {"Cellular": cellular, "Extras": extras.text(extras.without(chosen, tweaks.skipped)), "DeviceKey": True}
+        notes = {"Cellular": cellular, "Extras": extras.text(extras.without(chosen, tweaks.skipped)), "DeviceKey": True,
+                 "Key": ssh_key.public(key).split()[1]}
         firmware.package(ipsw, member, system, patched, candidate, notes)
         with candidate.open("rb") as src:
             checksum = firmware.digest(src).hex()
@@ -179,12 +181,17 @@ def file_chooser(archive, saves, log):
         return chosen[ecid]
     return choose
 
-def install(cache, archive, saves, offline=False, log=print):
+def install(cache, archive, saves, offline=False, log=print, key=None):
     archive = Path(archive)
     if not archive.is_file():
         raise FileNotFoundError(f"IPSW not found: {archive}")
     if firmware.check_archive(archive) != "patched":
         raise ValueError("stock kernel IPSW; build the patched IPSW first")
+    made_for = firmware.contents(archive).get("Key")
+    if key and made_for and (not key.exists() or ssh_key.public(key).split()[1] != made_for):
+        raise ValueError("this file was built with another key than the one in inputs/ssh,\n"
+                         "and only its own key opens iOS 6 over the cable.\n"
+                         "Build it again (option 1), then install it")
     if not any(path.is_dir() for path in saves.glob("*")):
         log("No saved phone files in this folder yet. Siri and cellular need them.\n"
             "If you saved them with another project folder, see \"A newer version\" in the\n"
@@ -295,7 +302,7 @@ def main(argv=None):
     elif args.action == "build":
         build(cache, args.offline, args.out.absolute(), key, args.cellular, chosen, args.replace)
     elif args.action == "install":
-        install(cache, archive.absolute(), saves, args.offline)
+        install(cache, archive.absolute(), saves, args.offline, key=key)
     elif args.action == "fix-var":
         fix_var(cache, archive.absolute(), saves, args.offline)
     elif args.action == "save":

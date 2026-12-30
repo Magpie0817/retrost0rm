@@ -17,7 +17,8 @@ void skeuse_ms_patch_msh(void);
 static void tlog(const char *fmt, const char *a, const char *b) {
     char t[400]; int n = snprintf(t, sizeof t, "%s[%d] ", getprogname() ? getprogname() : "?", (int)getpid());
     n += snprintf(t + n, sizeof t - n, fmt, a ? a : "", b ? b : "");
-    if (n < (int)sizeof t - 1) t[n++] = '\n';
+    if (n > (int)sizeof t - 1) n = sizeof t - 1;
+    t[n++] = '\n';
     int fd = open("/private/var/tmp/skeuse_tweaks.log", O_WRONLY | O_CREAT | O_APPEND, 0666);
     struct stat s;
     if (fd >= 0) { if (!fstat(fd, &s) && s.st_size > 64 * 1024) ftruncate(fd, 0); write(fd, t, n); close(fd); }
@@ -126,6 +127,9 @@ __attribute__((constructor))
 static void skeuse_tweaks_init(void) {
     const char *prog = getprogname();
     if (!prog || !strcmp(prog, "launchd") || !strcmp(prog, "launchctl") || !strcmp(prog, "sshd")) return;
+    /* Wrong codes count and the lock comes back after a failed call: neither the switch for tweaks nor safe mode turns that off. */
+    if (!strcmp(prog, "SpringBoard") && !skipped("SkeuseLockScreen") && !dlopen(TDIR "/SkeuseLockScreen.dylib", RTLD_NOW | RTLD_GLOBAL))
+        tlog("FAILED SkeuseLockScreen: %s", dlerror(), "");
     extern int skeuse_enh_disabled(const char *key, const char *tmp_off);
     if (skeuse_enh_disabled("tweaks", "/private/var/tmp/skeuse_no_tweaks") || access(TDIR "/../skeuse_no_tweaks", F_OK) == 0 || access("/tmp/.MSSafeMode", F_OK) == 0) return;
     DIR *d = opendir(TDIR);

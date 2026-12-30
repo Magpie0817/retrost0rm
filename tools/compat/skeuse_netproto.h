@@ -182,15 +182,7 @@ static int tlsd_get(const char *url, const char *ua, long *status, long *err, CF
     struct { long s, u; } tv = { strcmp(ua, "skeuse-trace") == 0 ? 2 : 35, 0 };
     so(fd, 0xffff, 0x1006 , &tv, 8); so(fd, 0xffff, 0x1005 , &tv, 8);
     int one = 1; so(fd, 0xffff, 0x1022 , &one, 4);
-    if (cn(fd, &sa, sizeof sa) != 0) {
-        close(fd);
-        fd = sk(2 , 1, 0);
-        if (fd < 0) return 0;
-        struct { uint8_t len, fam; uint16_t port; uint32_t addr; char z[8]; } ia;
-        memset(&ia, 0, sizeof ia); ia.len = sizeof ia; ia.fam = 2; ia.port = (uint16_t)((19480 >> 8) | ((19480 & 255) << 8)); ia.addr = 0x0100007fu;
-        so(fd, 0xffff, 0x1006, &tv, 8); so(fd, 0xffff, 0x1005, &tv, 8); so(fd, 0xffff, 0x1022, &one, 4);
-        if (cn(fd, &ia, sizeof ia) != 0) { close(fd); return 0; }
-    }
+    if (cn(fd, &sa, sizeof sa) != 0) { close(fd); return 0; }
     uint32_t ul = (uint32_t)strlen(url), al = (uint32_t)strlen(ua), h[4] = { 0x51534c54u, ul, al, 20000 };
     char *buf = malloc(16 + ul + al);
     if (!buf) { close(fd); return 1; }

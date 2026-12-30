@@ -3,8 +3,12 @@ set -eu
 umask 077
 key=/etc/ssh/ssh_host_ed25519_key
 [ ! -L "$key" ] || exit 1
-if [ ! -e "$key" ]; then
-    /usr/bin/ssh-keygen -q -t ed25519 -N '' -f "$key"
+# Also if the phone was forced off while it was made: with half a key, nobody would ever get in again.
+if ! /usr/bin/ssh-keygen -y -P '' -f "$key" >/dev/null 2>&1; then
+    rm -f "$key" "$key.pub" "$key.new" "$key.new.pub"
+    /usr/bin/ssh-keygen -q -t ed25519 -N '' -f "$key.new"
+    mv "$key.new.pub" "$key.pub"
+    mv "$key.new" "$key"
 fi
 # iOS lets the group admin write in /, and with StrictModes sshd ignores every key below that.
 exec /usr/sbin/sshd -D -e -h "$key" -o ListenAddress=127.0.0.1 -o AuthorizedKeysFile=/etc/ssh/authorized_keys \

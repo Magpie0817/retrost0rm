@@ -56,7 +56,9 @@ def _missing(kit, run):
         answer = run("id -u", timeout=20)
     except ramdisk.LockedOut:
         return ("iOS 6 was installed from another project folder, and only its key opens it.\n"
-                "Press Control-C and copy the folder inputs/ssh from there into this one."), None
+                "Press Control-C and copy the folder inputs/ssh from there into this one.\n"
+                "If you have already built a new version here, build it again after that\n"
+                "(option 1)."), None
     except ValueError:
         return "Wait until iOS 6 has started.", None
     if answer.returncode == WRONG_PASSWORD:

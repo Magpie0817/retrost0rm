@@ -377,6 +377,7 @@ static void passcode_image_cb(const struct mach_header *mh, intptr_t slide) {
     hook_passcode_objc();
 }
 
+#if SKEUSE_SIGNIN_TRACE
 static void fp_trace_log(const char *msg) {
     int (*pOpen)(const char *, int, ...) = (int (*)(const char *, int, ...))dlsym(RTLD_DEFAULT, "open");
     int fd = pOpen ? pOpen("/private/var/tmp/skeuse_fp_trace.log", O_WRONLY | O_CREAT | O_APPEND, 0666) : -1;
@@ -387,6 +388,9 @@ static void fp_trace_log(const char *msg) {
         close(fd);
     }
 }
+#else   /* it held what the service asks about the phone, for every program to read */
+#define fp_trace_log(msg) ((void)(msg))
+#endif
 
 static uint32_t (*o_io_from_path)(uint32_t, const char *) = NULL;
 static void *(*o_io_create_prop)(uint32_t, void *, void *, uint32_t) = NULL;

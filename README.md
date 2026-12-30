@@ -263,6 +263,7 @@ iOS 6 is from 2013. This build closes many of its known holes, but it can't make
 - **The activation certificate or the modem ticket is missing when you save:** the phone wasn't fully activated, or it has a passcode. Start iOS 15, check that the SIM works, wait a few minutes and save again.
 - **Only the device key is missing, or "iOS 15 isn't activated":** restart the phone, which ends the jailbreak. Check that iOS 15 is activated and save again.
 - **"could not open the phone's storage":** the phone needs iOS 15 without a passcode.
+- **"iPhone is disabled", also after a restart:** iOS 6 does that after 11 wrong passcodes, for good. Your data is still there: the key in `inputs/ssh` opens the phone over the cable, see [Command line](#command-line).
 - **An app or tweak crashes the home screen:** remove it in Cydia. Install tweaks one at a time, so you know which one it was.
 - **Something else:** the logs in `inputs/ipsw/logs` say more. Before you show them to anyone, remove serial numbers, other long numbers and your Mac's user name. Please don't report problems with this fork to the original project or to Skeuse.
 

@@ -30,7 +30,7 @@ extern int skeuse_sep_lock_state(void);
 enum { UNLOCKED = 0, NO_PASSCODE = 3 };                 /* the Secure Enclave's answers */
 enum { PLAIN = 3, DONT_TRUST = 0, TRUST = 1 };          /* a box without a symbol, and its two buttons */
 /* In seconds. A Mac waits 20 for the answer to its request, usbmuxd 30. */
-enum { REQUEST_WAITS = 15, QUESTION_STAYS = 120, TRUST_LASTS = 60, REFUSAL_LASTS = 600 };
+enum { REQUEST_WAITS = 15, QUESTION_STAYS = 120, TRUST_LASTS = 600, REFUSAL_LASTS = 600 };
 enum { MOST_WAITING = 4 };                              /* requests at a time, so that a computer can't keep all threads busy */
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;

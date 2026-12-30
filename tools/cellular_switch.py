@@ -12,6 +12,7 @@ except ImportError:
 SSH = 22
 WRONG_PASSWORD = 5  # what sshpass returns then
 SWITCH = "/usr/libexec/skeuse-cellular"
+POWEROFF = "/usr/libexec/skeuse_poweroff"  # see tools/poweroff
 PREFERENCES = "/private/var/mobile/Library/Preferences"
 SETTINGS = "com.skeuse.enhancements"  # of the page Cellular Data Network in Settings, see cellular.py
 APN = re.compile(r"[A-Za-z0-9._-]{1,100}")
@@ -97,11 +98,12 @@ def _save_apn(run, settings, apn):
         raise ValueError("the APN could not be saved on the iPhone, nothing was switched")
 
 def _shut_down(run, log):
+    # sync alone leaves the changes in the storage's own memory, and forcing the phone off would lose them.
     try:
-        run("sync; /sbin/halt", timeout=30)
+        run(f"[ ! -x {POWEROFF} ] || {POWEROFF} save; sync; /sbin/halt", timeout=30)
     except (ValueError, OSError):
         pass  # the connection ends together with iOS
-    for _ in range(30):
+    for _ in range(60):
         if not device._normal_iphones(device._usb_devices()):
             return
         time.sleep(1)

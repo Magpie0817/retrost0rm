@@ -13,6 +13,6 @@ exports:
                _fcntl, _flock, _fsctl, _gettimeofday, _notify_register_file_descriptor, _proc_listallpids, _proc_pidinfo,
                _reboot, _rename, _strcpy, _sync, _unmount,
                _pthread_cond_broadcast, _pthread_cond_timedwait, _pthread_getspecific, _pthread_key_create, _pthread_setspecific,
-               _arc4random, _ftruncate, _mmap, _munmap, _pthread_cond_destroy, _pthread_cond_init, _pthread_cond_timedwait_relative_np, _pthread_cond_wait,
+               _arc4random, _fchmod, _fstat, _ftruncate, _mmap, _munmap, _pthread_cond_destroy, _pthread_cond_init, _pthread_cond_timedwait_relative_np, _pthread_cond_wait,
                _pthread_equal, _pthread_self, _shm_open, _shm_unlink, _strsep ]
 ...

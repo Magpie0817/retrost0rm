@@ -14,6 +14,7 @@
  * serves it with native iOS 6 bootstrap calls. */
 #include <stdint.h>
 #include <string.h>
+#include <errno.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdarg.h>
@@ -33,8 +34,23 @@ extern kern_return_t bootstrap_look_up(mach_port_t, const char *, mach_port_t *)
 extern kern_return_t bootstrap_check_in(mach_port_t, const char *, mach_port_t *);
 extern kern_return_t mach_vm_read_overwrite(task_t, uint64_t, uint64_t, uint64_t, uint64_t *);
 
+#define LOG "/private/var/tmp/xpc6launch.log"
 static mach_port_t g_proxy;
 static int g_log = -1;
+
+/* These programs run as root, mobile and _wireless, and they share the log. Everybody may write to its folder, so only a
+ * plain file of that name counts: no link to some other file, which would get our lines. */
+static void open_log(void) {
+    struct stat s;
+    g_log = open(LOG, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_NONBLOCK, 0666);
+    if (g_log < 0) return;
+    if (fstat(g_log, &s) || !S_ISREG(s.st_mode) || s.st_nlink != 1) {
+        close(g_log);
+        g_log = -1;
+        return;
+    }
+    fchmod(g_log, 0666);
+}
 
 static void xpc6_log(const char *fmt, ...) {
     char b[1024];
@@ -42,7 +58,9 @@ static void xpc6_log(const char *fmt, ...) {
     va_start(ap, fmt);
     int n = vsnprintf(b, sizeof b, fmt, ap);
     va_end(ap);
-    if (n > 0 && g_log >= 0) (void)write(g_log, b, (size_t)n < sizeof b ? (size_t)n : sizeof b - 1);
+    if (n <= 0 || g_log < 0) return;
+    if (lseek(g_log, 0, SEEK_END) > 1 << 20) ftruncate(g_log, 0);   /* this program may run for months */
+    (void)write(g_log, b, (size_t)n < sizeof b ? (size_t)n : sizeof b - 1);
 }
 
 static uint32_t u32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
@@ -257,7 +275,8 @@ static void *proxy_thread(void *arg) {
     for (;;) {
         mach_msg_header_t *h = (mach_msg_header_t *)buf;
         memset(buf, 0, 64);
-        kern_return_t kr = mach_msg(h, MACH_RCV_MSG | MACH_RCV_LARGE, 0, sizeof buf - 8, g_proxy, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+        /* Without MACH_RCV_LARGE the kernel throws away what doesn't fit. With it, the message would stay first in line for ever. */
+        kern_return_t kr = mach_msg(h, MACH_RCV_MSG, 0, sizeof buf - 8, g_proxy, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
         if (kr) { xpc6_log("B rcv kr=0x%x\n", kr); continue; }
         const uint8_t *p = buf + sizeof(mach_msg_header_t);
         if (h->msgh_bits & MACH_MSGH_BITS_COMPLEX) {
@@ -420,10 +439,10 @@ int main(int argc, char **argv) {
     is_cellular = !strcmp(argv[0], "/usr/libexec/skeuse_cc_launch");
     is_commcenter = is_cellular && !strcmp(argv[1], "/usr/libexec/skeuse_commcenter10");
     is_signin = !strcmp(argv[0], "skeuse_signin_launch");
-    g_log = open("/private/var/tmp/xpc6launch.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
-    if (g_log >= 0 && lseek(g_log, 0, SEEK_END) > 256 * 1024 && !rename("/private/var/tmp/xpc6launch.log", "/private/var/tmp/xpc6launch.log.old")) {
+    open_log();
+    if (g_log >= 0 && lseek(g_log, 0, SEEK_END) > 256 * 1024 && !rename(LOG, LOG ".old")) {
         close(g_log);
-        g_log = open("/private/var/tmp/xpc6launch.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
+        open_log();
     }
     g_trace = access("/private/var/tmp/xpc6_trace", F_OK) == 0;
     if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &g_proxy)) return 70;
@@ -446,6 +465,7 @@ int main(int argc, char **argv) {
         execv(argv[1], argv + 1);
         _exit(127);
     }
+    if (pid < 0) return 71;   /* no memory or no room for another program: launchd tries again */
     g_child = pid;
     signal(SIGTERM, fwd);
     signal(SIGALRM, fwd);
@@ -459,7 +479,7 @@ int main(int argc, char **argv) {
     if (g_crash) pthread_create(&th, 0, crash_thread, 0);
     if (is_signin) pthread_create(&th, 0, end_unused, 0);
     int st = 0;
-    while (waitpid(pid, &st, 0) < 0) {}
+    while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
     xpc6_log("B child %d exited: status=0x%x (signal %d)\n", pid, st, st & 0x7f);
     return (st & 0x7f) ? 128 + (st & 0x7f) : (st >> 8) & 0xff;
 }

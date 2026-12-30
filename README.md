@@ -62,7 +62,7 @@ Tested on an iPhone 7 A1660 (`iPhone9,1`), unless it says otherwise. ✅ works, 
 | 🧪 Protection | A firewall, a stricter lock screen and more, see [Security](#security). Each part has been tested on its own on a real phone, except for the question before a new computer may connect: that has only been seen to refuse while the phone is locked. |
 | 🧪 Passcode | The parts it needs are built in and passed their tests, but nobody has unlocked a phone with it yet. Wait with it until this line has a ✅. |
 | 🧪 iMessage | Should work now that push notifications do, but **nobody has tried it yet.** Turning it on also sends a text message to Apple. |
-| ❌ Bluetooth headphones | [Reported](https://github.com/epf78tv/retrora1n/issues/9) to disconnect right after connecting. Two known faults with AirPods are repaired: they went silent after a pause, and calls lost them after ten seconds. That has only been tested in an emulator. Bluetooth is off at first, you can turn it on in **Settings > Bluetooth**. |
+| ❌ Bluetooth headphones | [Reported](https://github.com/epf78tv/retrora1n/issues/9) to disconnect right after connecting. One known fault with AirPods is repaired: they went silent after a pause. That has only been tested in an emulator. Calls don't work over Bluetooth on this iPhone. Bluetooth is off at first, you can turn it on in **Settings > Bluetooth**. |
 
 ## What you need
 - **An iPhone 7**, not the Plus. Look at **Settings > General > About > Model Number** and tap it to see the number with the A. A1660, A1779 and A1780 are `iPhone9,1` (Qualcomm modem), A1778 is `iPhone9,3` (Intel modem).
@@ -236,9 +236,9 @@ iOS 6 is from 2013. This build closes many of its known holes, but it can't make
 - **Never use *Erase Data* or *Erase All Content and Settings*.** They would also wipe what iOS 6 needs on this iPhone, and you'd have to install it again.
 
 **Over the air**
-- **A firewall** lets nobody open a connection to the phone, neither from the same Wi-Fi nor from the Internet. That's why syncing with iTunes over Wi-Fi doesn't work, and neither do apps that receive files over Wi-Fi.
+- **A firewall** lets nobody open a connection to the phone, neither from the same Wi-Fi nor from the Internet. That's why syncing with iTunes over Wi-Fi, apps that receive files over Wi-Fi and the buttons on AirPlay speakers don't work. One port is open to the same Wi-Fi, for an Apple TV that fetches a video from your phone.
 - **Wi-Fi:** the phone no longer joins open networks and ones with the old WEP by itself, you have to tap them. Stay away from public Wi-Fi anyway.
-- **Bluetooth** is off at first. When it's on, strangers can only reach the phone while its page in Settings is open. Accessories with an app of their own, messages in the car and games over Bluetooth don't work anymore.
+- **Bluetooth** is off at first. When it's on, strangers can only reach the phone while its page or the one for Personal Hotspot is open in Settings. Accessories with an app of their own, messages in the car and games over Bluetooth don't work anymore.
 - The chips for Wi-Fi and Bluetooth still run software from 2016 with known holes. Turn Bluetooth off when you don't need it.
 
 **On the Internet**

@@ -105,7 +105,8 @@ def _shut_down(run, log):
         if not device._normal_iphones(device._usb_devices()):
             return
         time.sleep(1)
-    log("The iPhone is still on. Turn it off with the slider.")
+    log("iOS has ended, but the iPhone didn't switch itself off. Enter DFU mode anyway,\n"
+        "the buttons still work.")
 
 def switch(cache, ask, can_start, offline=False, log=print):
     """Asks what to turn on or off and does it. Returns whether the iPhone was shut down to be started again.

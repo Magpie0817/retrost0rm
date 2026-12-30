@@ -7,7 +7,9 @@ DEFAULT_OUT="out/D10-unsigned.ipsw"
 last=0
 
 if ! xcode-select -p >/dev/null 2>&1; then
-    echo "Installing Xcode Command Line Tools..."
+    echo "macOS asks in a window of its own whether to install Apple's command line"
+    echo "tools. Click Install there. This goes on by itself when they are installed."
+    echo "If you closed that window, close this one too and start again."
     xcode-select --install >/dev/null 2>&1 || true
     until xcode-select -p >/dev/null 2>&1; do
         sleep 5
@@ -25,8 +27,9 @@ pause() {
     fi
 }
 
+# new: also offers the usual name, so that a build under another one can stay.
 select_archive() {
-    local path pick index
+    local path pick index note
     local -a files
     files=()
     OUT="$DEFAULT_OUT"
@@ -34,13 +37,18 @@ select_archive() {
         [ -f "$path" ] || continue
         files+=("$path")
     done
+    if [ "${1:-}" = new ] && [ ! -e "$DEFAULT_OUT" ]; then
+        files+=("$DEFAULT_OUT")
+    fi
     if [ "${#files[@]}" -eq 0 ] || { [ "${#files[@]}" -eq 1 ] && [ "${files[0]}" = "$DEFAULT_OUT" ]; }; then
         return 0
     fi
     echo "Select the archive for this action"
     index=1
     for path in "${files[@]}"; do
-        printf '  %d) %q\n' "$index" "$path"
+        note=""
+        [ -e "$path" ] || note=" (build a new one)"
+        printf '  %d) %q%s\n' "$index" "$path" "$note"
         index=$((index + 1))
     done
     read -r -p "Archive number (Enter cancels): " pick || return 1
@@ -99,13 +107,13 @@ while true; do
     echo "  5) Cellular on or off (after the setup of iOS 6)"
     echo "  6) Quit"
     echo "  h) Help"
-    if ! read -r -p "Choose 1-6 or h [6]: " choice; then
+    if ! read -r -p "Type a number or h and press Return (Return alone quits): " choice; then
         echo
         exit "$last"
     fi
     case "${choice:-6}" in
       1)
-        select_archive || continue
+        select_archive new || continue
         if [ -e "$OUT" ] || [ -L "$OUT" ]; then
             echo "IPSW exists, verifying..."
             verify_ipsw

@@ -55,11 +55,11 @@ Tested on an iPhone 7 A1660 (`iPhone9,1`), unless it says otherwise. ✅ works, 
 - **An iPhone 7**, not the Plus. Look at **Settings > General > About > Model Number** and tap it to see the number with the A. A1660, A1779 and A1780 are `iPhone9,1` (Qualcomm modem), A1778 is `iPhone9,3` (Intel modem).
 - **Its original screen.** With some replacement screens, touch [doesn't work](https://github.com/epf78tv/retrora1n/issues/3).
 - **It must be your own phone, and it has to activate normally on iOS 15.** This project doesn't remove Activation Lock or a carrier lock.
-- **A Mac** with 25 GB of free space and [Python](https://www.python.org/downloads/) 3.10 or newer. Apple's command line tools are installed automatically if they are missing.
+- **A Mac** with 30 GB of free space and [Python](https://www.python.org/downloads/) 3.10 or newer. If Apple's command line tools are missing, macOS offers to install them when you open the menu: click **Install**.
 - **A Lightning cable.** One with the older USB-A plug works best.
 - **A backup of your data.** Everything on the phone is erased, and iOS 6 can't use a backup from a newer iOS.
 
-Download the project with the green **Code** button above > **Download ZIP**, and unpack it to a place where it can stay. You need this folder every time you start the phone. Then double-click **retrora1n.command** to open the menu. Press **h** there for a short explanation of every step. If macOS blocks it the first time, open **System Settings > Privacy & Security**, scroll down and click **Open Anyway**.
+Download the project with the green **Code** button above > **Download ZIP**, and unpack it to a place where it can stay. You need this folder every time you start the phone. Then double-click **retrora1n.command** to open the menu. Type the number or letter you want and press **Return**: **h** explains every step, and Return alone closes the menu. If macOS blocks the file the first time, open **System Settings > Privacy & Security**, scroll down and click **Open Anyway**.
 
 ### DFU mode
 Several steps ask for DFU mode. Connect the phone to the Mac, then:

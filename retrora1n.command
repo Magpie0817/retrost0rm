@@ -73,12 +73,14 @@ while true; do
     echo
     echo "retrora1n installer"
     echo "Default build output: $DEFAULT_OUT"
+    echo "For the first time, take 4, 1, 2, 3 in this order. h explains every step."
     echo "  1) Build and verify the IPSW"
     echo "  2) Install"
     echo "  3) Just Boot"
     echo "  4) Save this phone's files (on stock iOS 15, before installing)"
     echo "  5) Quit"
-    if ! read -r -p "Choose 1-5 [5]: " choice; then
+    echo "  h) Help"
+    if ! read -r -p "Choose 1-5 or h [5]: " choice; then
         echo
         exit "$last"
     fi
@@ -142,15 +144,20 @@ while true; do
         python3 -B build.py save
         last=$?
         if [ "$last" -ne 0 ]; then
-            echo "Save failed." >&2
+            echo "Save failed. h explains this step." >&2
         fi
+        pause
+        ;;
+      h|H|help)
+        echo
+        python3 -B build.py help
         pause
         ;;
       5|q|Q)
         exit "$last"
         ;;
       *)
-        echo "Enter 1-5."
+        echo "Enter 1-5 or h."
         ;;
     esac
 done

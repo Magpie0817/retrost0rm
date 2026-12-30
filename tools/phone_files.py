@@ -20,7 +20,8 @@ PARTS = {
     "lockdown keys": "root/Library/Lockdown/device_*_key.pem",
 }
 # The phone's own device certificate and key, for push notifications and iMessage. iOS 15 keeps them in its keychain,
-# so they aren't among the parts above. tools/identity moves the file into iOS 6's keychain at the first start.
+# so they aren't among the parts above, and only jailbreak.py gets them. tools/identity moves the file into iOS 6's
+# keychain at the first start.
 IDENTITY = "identity.plist"
 IDENTITY_TARGET = "root/Library/Skeuse/identity.plist"
 # What iOS 6 can't do without them.
@@ -90,11 +91,18 @@ def unpack(data, target):
             count += 1
     return count
 
-def fetch(run, target, log):
-    """Copy the parts from the opened phone to a new folder. Never logs names or contents, they identify the phone."""
+def fetch(run, target, log, root="/mnt2"):
+    """Copy the parts from the phone, whose data is at root, to a new folder.
+
+    Never logs names or contents, they identify the phone."""
     target.mkdir(mode=0o700)
+    # Without the variable, the tar on iOS 15 adds a file like ._IC-Info.sisv for what iOS notes about a file.
+    command = f'[ -e "$1" ] || exit {NOT_FOUND}; COPYFILE_DISABLE=1 tar -cf - "$@"'
     for part, path in PARTS.items():
-        result = run(f'cd /mnt2 && set -- {path}; [ -e "$1" ] || exit {NOT_FOUND}; tar -cf - "$@"')
+        for _ in range(3):  # a running iOS can change a file while it's read
+            result = run(f"cd {root} && set -- {path}; {command}")
+            if result.returncode in (0, NOT_FOUND):
+                break
         if result.returncode == NOT_FOUND:
             state = "not found"
         elif result.returncode:
@@ -104,6 +112,11 @@ def fetch(run, target, log):
             count = unpack(result.stdout, target)
             state = missing(target).get(part, f"found ({count})")
         log(f"  {part}: {state}")
+
+def keep_identity(copy, pair):
+    path = copy / IDENTITY
+    path.touch(mode=0o600)
+    path.write_bytes(pair)
 
 def keep(copy, target, log):
     """Move a new copy to its final place and return what it lacks. An earlier save fills the gaps and is never lost."""
@@ -116,6 +129,9 @@ def keep(copy, target, log):
             path.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(target / PARTS[part], path)
             log(f"  {part}: taken from this phone's earlier save")
+        if (target / IDENTITY).is_file() and not (copy / IDENTITY).is_file():
+            keep_identity(copy, (target / IDENTITY).read_bytes())
+            log("  device key: taken from this phone's earlier save")
         target.rename(target.with_name(target.name + time.strftime("-until-%Y%m%d-%H%M%S")))
     copy.rename(target)
     return missing(target)

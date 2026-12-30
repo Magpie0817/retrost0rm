@@ -1,0 +1,92 @@
+"""What the script explains to its user. The help shows all of it, saving shows its part, and each text is only here.
+
+Every line has to fit a terminal with 80 columns."""
+from textwrap import indent
+
+try:
+    from . import device
+except ImportError:
+    import device
+
+FILES = """\
+activation certificate   for Siri
+modem ticket             for calls and mobile data
+device key               for push notifications and iMessage (nobody has
+                         confirmed yet that they work with it)"""
+
+BEFORE = """\
+1. iOS 15 is set up, or at least activated, with your SIM card in.
+2. No passcode:   Settings > Touch ID & Passcode > Turn Passcode Off
+3. Find My off:   Settings > your name > Find My > Find My iPhone
+4. It's plugged into this Mac and unlocked, and you tapped Trust."""
+
+JAILBREAK = """\
+iOS 15 keeps the device key where only the running system can read it. So
+the script starts iOS 15 once with the jailbreak palera1n. It only lives in
+memory: Apple's system isn't changed, your data stays, and the next restart
+ends it. If an app called palera1n shows up on the phone, leave it alone."""
+
+KEEP = """\
+Copy that folder to another drive, and keep it private: whoever has it can
+pretend to be your iPhone. The files work on no other phone. Every time you
+install iOS 6, they go back on the phone by themselves. The device key runs
+out three years after the activation, then you need iOS 15 for a new one."""
+
+DFU = device.dfu_instructions() + """
+The screen stays black. If the Apple logo shows up, try again. The script
+notices by itself when it worked. Keep a MacBook open and unlocked, and
+click Allow if it asks about a new accessory."""
+
+REPLUG = "unplug the cable at the Mac and plug it back in"
+
+def _part(title, *texts):
+    return f"{title}\n" + "\n\n".join(indent(text, "   ") for text in texts)
+
+def before_saving():
+    return "\n\n".join((
+        "This saves what Apple made for this iPhone when it was activated:", indent(FILES, "  "),
+        JAILBREAK, "On the iPhone, before you start:", indent(BEFORE, "  ")))
+
+def after_saving(folder):
+    return (f"Saved in {folder}.\n{KEEP}\n\n"
+            "Next, build and install iOS 6 (options 1 and 2). If you erase the phone and\n"
+            "set up iOS 15 again before that, save again: the device key is a new one then.")
+
+def text():
+    return "\n\n".join((
+        "retrora1n: iOS 6.1.4 for the iPhone 7",
+        "Installing erases the iPhone, and iOS 6 only starts with help from this Mac.\n"
+        "The first time, take the steps in this order: 4, 1, 2, 3.",
+        _part("4) Save this phone's files: once, while it still runs iOS 15",
+              "When an iPhone is activated, Apple makes files for this one phone. iOS 6\n"
+              "can't get them by itself, and installing erases them:",
+              indent(FILES, "  "),
+              "On the iPhone, before you start:\n" + indent(BEFORE, "  "),
+              "The script says what is still missing, and goes on by itself when it's\n"
+              "done. Then it asks for DFU mode, see below.",
+              JAILBREAK,
+              "The files are in the folder inputs/phone afterwards.\n" + KEEP),
+        _part("1) Build and verify the IPSW",
+              "Puts iOS 6 together on this Mac, the iPhone isn't needed for it. The\n"
+              "script asks which extras you want, and whether you want cellular."),
+        _part("2) Install",
+              "Erases the iPhone and installs iOS 6. You have to type ERASE first. The\n"
+              "script asks for DFU mode twice: to install, and to put your files back."),
+        _part("3) Just Boot",
+              "Starts iOS 6 and asks for DFU mode, too. You need this after every\n"
+              "restart, and when the battery was empty."),
+        _part("DFU mode", DFU),
+        _part("When it stops",
+              "Several tries are normal on the iPhone 7, and a failed start loses nothing.\n"
+              "The script notices most problems and asks for DFU mode again.",
+              f"- \"Checkmate!\" and nothing moves for 15 seconds:\n  {REPLUG}, once.\n"
+              "- The iPhone shows \"pongoOS>\": it just waits for the Mac. Leave the\n"
+              "  phone and the cable alone, the script goes on by itself.\n"
+              "- The iPhone stays at \"Booting\" for more than a minute:\n"
+              "  this start hangs. Enter DFU mode again.\n"
+              f"- The screen is black, but the script still waits for DFU:\n  {REPLUG}.\n"
+              "- It keeps failing: try another cable (USB-A is best) and another port,\n"
+              "  and restart the Mac.\n"
+              "- iOS 6 is on the iPhone already, but its files were never saved: restore\n"
+              "  the iPhone in Finder. That erases it and brings iOS 15 back for option 4."),
+        "README.md in this folder explains everything in more detail."))

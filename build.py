@@ -16,8 +16,10 @@ sys.path.insert(0, str(TOOLS))
 import device
 import extras
 import firmware
+import guide
 import hardware as board
 import image
+import jailbreak
 import kernel
 import phone_files
 import ramdisk
@@ -107,6 +109,19 @@ def ask(question):
     except EOFError:
         return ""
 
+def save(cache, saves, offline=False, without_key=False, log=print):
+    if not without_key:
+        try:
+            jailbreak.save(cache, saves, offline, log)
+            return
+        except jailbreak.Failed:
+            log("\nThe jailbreak didn't work. The activation certificate and the modem ticket can\n"
+                "also be saved without it, but not the device key.")
+            if ask("Save the other two now? [y/N]: ").lower() not in ("y", "yes"):
+                raise
+            device.renew_dfu(log)
+    ramdisk.save(cache, saves, offline, log)
+
 def confirm_erase(archive):
     print()
     print("WARNING: ERASES ALL DATA on the connected iPhone 7 (iPhone9,1 / iPhone9,3).")
@@ -123,6 +138,9 @@ def file_chooser(saves, log):
     def choose(ecid):
         if not chosen:
             files, gaps = phone_files.load(saves, ecid)
+            if not any(path == phone_files.IDENTITY_TARGET for path, *_ in files):
+                log("This phone's device key isn't saved. Push notifications and iMessage can't work without it,\n"
+                    "and only stock iOS 15 has it.")
             if gaps:
                 log(f"\nThis phone's files in {saves}:")
                 for part, use in phone_files.NEEDED.items():
@@ -144,7 +162,8 @@ def install(cache, archive, saves, offline=False, log=print):
     if firmware.check_archive(archive) != "patched":
         raise ValueError("stock kernel IPSW; build the patched IPSW first")
     if not any(path.is_dir() for path in saves.glob("*")):
-        log("No saved phone files yet. Siri and cellular need them, and only stock iOS 15 has them (see the README).")
+        log("No saved phone files yet. Siri and cellular need them, and only stock iOS 15 has them.\n"
+            "Save them first: option 4 in the menu, or python3 build.py save")
     confirm_erase(archive)
     sources.ensure_runtime(cache, offline)
     ramdisk.prepare_kit(cache, offline, log)
@@ -179,6 +198,7 @@ def fetch(cache, offline=False, chosen=frozenset(extras.KEYS)):
     sources.ensure_runtime(cache, offline)
     device.prepare_turdus(cache, offline)
     ramdisk.prepare_kit(cache, offline, print)
+    jailbreak.prepare(cache, offline)
     tweaks.fetch(cache, offline, extras.packages(chosen))
     print("Cache ready.")
 
@@ -190,13 +210,16 @@ def extra_keys(text):
 
 def main(argv=None):
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=("fetch", "build", "check", "save", "install", "fix-var", "boot"))
+    parser.add_argument("action", choices=("help", "fetch", "build", "check", "save", "install", "fix-var", "boot"),
+                        help="help explains every step")
     parser.add_argument("archive", nargs="?", type=Path)
     parser.add_argument("--inputs", type=Path, default=Path("inputs"))
     parser.add_argument("--cache", type=Path)
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--out", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--cellular", action="store_true", help="build with experimental cellular support")
+    parser.add_argument("--without-key", action="store_true",
+                        help="save without the jailbreak, the device key can't be saved then")
     parser.add_argument("--extras", type=extra_keys, metavar="LIST",
                         help=f"extra apps and features: all (default), none, or a list of {', '.join(extras.KEYS)}")
     args = parser.parse_args(argv)
@@ -204,9 +227,11 @@ def main(argv=None):
         parser.error("boot does not take an archive path")
     if args.cellular and args.action != "build":
         parser.error("--cellular is only for build")
+    if args.without_key and args.action != "save":
+        parser.error("--without-key is only for save")
     if args.extras is not None and args.action not in ("fetch", "build"):
         parser.error("--extras is only for fetch and build")
-    if args.action in ("fetch", "build", "save") and args.archive:
+    if args.action in ("help", "fetch", "build", "save") and args.archive:
         parser.error("archive path is only for check, install, or fix-var")
     if args.action in ("install", "fix-var") and args.archive is None and args.out == DEFAULT_OUTPUT:
         if any(p.is_file() and p.suffix.lower() == ".ipsw" and p != DEFAULT_OUTPUT
@@ -217,7 +242,9 @@ def main(argv=None):
     saves = args.inputs.resolve() / "phone"
     chosen = extras.parse("all") if args.extras is None else args.extras
     os.umask(0o077)
-    if args.action == "check":
+    if args.action == "help":
+        print(guide.text())
+    elif args.action == "check":
         check(archive)
     elif args.action == "fetch":
         fetch(cache, args.offline, chosen)
@@ -228,7 +255,7 @@ def main(argv=None):
     elif args.action == "fix-var":
         fix_var(cache, archive.absolute(), saves, args.offline)
     elif args.action == "save":
-        ramdisk.save(cache, saves, args.offline, print)
+        save(cache, saves, args.offline, args.without_key)
     else:
         boot(cache, args.offline)
 

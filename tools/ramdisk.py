@@ -316,10 +316,11 @@ def extract_var_tar_gz(ipsw_path, out_path, log=None):
         log(f"Prepared /private/var ({count} entries, {Path(out_path).stat().st_size / 1e6:.1f} MB).")
     return count
 
-def _ssh(sshpass, command, timeout=120, stdin=subprocess.DEVNULL):
+def _ssh(sshpass, command, timeout=120, stdin=subprocess.DEVNULL, port=SSH_PORT):
     cmd = [
-        str(sshpass), "-p", "alpine", "/usr/bin/ssh", "-p", str(SSH_PORT),
+        str(sshpass), "-p", "alpine", "/usr/bin/ssh", "-p", str(port),
         "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
+        "-o", "HostKeyAlgorithms=+ssh-rsa", "-o", "PubkeyAuthentication=no",
         "-o", "LogLevel=ERROR", "-o", "ConnectTimeout=10", "root@127.0.0.1",
         "export PATH=/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:$PATH; " + command,
     ]
@@ -344,9 +345,7 @@ def session(kit, ecid, log):
     if not sshpass.is_file():
         raise ValueError(f"missing sshpass: {sshpass}")
     # Only this phone may be connected, its files must never reach another one.
-    while device._normal_iphones(device._usb_devices()):
-        log("Unplug all other iPhones, iPads and iPods.")
-        time.sleep(5)
+    device.wait_until_alone(log)
     for stale in kit.glob("tmp*"):
         shutil.rmtree(stale, ignore_errors=True)
 
@@ -487,13 +486,16 @@ def _restart(run):
     time.sleep(3)
 
 def save(cache, saves, offline=False, log=None):
+    """Saves what lies on the data partition. The device key doesn't, only jailbreak.py gets it."""
     log = log or (lambda line: None)
     cache, saves = Path(cache).resolve(), Path(saves)
     log, log_path = device._tee_log(cache, "save", log)
     log(f"Log: {log_path}")
     kit = prepare_kit(cache, offline=offline, log=log)
 
-    log("The phone must run stock iOS 15, be activated and have no passcode. Its data is only read.")
+    log("The phone must run stock iOS 15, be activated and have no passcode. Its data\n"
+        "is only read. The device key for push notifications and iMessage can't be saved\n"
+        "this way.")
     log(device.dfu_instructions())
     ecid = device.wait_for_dfu(log)["ecid"]
     target = phone_files.folder(saves, ecid)
@@ -514,7 +516,7 @@ def save(cache, saves, offline=False, log=None):
                 gaps = phone_files.keep(copy, target, log)
                 log(f"Saved in {saves}. Keep these files private, they only work on this phone.")
             finally:
-                log(f"Restarting the phone. If it stays black, {RESTART}.")
+                log(f"Restarting the phone. If it stays black,\n{RESTART}.")
                 _restart(run)
     finally:
         if not run:

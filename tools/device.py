@@ -283,8 +283,14 @@ def wait_for_dfu(log=None, poll=1.0, timeout=None, hint=45):
         time.sleep(poll)
     raise ValueError("timed out waiting for DFU")
 
-def dfu_instructions():
-    return ("Enter DFU mode on iPhone 7:\n"
+def renew_dfu(log):
+    """Asks for DFU mode again. After a failed try the old one is no use, so this waits until it has ended."""
+    log(dfu_instructions("Enter DFU mode again, even if the screen is black:"))
+    while any(d.get("idVendor") == DFU_VID and d.get("idProduct") == DFU_PID for d in _usb_devices()):
+        time.sleep(1)
+
+def dfu_instructions(title="Enter DFU mode on iPhone 7:"):
+    return (f"{title}\n"
             "  1. Hold Power + Volume Down for 8s\n"
             "  2. Release Power, keep holding Volume Down ~5s (black screen)")
 
@@ -504,6 +510,12 @@ def _normal_iphones(devices):
         found.add((pid, str(d.get("USB Serial Number", "")),
                    str(d.get("locationID", d.get("IORegistryEntryLocation", "")))))
     return found
+
+def wait_until_alone(log):
+    """Waits as long as an iPhone, iPad or iPod is connected that isn't in DFU mode."""
+    while _normal_iphones(_usb_devices()):
+        log("Unplug all other iPhones, iPads and iPods.")
+        time.sleep(5)
 
 def _wait_for_normal_usb(before, log, timeout=USB_WATCH_SECONDS):
     started = time.monotonic()

@@ -1,4 +1,4 @@
-// Two-factor authentication for iOS 6's own sign-ins: iCloud, the App Store and iTunes, iMessage and FaceTime.
+// Two-factor authentication for iOS 6's own sign-ins: iCloud, iMessage, FaceTime, Game Center, the App Store and iTunes.
 //
 // iOS 6 sends the Apple ID and its password straight to each of these services. If the account has two-factor
 // authentication, they all say that the password is wrong. Since iOS 9 the phone signs in with Apple first, asks for the
@@ -19,6 +19,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <time.h>
 #include "frames.h"
 
 typedef signed char BOOL;
@@ -28,12 +29,16 @@ typedef void (*IMP)(void);
 typedef const void *CFTypeRef;
 typedef long CFIndex;
 typedef void (^Work)(void);
+typedef void (^Answer)(id request, id response, id error);
 #define nil ((id)0)
 
 extern Class objc_getClass(const char *), object_getClass(id);
 extern Method class_getInstanceMethod(Class, SEL);
-extern IMP method_setImplementation(Method, IMP);
-extern Ivar object_getInstanceVariable(id, const char *, void **);
+extern IMP method_setImplementation(Method, IMP), method_getImplementation(Method);
+extern const char *method_getTypeEncoding(Method);
+extern BOOL class_addMethod(Class, SEL, IMP, const char *types);
+extern Ivar class_getInstanceVariable(Class, const char *), object_getInstanceVariable(id, const char *, void **);
+extern long ivar_getOffset(Ivar);
 extern id objc_getAssociatedObject(id, const void *);
 extern void objc_setAssociatedObject(id, const void *, id, unsigned long);
 extern void *objc_autoreleasePoolPush(void);
@@ -52,11 +57,12 @@ extern CFIndex CFDataGetLength(CFTypeRef);
 extern void CFRelease(CFTypeRef);
 
 extern unsigned notify_register_check(const char *, int *), notify_get_state(int, unsigned long long *), notify_cancel(int);
-extern struct dispatch_queue_s _dispatch_main_q;
-extern void dispatch_async(void *queue, Work);
+extern void dispatch_async(void *queue, Work), dispatch_sync(void *queue, Work), *dispatch_queue_create(const char *, void *);
 extern void *dispatch_get_global_queue(long priority, unsigned long flags);
 
-@interface NSObject
+@interface NSObject {
+    Class isa;
+}
 + (id)dictionary;
 + (id)arrayWithObject:(id)object;
 + (id)numberWithInt:(int)value;
@@ -65,12 +71,13 @@ extern void *dispatch_get_global_queue(long priority, unsigned long flags);
 - (id)retain;
 - (oneway void)release;
 - (id)autorelease;
-- (id)copy;
+- (id)mutableCopy;
 - (Class)class;
 - (BOOL)isKindOfClass:(Class)class;
 - (BOOL)respondsToSelector:(SEL)selector;
 - (BOOL)isEqualToString:(id)other;
 - (unsigned)length;
+- (unsigned)hash;
 - (unsigned)count;
 - (unsigned short)characterAtIndex:(unsigned)index;
 - (id)objectAtIndex:(unsigned)index;
@@ -85,15 +92,20 @@ extern void *dispatch_get_global_queue(long priority, unsigned long flags);
 - (void)setExecuting:(BOOL)on;
 - (void)setFinished:(BOOL)on;
 - (void)connection:(id)connection didFailWithError:(id)error;
+- (void)performRequestWithHandler:(Answer)handler;
+// The app that this is in
++ (id)sharedApplication;
+- (unsigned)beginBackgroundTaskWithExpirationHandler:(Work)handler;
+- (void)endBackgroundTask:(unsigned)task;
+// The page for signing in to Messages and FaceTime
+- (void)_startTimeoutWithDuration:(double)seconds;
 // The App Store's
 - (id)signInResponse;
 - (id)userName;
 - (id)authenticationContext;
 - (BOOL)shouldSuppressDialogs;
-// iMessage's and FaceTime's
-- (id)email;
-- (int)serviceType;
-- (void)_notifyAuthenticationFailure:(id)registration error:(int)error info:(id)info;
+// Game Center's
+- (void)_authenticateUsername:(id)user password:(id)password validateOnly:(BOOL)only handler:(void (^)(id error))handler;
 @end
 @interface NSString : NSObject
 @end
@@ -245,14 +257,19 @@ static id reply_to(id question) {
 
 // --- The program that signs in ----------------------------------------------------------------------------------------
 
-enum { ICLOUD = 1, STORE = 2, IMESSAGE = 4, FACETIME = 5, NETWORK_MS = 150000 };
+enum { ICLOUD = 1, STORE = 2, GAME_CENTER = 6, NETWORK_MS = 150000 };
 typedef enum { NO_TOKEN, TOKEN, CANCELLED } Outcome;
 
-#ifndef PROGRAM  // a test has another one
+#ifndef PROGRAM  // a test has others
 #define PROGRAM "/usr/libexec/skeuse_signin10"
-#endif
+#define LAUNCHER "/usr/libexec/skeuse_xpc6launch"
 #define LOCK "/private/var/mobile/Library/Caches/com.skeuse.signin.lock"
 #define LOG "/private/var/mobile/Library/Logs/skeuse_signin.log"
+enum { TURN_MS = 180000 };
+#endif
+
+// The app that this is in. A service doesn't have one.
+static id this_app(void) { return [objc_getClass("UIApplication") sharedApplication]; }
 
 // Says whether somebody can see a question now: the screen is on and the phone isn't locked.
 static BOOL is_used(void) {
@@ -309,7 +326,7 @@ static pid_t start_program(int file) {
     posix_spawn_file_actions_adddup2(&files, file, 1);
     posix_spawn_file_actions_adddup2(&files, log, 2);
     pid_t child = 0;
-    if (posix_spawn(&child, "/usr/libexec/skeuse_xpc6launch", &files, &attributes, program, surroundings))
+    if (posix_spawn(&child, LAUNCHER, &files, &attributes, program, surroundings))
         child = 0;
     posix_spawn_file_actions_destroy(&files);
     posix_spawnattr_destroy(&attributes);
@@ -322,10 +339,11 @@ static pid_t start_program(int file) {
 static Outcome sign_in(NSString *user, NSString *password, int service, BOOL quiet, NSString **token) {
     if (![user length] || ![password length])
         return NO_TOKEN;
-    // One after the other: after the first one Apple knows this phone, and the next one works without a code.
+    // One after the other: after the first one Apple knows this phone, and the next one works without a code. But it doesn't
+    // wait for ever, because the one before could be asleep.
     int lock = open(LOCK, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600), ends[2], on = 1;
-    if (lock >= 0)
-        flock(lock, LOCK_EX);
+    for (int waited = 0; lock >= 0 && flock(lock, LOCK_EX | LOCK_NB) && waited < TURN_MS; waited += 100)
+        usleep(100000);
     Outcome outcome = NO_TOKEN;
     char *bytes = malloc(LONGEST_FRAME);
     if (bytes && !socketpair(AF_UNIX, SOCK_STREAM, 0, ends)) {
@@ -372,7 +390,20 @@ static IMP replace(const char *class, SEL selector, void *with) {
     return method ? method_setImplementation(method, (IMP)with) : NULL;
 }
 
-// --- iCloud: Settings, iOS 6's setup, and the service that renews sign-ins ----------------------------------------------
+// The same for a class that gets the method from the one above it, which stays as it is.
+static IMP replace_here(const char *class, SEL selector, void *with) {
+    Method method = class_getInstanceMethod(objc_getClass(class), selector);
+    IMP original = method ? method_getImplementation(method) : NULL;
+    if (method)
+        class_addMethod(objc_getClass(class), selector, (IMP)with, method_getTypeEncoding(method));
+    return original;
+}
+
+static id cancelled(NSString *domain, int code) {
+    return [objc_getClass("NSError") errorWithDomain:domain code:code userInfo:answer(@"NSLocalizedDescription", @"The sign-in was cancelled.")];
+}
+
+// --- iCloud: Settings, Mail and iOS 6's setup ----------------------------------------------------------------------------
 
 static char token_key;
 static void (*start_request)(id, SEL);
@@ -380,26 +411,29 @@ static id (*url_request)(id, SEL), (*url_credential)(id, SEL);
 
 // iOS 6 does this on a thread of its own and waits here until the answer has come.
 static void sign_in_and_start(id self, SEL command) {
-    id request = nil;
+    id request = nil, app = this_app();
     object_getInstanceVariable(self, "_request", (void **)&request);
-    if (is(request, "AAAuthenticateRequest") && [[request username] length] && [[request password] length]) {
-        void *pool = objc_autoreleasePoolPush();
-        NSString *token = nil;
-        BOOL app = !strcmp(getprogname(), "Preferences") || !strcmp(getprogname(), "Setup");
-        Outcome outcome = sign_in([request username], [request password], ICLOUD, !app && !is_used(), &token);
+    if (!is(request, "AAAuthenticateRequest") || ![[request username] length] || ![[request password] length]) {
+        start_request(self, command);
+        return;
+    }
+    void *pool = objc_autoreleasePoolPush();
+    // An app sleeps as soon as somebody leaves it, for example to look for the code. This keeps it awake for some minutes.
+    __block unsigned task = 0;
+    task = [app beginBackgroundTaskWithExpirationHandler:^{ [app endBackgroundTask:task]; }];
+    NSString *token = nil;
+    Outcome outcome = sign_in([request username], [request password], ICLOUD, !app && !is_used(), &token);
+    if (outcome == CANCELLED) {
+        [self setExecuting:1];
+        [self setFinished:0];
+        [self connection:nil didFailWithError:cancelled(@"NSCocoaErrorDomain", 3072)];
+    } else {
         if (outcome == TOKEN)
             objc_setAssociatedObject(request, &token_key, token, 1);
-        else if (outcome == CANCELLED) {
-            [self setExecuting:1];
-            [self setFinished:0];
-            id text = answer(@"NSLocalizedDescription", @"The sign-in was cancelled.");
-            [self connection:nil didFailWithError:[objc_getClass("NSError") errorWithDomain:@"NSCocoaErrorDomain" code:3072 userInfo:text]];
-        }
-        objc_autoreleasePoolPop(pool);
-        if (outcome == CANCELLED)
-            return;
+        start_request(self, command);
     }
-    start_request(self, command);
+    [app endBackgroundTask:task];
+    objc_autoreleasePoolPop(pool);
 }
 
 static id with_token(id self, SEL command, id (*original)(id, SEL)) {
@@ -415,6 +449,70 @@ static id with_token(id self, SEL command, id (*original)(id, SEL)) {
 }
 static id url_request_with_token(id self, SEL command) { return with_token(self, command, url_request); }
 static id url_credential_with_token(id self, SEL command) { return with_token(self, command, url_credential); }
+
+// --- All of Apple's services at once: the second step of iOS 6's setup, and later its accounts service -----------------------
+// iMessage and FaceTime sign in through that service, and it renews the sign-ins when it has to.
+
+static void (*perform_request)(id, SEL, Answer);
+
+// After a failure iOS 6 sends the same request once more at once. It gets the same answer then, so that nobody is asked twice
+// and Apple doesn't count a wrong password twice.
+enum { AT_ONCE = 5 };
+static struct { id response, error; unsigned of; time_t at; } last_answer;
+static void *answers;
+
+static void sign_in_and_perform(id self, SEL command, Answer handler) {
+    Class class = object_getClass(self);
+    Ivar place = class_getInstanceVariable(class, "accountParameters") ?: class_getInstanceVariable(class, "setupParameters");
+    id *list = place ? (id *)((char *)self + ivar_getOffset(place)) : NULL;
+    NSString *user = list ? string_in(*list, @"apple-id") : nil, *password = list ? string_in(*list, @"password") : nil;
+    if (!user || !password) {
+        perform_request(self, command, handler);
+        return;
+    }
+    unsigned of = [[objc_getClass("NSString") stringWithFormat:@"%@\n%@", user, password] hash];
+    Answer keep_and_hand_on = ^(id request, id response, id error) {
+        dispatch_sync(answers, ^{
+            [last_answer.response release];
+            [last_answer.error release];
+            last_answer.response = [response retain];
+            last_answer.error = [error retain];
+            last_answer.of = of;
+            last_answer.at = time(NULL);
+        });
+        handler(request, response, error);
+    };
+    dispatch_async(dispatch_get_global_queue(0, 0), ^{
+        void *pool = objc_autoreleasePoolPush();
+        __block id response = nil, error = nil;
+        dispatch_sync(answers, ^{
+            if (last_answer.of == of && time(NULL) - last_answer.at < AT_ONCE) {
+                response = [[last_answer.response retain] autorelease];
+                error = [[last_answer.error retain] autorelease];
+            }
+        });
+        NSString *token = nil;
+        Outcome outcome = NO_TOKEN;
+        if (!response && !error)
+            outcome = sign_in(user, password, ICLOUD, !this_app() && !is_used(), &token);
+        if (outcome == TOKEN) {
+            id before = *list;
+            *list = [before mutableCopy];
+            [*list setObject:token forKey:@"password"];
+            [before release];
+        }
+        if (response || error)
+            handler(self, response, error);
+        else if (outcome == CANCELLED)
+            keep_and_hand_on(self, nil, cancelled(@"com.apple.appleaccount", 0));
+        else
+            perform_request(self, command, keep_and_hand_on);
+        objc_autoreleasePoolPop(pool);
+    });
+}
+
+// The page in Settings for Messages and FaceTime gives up after 30 seconds. Nobody has the code by then.
+static void wait_for_the_code(id self, SEL command) { [self _startTimeoutWithDuration:ANSWER_WITHIN]; }
 
 // --- App Store and iTunes ----------------------------------------------------------------------------------------------
 
@@ -446,29 +544,20 @@ static BOOL sign_in_and_send_to_store(id self, SEL command, id *error) {
     return done;
 }
 
-// --- iMessage and FaceTime -----------------------------------------------------------------------------------------------
+// --- Game Center --------------------------------------------------------------------------------------------------------
 
-enum { FACETIME_REGISTRATION = 0, NO_PASSWORD = 0x11 };
-static BOOL (*send_to_messages)(id, SEL, id, id);
+static void (*send_to_game_center)(id, SEL, id, id, BOOL, void (^)(id));
 
-// This is on the main thread, so the sign-in happens beside it.
-static BOOL sign_in_and_send_to_messages(id self, SEL command, id registration, id password) {
-    if (![[registration email] length] || ![password length])
-        return send_to_messages(self, command, registration, password);
+static void sign_in_and_send_to_game_center(id self, SEL command, id user, id password, BOOL only, void (^handler)(id error)) {
     dispatch_async(dispatch_get_global_queue(0, 0), ^{
         void *pool = objc_autoreleasePoolPush();
         NSString *token = nil;
-        Outcome outcome = sign_in([registration email], password, [registration serviceType] == FACETIME_REGISTRATION ? FACETIME : IMESSAGE,
-                                  !is_used(), &token);
-        dispatch_async(&_dispatch_main_q, ^{
-            if (outcome == CANCELLED)
-                [self _notifyAuthenticationFailure:registration error:NO_PASSWORD info:nil];
-            else
-                send_to_messages(self, command, registration, token ?: password);
-        });
+        if (sign_in(user, password, GAME_CENTER, !is_used(), &token) == CANCELLED)
+            handler(cancelled(@"GKErrorDomain", 2));
+        else
+            send_to_game_center(self, command, user, token ?: password, only, handler);
         objc_autoreleasePoolPop(pool);
     });
-    return 1;
 }
 
 __attribute__((constructor)) static void start(void) {
@@ -477,13 +566,16 @@ __attribute__((constructor)) static void start(void) {
         return;
     if (!strcmp(name, "itunesstored"))
         send_to_store = (BOOL (*)(id, SEL, id *))replace("AuthenticateAttemptOperation", @selector(_sendAuthenticateRequest:), sign_in_and_send_to_store);
-    else if (!strcmp(name, "imagent")) {
-        dlopen("/System/Library/PrivateFrameworks/IMDAppleServices.framework/IMDAppleServices", RTLD_LAZY);
-        send_to_messages = (BOOL (*)(id, SEL, id, id))replace("IMDAppleIDRegistrationCenter", @selector(__reallySendAuthentication:password:), sign_in_and_send_to_messages);
-    } else {
+    else if (!strcmp(name, "gamed"))
+        send_to_game_center = (void (*)(id, SEL, id, id, BOOL, void (^)(id)))replace("GKClientProxy", @selector(_authenticateUsername:password:validateOnly:handler:), sign_in_and_send_to_game_center);
+    else {
         dlopen("/System/Library/PrivateFrameworks/AppleAccount.framework/AppleAccount", RTLD_LAZY);
         url_request = (id (*)(id, SEL))replace("AAAuthenticateRequest", @selector(urlRequest), url_request_with_token);
         url_credential = (id (*)(id, SEL))replace("AAAuthenticateRequest", @selector(urlCredential), url_credential_with_token);
         start_request = (void (*)(id, SEL))replace("AARequester", @selector(start), sign_in_and_start);
+        answers = dispatch_queue_create("com.skeuse.signin.answers", NULL);
+        perform_request = (void (*)(id, SEL, Answer))replace_here("AASetupAssistantDelegateTokenFetchRequest", @selector(performRequestWithHandler:), sign_in_and_perform);
+        replace_here("AASetupAssistantSetupDelegatesRequest", @selector(performRequestWithHandler:), sign_in_and_perform);
+        replace("CNFRegSignInController", @selector(_startTimeout), wait_for_the_code);
     }
 }

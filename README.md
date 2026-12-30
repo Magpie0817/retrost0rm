@@ -168,17 +168,17 @@ The same option turns everything off again.
 **APN:** you can also change it on the phone, in **Settings > General > Cellular > Cellular Data Network**. It applies within a few seconds once mobile data is on. Leave the field empty to go back to your carrier's.
 
 ## Signing in with your Apple ID
-iOS 6 is older than Apple's two-factor authentication. This version adds it for iCloud, Messages, FaceTime, the App Store and iTunes:
+iOS 6 is older than Apple's two-factor authentication. This version adds it for iCloud, Messages, FaceTime, Game Center, the App Store and iTunes:
 
 1. Enter your Apple ID and your password and sign in, as usual.
 2. Tap **Allow** on your other Apple device. It shows a six-digit code. If you have no other device, the code comes as a text message.
 3. A box for the code appears on the iPhone. Type it in and tap **OK**.
 
-Each of these services signs in on its own, so expect a new code for each one. If the sign-in doesn't work during the iOS 6 setup, skip the Apple ID there and sign in later in the Settings app.
+Each of these services signs in on its own, so you may need a code more than once. If the sign-in doesn't work during the iOS 6 setup, skip the Apple ID there and sign in later in the Settings app.
 
 **No code?** Tap **Cancel** in the box. The iPhone then shows what else Apple offers, for example a new code or a text message. You can also get a code by hand. On an iPhone with a newer iOS, go to **Settings > your name > Sign-In & Security > Two-Factor Authentication > Get Verification Code**. On a Mac, it's the same path in System Settings.
 
-**No box, and iOS 6 says that the password is wrong?** Then type the code directly after the password, without a space. Game Center always needs it this way. With the password `password` and the code `123456`, you type this:
+**No box, and iOS 6 says that the password is wrong?** Then type the code directly after the password, without a space. With the password `password` and the code `123456`, you type this:
 
 ```
 password123456

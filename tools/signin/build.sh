@@ -8,8 +8,10 @@ od=$src/../ondevice
 xcrun clang -fobjc-arc -Wall -Wextra -Werror "$src/test_pages.m" -framework Foundation -o test_pages
 ./test_pages
 # -w because SkeuseSignIn.m is made for 32 bits
-xcrun clang -fblocks -w "$src/test_dialogs.m" -framework Foundation -o test_dialogs
-./test_dialogs
+for test in test_dialogs test_requests; do
+    xcrun clang -fblocks -w "$src/$test.m" -framework Foundation -o $test
+    ./$test
+done
 
 name=SkeuseSignIn
 xcrun clang -target armv7s-apple-ios6.0 -marm -O2 -fblocks -fno-stack-protector -D_FORTIFY_SOURCE=0 -Wall -Wextra -Werror \

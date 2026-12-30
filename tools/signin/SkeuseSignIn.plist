@@ -7,10 +7,11 @@
 		<key>Executables</key>
 		<array>
 			<string>Preferences</string>
+			<string>MobileMail</string>
 			<string>Setup</string>
 			<string>accountsd</string>
 			<string>itunesstored</string>
-			<string>imagent</string>
+			<string>gamed</string>
 		</array>
 	</dict>
 </dict>

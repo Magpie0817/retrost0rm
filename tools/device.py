@@ -494,8 +494,9 @@ def find_boot_files(turdus, ecid=None, product=None):
     if not groups:
         raise ValueError("this folder doesn't have the files that start this iPhone. If iOS 6 is\n"
                          "on it already, use the project folder that you installed it with, or move\n"
-                         "its folder inputs in here, see \"A newer version\" in the README. Otherwise\n"
-                         "install iOS 6, which erases the iPhone: options 4, 1 and 2")
+                         "its folder inputs in here, see \"A newer version\" in the README. If you don't\n"
+                         "have that folder anymore, install again, which erases the iPhone: options 1\n"
+                         "and 2. If the iPhone still has iOS 15, take option 4 before that")
     if len(groups) != 1:
         raise ValueError("multiple device boot-file sets found")
     return next(iter(groups.values()))
@@ -611,4 +612,5 @@ def boot(cache, log=None, offline=False, attempts=5):
                 continue
             if attempt < attempts:
                 log("Failed before bootux. Re-enter DFU...")
-    raise ValueError(f"iOS 6 didn't start. Nothing on the iPhone is lost, take option 3 again (log: {log_path})")
+    raise ValueError("iOS 6 didn't start. Nothing on the iPhone is lost, take option 3 again.\n"
+                     f"If installing was never finished, take option 2 instead (log: {log_path})")

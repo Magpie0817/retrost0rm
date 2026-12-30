@@ -10,8 +10,11 @@ This is a fork of [epf78tv/retrora1n](https://github.com/epf78tv/retrora1n), whi
 - Apple's own Siri, with the certificate of your phone
 - swiping back from the left edge, like on newer iPhones
 - a working microphone, and a camera that stops refocusing all the time
+- signing in to your Apple ID with the code from your other devices
 - your iCloud Reminders, with the help of your Mac
 - Safari with a current engine, by [WebKit6](https://github.com/aronsz26/WebKit6)
+- a firewall, SSH with a key of your own, and Bluetooth that ignores strangers
+- certificates for Apple's servers that still count after January 2027
 - saving the phone's activation files and its device key, tweaks for today's services, and a brightness slider in the app switcher
 
 ![Dark mode in Messages, Settings, Calendar, Notes and Reminders](docs/dark-mode.png)
@@ -45,12 +48,15 @@ Tested on an iPhone 7 A1660 (`iPhone9,1`), unless it says otherwise. ✅ works, 
 | ✅ Modern websites in Safari | WebKit6 replaces the engine under Apple's Safari. Tested with eleven big sites, for example Wikipedia, Reddit, Amazon and OpenStreetMap. You can leave Safari while a page is still saving something. It carries on when you come back. |
 | ✅ Emoji keyboard | The bar with the categories used to be empty. Fixed, along with other pictures that stayed blank because of their width. |
 | ✅ Software updates are off | iOS 6 would otherwise find iOS 15 for the iPhone 7, download it by itself on Wi-Fi and offer to install it. **Settings > General > Software Update** now says that your software is up to date. |
+| 🧪 Signing in with your Apple ID | iOS 6 now asks for the six-digit code by itself, see [Signing in with your Apple ID](#signing-in-with-your-apple-id). This works up to Apple's server, but nobody has signed in with a real account yet. |
 | 🧪 iCloud | See [iCloud](#icloud). |
+| 🧪 After January 2027 | Apple is replacing the certificates that older iPhones need for signing in, push notifications, iMessage and FaceTime. This version already has the new ones. The servers of today all pass. The rest will show when Apple switches over. |
 | ✅ Long running times | Programs used to leave memory of the kernel behind, until iOS closed apps and services after some days of use. Fixed: 12,000 program starts in a row leave nothing behind. |
 | 🧪 Siri | Apple's own Siri signs in and answers, with your phone's activation certificate from step 1. It knows the time, dates and jokes, and looks up most other questions in Safari. Apple's server doesn't answer questions about stocks for iOS 6 anymore. The sound of the answers was distorted. Two causes are fixed and measured, but nobody has listened to the result yet. |
 | 🧪 Push notifications | With the device key from step 1, the phone connects to Apple's push service, over Wi-Fi and over mobile data. A bug in the kernel of iOS 10 was in the way. The script now repairs it at every start. That part has only been tested in an emulator so far, and the same repair by hand on a real phone. |
+| 🧪 Passcode | The parts it needs are built in and passed their tests, but nobody has unlocked a phone with it yet. Wait with it until this line has a ✅. |
 | 🧪 iMessage | Should work now that push notifications do, but **nobody has tried it yet.** Turning it on also sends a text message to Apple. |
-| ❌ Bluetooth headphones | [Reported](https://github.com/epf78tv/retrora1n/issues/9) to disconnect right after connecting. |
+| ❌ Bluetooth headphones | [Reported](https://github.com/epf78tv/retrora1n/issues/9) to disconnect right after connecting. Bluetooth is off at first, you can turn it on in **Settings > Bluetooth**. |
 
 ## What you need
 - **An iPhone 7**, not the Plus. Look at **Settings > General > About > Model Number** and tap it to see the number with the A. A1660, A1779 and A1780 are `iPhone9,1` (Qualcomm modem), A1778 is `iPhone9,3` (Intel modem).
@@ -125,9 +131,9 @@ Press **3** and put the phone in [DFU mode](#dfu-mode) again. If the first try f
 You need this step after every restart, and also after the battery has run out. Until then the phone shows the recovery screen or stays black. Nothing is lost.
 
 ## 5. Set up
-Go through the iOS 6 setup and join your Wi-Fi. For networks that only allow WPA3, switch the router to WPA2/WPA3 mixed mode. To use your Apple ID, you need a small trick, see [Signing in with your Apple ID](#signing-in-with-your-apple-id).
+Go through the iOS 6 setup and join your Wi-Fi. For networks that only allow WPA3, switch the router to WPA2/WPA3 mixed mode. How to use your Apple ID is described in [Signing in with your Apple ID](#signing-in-with-your-apple-id).
 
-SSH works over the USB cable only, not over Wi-Fi. See [Command line](#command-line).
+SSH works over the USB cable only, with a key that the script made for you. See [Command line](#command-line).
 
 ### Extras
 These are the extras from step 2.
@@ -156,25 +162,26 @@ The same option turns everything off again.
 **APN:** you can also change it on the phone, in **Settings > General > Cellular > Cellular Data Network**. It applies within a few seconds once mobile data is on. Leave the field empty to go back to your carrier's.
 
 ## Signing in with your Apple ID
-iOS 6 is older than Apple's two-factor authentication. It has no field for the six-digit code and only says that the password is wrong. The code goes into the password field instead, directly after the password:
+iOS 6 is older than Apple's two-factor authentication. This version adds it for iCloud, Messages, FaceTime, the App Store and iTunes:
 
-1. Enter your Apple ID and your password and sign in, as usual. This first try fails, but Apple sends you a code.
-2. Tap **Allow** on your other Apple device and note the six-digit code. If you have no other device, the code comes as a text message.
-3. Enter the password once more and type the code right behind it, without a space. With the password `password` and the code `123456`, you type this:
+1. Enter your Apple ID and your password and sign in, as usual.
+2. Tap **Allow** on your other Apple device. It shows a six-digit code. If you have no other device, the code comes as a text message.
+3. A box for the code appears on the iPhone. Type it in and tap **OK**.
 
-   ```
-   password123456
-   ```
-4. Sign in right away, because a code doesn't last long.
+Each of these services signs in on its own, so expect a new code for each one. If the sign-in doesn't work during the iOS 6 setup, skip the Apple ID there and sign in later in the Settings app.
 
-This goes for everything that asks for your Apple ID, such as iCloud, Messages, FaceTime, the App Store and Game Center. Not all of them have been tried on this phone yet. Expect a new code for each one. If it doesn't work during the iOS 6 setup, skip the Apple ID there and sign in later in the Settings app.
+**No code?** Tap **Cancel** in the box. The iPhone then shows what else Apple offers, for example a new code or a text message. You can also get a code by hand. On an iPhone with a newer iOS, go to **Settings > your name > Sign-In & Security > Two-Factor Authentication > Get Verification Code**. On a Mac, it's the same path in System Settings.
 
-**No code?** Get one by hand. On an iPhone with a newer iOS, go to **Settings > your name > Sign-In & Security > Two-Factor Authentication > Get Verification Code**. On a Mac, it's the same path in System Settings.
+**No box, and iOS 6 says that the password is wrong?** Then type the code directly after the password, without a space. Game Center always needs it this way. With the password `password` and the code `123456`, you type this:
+
+```
+password123456
+```
 
 **iCloud Mail** is different, because you add it by hand as a mail account. Use an [app-specific password](https://support.apple.com/102654) for it, without a code.
 
 ## iCloud
-Sign in under **Settings > iCloud**, with the code as described [above](#signing-in-with-your-apple-id).
+Sign in under **Settings > iCloud**, as described [above](#signing-in-with-your-apple-id).
 
 | Service | On iOS 6 |
 |---|---|
@@ -203,13 +210,13 @@ To connect another iPhone or to remove it, double-click **reminders.command** ag
 - **Haptics:** **Settings > Sounds**, at the end. *System Haptics* is for everything except the keyboard. *Keyboard Haptics* is off at first. While something records sound, nothing taps, so that you don't hear it in the recording.
 - **Go back:** swipe from the left edge to the right, in apps with a back button at the top. Switch it off in **Settings > Skeuse** if an app doesn't get along with it. Safari's pages aren't part of it.
 - **More options** are in **Settings > Skeuse**.
-- **Passcode: don't set one on iOS 6 yet.** It hasn't been tested on this build, and in a related project a passcode locked the phone again right after every unlock. It wouldn't encrypt your data either, see [Security](#security).
-- **Keep the project folder.** `inputs` holds the files that start *your* phone, and your activation files. Without it you have to install again.
+- **Passcode: don't set one on iOS 6 yet.** In a related project, a passcode locked the phone again right after every unlock. The cause is fixed here, but nobody has unlocked a phone with it yet. It wouldn't encrypt your data either, see [Security](#security).
+- **Keep the project folder.** `inputs` holds the files that start *your* phone, your activation files, and the key that opens the phone over the cable. Without it you have to install again.
 
 ### A newer version
 Whatever helps the phone to start works as soon as you start it from the new folder. Everything else only gets onto the phone when you install it, and that erases the phone.
 
-1. Move the folder `inputs` from the old project folder into the new one, before you open the new menu. If Finder says that there is one already, click **Replace**. Only if you have already saved files or installed iOS 6 with the new version, click **Stop** and keep the one that is there. If that one has no folder `phone` yet, or an empty one, move only `phone` out of the old `inputs` into it.
+1. Move the folder `inputs` from the old project folder into the new one, before you open the new menu. If Finder says that there is one already, click **Replace**. Only if you have already saved files or installed iOS 6 with the new version, click **Stop** and keep the one that is there. If that one has no folder `phone` yet, or an empty one, move only `phone` out of the old `inputs` into it. The folder `ssh` has to be the one from the version that installed iOS 6 on your phone.
 2. Press **4** while iOS 6 is running. The script says whether all files of your phone are saved, and what to do if one is missing. An older version didn't save the device key for push notifications and iMessage yet.
 3. To install, press **1**, **2** and **3**. If you use cellular, [turn it on](#6-cellular-experimental) again after that.
 
@@ -266,11 +273,11 @@ python3 build.py fix-var   # set up the phone's storage again, erases all data o
 
 `python3 build.py fetch` downloads the files for building beforehand, and `--offline` builds without a connection afterwards.
 
-To log in to iOS 6 over the cable, run this in the project folder. The password is `alpine`:
+To log in to iOS 6 over the cable, run this in the project folder. It uses the key in `inputs/ssh`, which the script made for the first build. No password opens the phone, also not the well-known `alpine`:
 
 ```sh
 inputs/ipsw/legacy-ios-kit/Legacy-iOS-Kit-main/bin/macos/iproxy 2222 22 -s 127.0.0.1 &
-ssh -p 2222 -o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@127.0.0.1
+ssh -p 2222 -i inputs/ssh/iphone -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@127.0.0.1
 ```
 
 ## Plans

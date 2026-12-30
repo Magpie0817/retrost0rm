@@ -91,10 +91,11 @@ def text():
               "own. It counts from the next start, and the script offers to do that."),
         _part("DFU mode", DFU),
         _part("Signing in with your Apple ID on iOS 6",
-              "iOS 6 has no field for the six-digit code from Apple. It only says that the\n"
-              "password is wrong. Sign in once with just the password, so that Apple sends\n"
-              "the code. Then type the password again and the code directly after it,\n"
-              "without a space. With the code 123456, that looks like this:",
+              "Sign in with your Apple ID and your password, and tap Allow on your other\n"
+              "device. iOS 6 then shows a box for the six-digit code.",
+              "If there's no box and iOS 6 says that the password is wrong, type the code\n"
+              "directly after the password, without a space. With the code 123456, that\n"
+              "looks like this:",
               "  password123456"),
         _part("When it stops",
               "Several tries are normal on the iPhone 7, and a failed start loses nothing.\n"

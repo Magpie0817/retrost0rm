@@ -21,11 +21,13 @@ import unicodedata
 from zipfile import ZipFile
 
 try:
-    from . import device, dmgio, phone_files
+    from . import device, dmgio, firmware, phone_files
 except ImportError:
-    import device, dmgio, phone_files
+    import device, dmgio, firmware, phone_files
 
-KIT_URL = "https://github.com/LukeZGD/Legacy-iOS-Kit/archive/refs/heads/main.tar.gz"
+KIT_URL = "https://github.com/LukeZGD/Legacy-iOS-Kit/archive/63179c3b4fe9d070bb0026f76feff8e763d1f37d.tar.gz"  # 16 December 2026
+KIT_SHA256 = "224d514fde85ad2fa4c05b9dd5be70fbe89b7be3c3f8be90f741912a1761fa2d"  # without the compression, GitHub may change that
+KIT_SERVERS = ("raw.githubusercontent.com", "updates.cdn-apple.com")  # there it gets the parts of its helper system
 RD_BUILD = "19H422"
 SSH_PORT = 6414
 HFS_EPOCH = 2082844800
@@ -97,17 +99,31 @@ def _patch_kit(kit):
         if new in src:
             continue
         if src.count(old) != 1:
-            raise ValueError("Legacy iOS Kit restore.sh changed upstream")
+            raise ValueError(f"this Legacy iOS Kit doesn't fit: {kit}\nDelete this folder and try again, the script downloads the right one then")
         src = src.replace(old, new)
         changed = True
     if changed:
         sh.write_text(src, encoding="utf-8")
+
+def _make_runnable(kit):
+    """A copy from the Internet, a cloud drive or a backup can lack the right to run its programs."""
+    bins = kit / "bin" / "macos"
+    for path in bins.rglob("*"):
+        if path.is_file():
+            try:
+                path.chmod(0o755)
+            except OSError:
+                pass
+    if bins.is_dir():
+        subprocess.run(["/usr/bin/xattr", "-dr", "com.apple.quarantine", str(bins)],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 def prepare_kit(cache, offline=False, log=None):
     cache = Path(cache).resolve()
     kit = _kit_dir(cache)
     if kit is not None:
         _patch_kit(kit)
+        _make_runnable(kit)
         return kit
     if offline:
         raise FileNotFoundError(f"missing Legacy iOS Kit in {cache / 'legacy-ios-kit'}; run fetch online first")
@@ -117,12 +133,17 @@ def prepare_kit(cache, offline=False, log=None):
         log("Downloading Legacy iOS Kit...")
     with tempfile.TemporaryDirectory(dir=base) as scratch:
         tgz = Path(scratch) / "kit.tar.gz"
-        subprocess.run(
-            ["/usr/bin/curl", "--http1.1", "-fL", "-#", "--proto", "=https",
-             "--proto-redir", "=https", "--retry", "5", "--retry-all-errors",
-             "-o", str(tgz), KIT_URL],
-            check=True,
-        )
+        for wait in (3, 10, 30, 0):
+            if not subprocess.run(["/usr/bin/curl", "--http1.1", "-fL", "-#", "--proto", "=https", "--proto-redir", "=https",
+                                   "--connect-timeout", "30", "--speed-limit", "1024", "--speed-time", "30",
+                                   "-o", str(tgz), KIT_URL]).returncode:
+                break
+            time.sleep(wait)
+        else:
+            raise ValueError("Legacy iOS Kit can't be downloaded. Check the Internet connection and try again")
+        with gzip.open(tgz) as stream:
+            if firmware.digest(stream).hex() != KIT_SHA256:
+                raise ValueError(f"SHA-256 mismatch: {KIT_URL}")
         staging = Path(scratch) / "extract"
         staging.mkdir()
         with tarfile.open(tgz, "r:gz") as tar:
@@ -137,22 +158,27 @@ def prepare_kit(cache, offline=False, log=None):
         roots = [p for p in staging.iterdir() if p.is_dir() and (p / "restore.sh").is_file()]
         if len(roots) != 1:
             raise ValueError("unexpected Legacy iOS Kit layout")
-        target = base / roots[0].name
+        target = base / "Legacy-iOS-Kit-main"  # the README names this folder
         if target.exists():
             shutil.rmtree(target)
         shutil.move(str(roots[0]), str(target))
-    bins = target / "bin" / "macos"
-    if bins.is_dir():
-        for path in bins.rglob("*"):
-            if path.is_file():
-                try:
-                    path.chmod(0o755)
-                except OSError:
-                    pass
-        subprocess.run(["/usr/bin/xattr", "-dr", "com.apple.quarantine", str(bins)],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    _make_runnable(target)
     _patch_kit(target)
     return target
+
+def check_servers(kit):
+    """The kit fetches the parts of its helper system when it starts it for the first time. When installing, the phone is already
+    erased by then, so this looks beforehand whether that will work."""
+    if any(kit.glob(f"saved/iPhone9,*/ramdisk_{RD_BUILD}/*.trustcache")):  # the last part
+        return
+    for server in KIT_SERVERS:
+        for _ in range(3):
+            if not subprocess.run(["/usr/bin/curl", "-s", "-o", "/dev/null", "--max-time", "20", f"https://{server}/"]).returncode:
+                break
+            time.sleep(1)
+        else:
+            raise ValueError(f"this Mac can't reach {server}, and part 2 of installing needs it.\n"
+                             "Check the Internet connection or use another network. Nothing on the iPhone was changed")
 
 def _read_extents(dmg, hfs_off, bs, size, extents):
     rem = size
@@ -325,6 +351,7 @@ def _ssh(sshpass, command, timeout=120, stdin=subprocess.DEVNULL, port=SSH_PORT,
            "-o", "HostKeyAlgorithms=+ssh-rsa", "-o", "LogLevel=ERROR", "-o", "ConnectTimeout=10"]
     ways = [[str(sshpass), "-p", "alpine", *ssh, "-o", "PubkeyAuthentication=no"]]
     if key and key.exists():
+        key.chmod(0o600)  # ssh ignores a key that others could read, for example one from a backup
         ways.insert(0, [*ssh, "-i", str(key), "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes"])
     for way in ways:
         try:
@@ -357,7 +384,7 @@ def session(kit, ecid, log):
         shutil.rmtree(stale, ignore_errors=True)
 
     cmd = ["bash", str(kit / "restore.sh"),
-           "--no-version-check", "--no-color", "--no-finder", "--old-menu", "--sshrd"]
+           "--no-version-check", "--no-color", "--no-finder", "--no-internet-check", "--old-menu", "--sshrd"]
     env = dict(os.environ, TERM="xterm", device_rd_build=RD_BUILD, skeuse_dfu_only="1")
     master, slave = pty.openpty()
     try:
@@ -492,6 +519,7 @@ def _restart(run):
         pass
     time.sleep(3)
 
+@device.finder_waits()
 def save(cache, saves, offline=False, log=None):
     """Saves what lies on the data partition. The device key doesn't, only jailbreak.py gets it."""
     log = log or (lambda line: None)
@@ -536,6 +564,7 @@ def save(cache, saves, offline=False, log=None):
     elif not gaps:
         log("Done. The phone goes back to iOS 15, installing puts the files back.")
 
+@device.finder_waits()
 def rebuild_var(cache, ipsw_path, choose, offline=False, log=None):
     """choose gets the phone's ECID before anything is erased and returns the files to put back."""
     log = log or (lambda line: None)

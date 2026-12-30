@@ -11,6 +11,7 @@ def public(key):
         key.parent.mkdir(parents=True, exist_ok=True)
         key.parent.chmod(0o700)
         subprocess.run(["/usr/bin/ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "iPhone with iOS 6", "-f", str(key)], check=True)
+    key.chmod(0o600)  # ssh refuses a key that others could read, for example one from a backup
     result = subprocess.run(["/usr/bin/ssh-keygen", "-y", "-P", "", "-f", str(key)], capture_output=True, text=True)
     if result.returncode or not result.stdout.startswith("ssh-ed25519 "):
         raise ValueError(f"the key for the iPhone can't be read: {key}")

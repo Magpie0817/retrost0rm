@@ -145,6 +145,3 @@ def add_cellular(stage, donor):
     shutil.copytree(donor / BUNDLES, stage / BUNDLES, symlinks=True, copy_function=shutil.copyfile)
 
     patch_cache(stage / (CACHE + "armv7s"))
-    # Only the iOS 6 securityd should open the keychain, skeuse-cellular refuses to run beside this one.
-    job = "com.skeuse.securityd10.plist"
-    (stage / JOBS / job).rename(stage / ".skeuse_backup/disabled_daemons" / job)

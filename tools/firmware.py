@@ -83,7 +83,10 @@ class Download:
         cache = Path(cache)
         target = cache / self.name
         if target.exists():
-            return target, self.verify(target)
+            try:
+                return target, self.verify(target)
+            except ValueError as error:
+                raise ValueError(f"{error}\nThis file is damaged. Delete it and try again, the script downloads it then") from error
         if offline:
             raise FileNotFoundError(f"missing {self.name} in {cache}; run fetch online first")
         cache.mkdir(parents=True, exist_ok=True)

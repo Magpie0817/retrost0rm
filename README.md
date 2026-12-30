@@ -68,7 +68,7 @@ Tested on an iPhone 7 A1660 (`iPhone9,1`), unless it says otherwise. ✅ works, 
 - **An iPhone 7**, not the Plus. Look at **Settings > General > About > Model Number** and tap it to see the number with the A. A1660, A1779 and A1780 are `iPhone9,1` (Qualcomm modem), A1778 is `iPhone9,3` (Intel modem).
 - **Its original screen.** With some replacement screens, touch [doesn't work](https://github.com/epf78tv/retrora1n/issues/3).
 - **It must be your own phone, and it has to activate normally on iOS 15.** This project doesn't remove Activation Lock or a carrier lock.
-- **A Mac** with 30 GB of free space and [Python](https://www.python.org/downloads/) 3.10 or newer. If Apple's command line tools are missing, macOS offers to install them when you open the menu: click **Install**.
+- **A Mac** with 30 GB of free space and [Python](https://www.python.org/downloads/) 3.10 or newer. If Apple's command line tools are missing, macOS offers to install them when you open the menu: click **Install**. The project folder has to be on the Mac's own drive or on one formatted as APFS, not as exFAT. This was only tested on macOS 27, but older versions from about macOS 12 on should work, too.
 - **A Lightning cable.** One with the older USB-A plug works best.
 - **A backup of your data.** Everything on the phone is erased, and iOS 6 can't use a backup from a newer iOS.
 
@@ -82,7 +82,7 @@ Several steps ask for DFU mode. Connect the phone to the Mac, then:
 
 The screen stays black. If the Apple logo or a cable shows up, try again. The script notices by itself when it worked.
 
-If Finder offers to update or restore the phone during any of the steps, click **Cancel**. Restoring erases the phone.
+If Finder offers to update or restore the phone during any of the steps, click **Cancel**. Restoring erases the phone. While the script installs or starts iOS 6, Finder doesn't show any iPhone.
 
 ## 1. Save your activation files
 **Do this before you install.** When an iPhone is activated, Apple makes files for this one phone. iOS 6 can't get them on its own, and installing erases them. Without them iOS 6 still runs, but the parts that need them don't:
@@ -224,7 +224,7 @@ Whatever helps the phone to start works as soon as you start it from the new fol
 
 1. Move the folder `inputs` from the old project folder into the new one, before you open the new menu. If Finder says that there is one already, click **Replace**. Only if you have already saved files or installed iOS 6 with the new version, click **Stop** and keep the one that is there. If that one has no folder `phone` yet, or an empty one, move only `phone` out of the old `inputs` into it. The folder `ssh` has to be the one from the version that installed iOS 6 on your phone.
 2. Press **4** while iOS 6 is running. The script says whether all files of your phone are saved, and what to do if one is missing. An older version didn't save the device key for push notifications and iMessage yet.
-3. To install, press **1**, **2** and **3**. If you use cellular, [turn it on](#6-cellular-experimental) again after that.
+3. To install, press **1**, **2** and **3**. The script doesn't install a file that another version has built. If you use cellular, [turn it on](#6-cellular-experimental) again after that.
 
 ## Security
 iOS 6 is from 2013. This build closes many of its known holes, but it can't make the phone as safe as a current iPhone.

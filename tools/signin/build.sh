@@ -23,7 +23,9 @@ xcrun ld -arch armv7s -platform_version ios 6.0 6.0 -dylib -undefined dynamic_lo
 cc=(xcrun clang -target arm64-apple-ios10.0 -O1 -fblocks -fno-stack-protector -Wall -Wextra -Werror
     -Wno-unused-parameter -Wno-incompatible-sysroot)
 ld=(xcrun ld -arch arm64 -platform_version ios 10.0 10.0 -bind_at_load)
-"${cc[@]}" -fobjc-arc -fno-objc-msgsend-selector-stubs -c "$src/skeuse_signin10.m" -o skeuse_signin10.o
+plain=-fno-objc-msgsend-selector-stubs  # iOS 10 doesn't know these. Compilers that are too old to make them don't know the option
+xcrun clang $plain -E -x c /dev/null > /dev/null 2>&1 || plain=
+"${cc[@]}" -fobjc-arc $plain -c "$src/skeuse_signin10.m" -o skeuse_signin10.o
 "${ld[@]}" -e _main -sectcreate __TEXT __info_plist "$src/Info.plist" -o skeuse_signin10 skeuse_signin10.o \
     "$src"/tbd/*.tbd "$od/tbd64/libSystem.tbd"
 python3 -B "$od/macho64_relink.py" skeuse_signin10

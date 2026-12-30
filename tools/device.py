@@ -1,4 +1,5 @@
 import base64
+from contextlib import contextmanager
 import hashlib
 import os
 from pathlib import Path
@@ -73,6 +74,8 @@ CHIP_ID = 0x8010
 BOARDS = {0x08: "iPhone9,1", 0x0C: "iPhone9,3"}
 USB_WATCH_SECONDS = 180
 USB_HINT_SECONDS = 30  # a start that works shows up after 10 to 17 seconds
+# What Finder uses to look at every iPhone
+FINDER = ("AMPDevicesAgent", "AMPDeviceDiscoveryAgent", "MobileDeviceUpdater")
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 def _digest(path, algorithm):
@@ -107,6 +110,8 @@ def prepare_turdus(cache, offline=False):
         raise ValueError("turdus archive SHA-384 mismatch")
     target = turdus_dir(cache)
     if _valid_turdus(target):
+        for name in BINARIES:
+            (target / "bin" / name).chmod(0o755)  # a cloud drive or a backup doesn't always keep that
         return target
     staging = Path(tempfile.mkdtemp(prefix="turdus.tmp-", dir=cache))
     try:
@@ -128,9 +133,8 @@ def prepare_turdus(cache, offline=False):
             path.chmod(0o755)
         (staging / "image4").mkdir(exist_ok=True)
         (staging / "block").mkdir(exist_ok=True)
-        if target.exists():
-            raise ValueError(f"corrupt turdus cache at {target} (back up image4/block before removing)")
-        staging.rename(target)
+        # In a folder whose programs are damaged or missing, what starts this phone has to stay (image4 and block).
+        shutil.copytree(staging, target, dirs_exist_ok=True)
     finally:
         if staging.exists():
             shutil.rmtree(staging, ignore_errors=True)
@@ -182,6 +186,25 @@ def _write_pongo(folder, turdusra1n):
     for path, guard in zip(files, (True, False)):
         path.write_bytes(build_pongo(turdusra1n, guard))
     return lambda hung: files[hung >= GUARD_TRIES]
+
+_finder_waits = 0
+
+@contextmanager
+def finder_waits():
+    """Finder looks at every iPhone that appears, also at one in DFU mode while something else talks to it. It stands still
+    until this is over, and always goes on then: without that, it sees no iPhone until its user logs out."""
+    global _finder_waits
+
+    def tell(what):
+        subprocess.run(["/usr/bin/killall", what, *FINDER], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    _finder_waits += 1
+    try:
+        tell("-STOP")
+        yield
+    finally:
+        _finder_waits -= 1
+        if not _finder_waits:  # a step can be part of a longer one
+            tell("-CONT")
 
 def _usb_devices():
     if sys.platform != "darwin":
@@ -410,6 +433,7 @@ def _tee_log(cache, prefix, log):
 
     return emit, path
 
+@finder_waits()
 def restore(cache, archive, log=None, offline=False, attempts=4, check=None):
     """check gets the phone's ECID before anything is erased, it can stop the restore with an error."""
     log = log or (lambda line: None)
@@ -434,10 +458,8 @@ def restore(cache, archive, log=None, offline=False, attempts=4, check=None):
                     log(str(exc))
                     rc = 1
                 if rc != 0:
-                    if attempt < attempts:
-                        log("pwned DFU failed. Re-enter DFU to retry...")
-                        continue
-                    raise ValueError(f"pwned DFU failed (log: {log_path})")
+                    log("pwned DFU failed." + (" Re-enter DFU to retry..." if attempt < attempts else ""))
+                    continue
             state = {"pick": False, "yes": 0, "stall_at": None, "limit": 0}
 
             def watch(line, master, process):
@@ -467,15 +489,16 @@ def restore(cache, archive, log=None, offline=False, attempts=4, check=None):
                 hung += 1
                 if attempt < attempts:
                     log("Re-enter DFU to retry restore...")
-                    continue
-                raise
+                continue
             if rc == 0:
                 files = find_boot_files(turdus, ecid=info["ecid"], product=info["product"])
                 log("Part 1 of 2 is done. Leave this window open, part 2 needs DFU mode again.")
                 return files
             if attempt < attempts:
                 log("Restore interrupted. Re-enter DFU to retry...")
-    raise ValueError(f"restore failed (log: {log_path})")
+    raise ValueError("part 1 didn't work this time. Take option 2 again, as often as you like. If it\n"
+                     "keeps failing, use another cable (USB-A is best) or another port, and restart the\n"
+                     f"Mac. Until it works, the iPhone may show a cable or stay black (log: {log_path})")
 
 def find_boot_files(turdus, ecid=None, product=None):
     image4 = Path(turdus) / "image4"
@@ -563,6 +586,7 @@ def _wait_for_normal_usb(before, log, guard, timeout=USB_WATCH_SECONDS):
     log("Timed out waiting for iPhone USB.")
     return False
 
+@finder_waits()
 def boot(cache, log=None, offline=False, attempts=5):
     log = log or (lambda line: None)
     cache = Path(cache).resolve()

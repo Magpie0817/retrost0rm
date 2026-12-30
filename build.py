@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 import argparse
 from contextlib import contextmanager
+import hashlib
 import os
 from pathlib import Path
+import plistlib
 import shlex
 import shutil
 import signal
@@ -32,6 +34,9 @@ import tweaks
 STOCK_HASH = "b1f0a0b7f96ec5639db532409bbd481a6afff32b23d6c2c9de818ced99debbb4"
 DEFAULT_OUTPUT = Path("out/D10-unsigned.ipsw")
 ENDINGS = (signal.SIGHUP, signal.SIGTERM)
+WORK = "building-"
+# These only deal with the phone. A build stays as it is when they change.
+NOT_IN_A_BUILD = {"cellular_switch.py", "device.py", "guide.py", "jailbreak.py", "phone_files.py", "ramdisk.py"}
 
 @contextmanager
 def mounted(dmg, *, owners):
@@ -59,6 +64,47 @@ def volumes(inputs, stock, donor, output, release, ipsw, ffmpeg, key, cellular, 
             "--out", output,
         ], check=True)
 
+def version():
+    """Stands for everything in this folder that goes into a build."""
+    result = hashlib.sha256()
+    for path in sorted(TOOLS.rglob("*")):
+        name = path.relative_to(TOOLS).as_posix()
+        if path.is_file() and name not in NOT_IN_A_BUILD and "__pycache__" not in name and not path.name.startswith("."):
+            result.update(f"{name}\0{path.stat().st_size}\0".encode() + path.read_bytes())
+    return result.hexdigest()[:16]
+
+def check_drive(folder):
+    """Looks for what iOS's files need, before gigabytes are downloaded and unpacked."""
+    with tempfile.TemporaryDirectory(dir=folder) as scratch:
+        file = Path(scratch) / "file"
+        file.touch()
+        try:
+            os.link(file, file.with_name("link"))
+        except OSError:
+            raise ValueError("this drive can't hold the files of iOS, it's formatted as exFAT, for example. Move the\n"
+                             "project folder to the Mac's own drive, or to one formatted as APFS") from None
+
+def clear_leftovers(folder):
+    """A build that was cut off, by a power failure for example, leaves up to 16 GB."""
+    for old in folder.glob(f"{WORK}*"):
+        try:
+            os.kill(int(old.name[len(WORK):].partition("-")[0]), 0)
+        except ProcessLookupError:
+            pass
+        except (ValueError, OSError):
+            continue
+        else:
+            continue  # it's still working, in another window
+        print("Removing what a build left that was cut off...", flush=True)
+        images = plistlib.loads(subprocess.run(["hdiutil", "info", "-plist"], capture_output=True, check=True).stdout)["images"]
+        for image in images:
+            if Path(image.get("image-path", "")).is_relative_to(old.resolve()):
+                for part in image["system-entities"]:
+                    if "mount-point" in part:
+                        subprocess.run(["hdiutil", "detach", "-force", part["mount-point"]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(["/bin/chmod", "-R", "u+rwX", str(old)], stderr=subprocess.DEVNULL)
+        subprocess.run(["/bin/rm", "-rf", str(old)])
+
 def build(cache, offline, output, key, cellular=False, chosen=frozenset(extras.KEYS), replace=False):
     if sys.platform != "darwin" or sys.version_info < (3, 10):
         raise ValueError("macOS with Python 3.10+ required")
@@ -70,12 +116,16 @@ def build(cache, offline, output, key, cellular=False, chosen=frozenset(extras.K
     if output.is_relative_to(cache.resolve()):
         raise ValueError("output path cannot be inside cache dir")
     output.parent.mkdir(parents=True, exist_ok=True)
+    check_drive(output.parent)
+    clear_leftovers(output.parent)
     if shutil.disk_usage(output.parent).free < 20 * 1024**3:
         raise ValueError("need at least 20 GiB free")
+    made_by = version()  # now, in case the folder is updated in the meantime
+    ssh_key.public(key)  # a key that can't be read shows up before gigabytes are downloaded
     packages = tweaks.fetch(cache, offline, extras.packages(chosen))
     ipsw, member = firmware.D10.obtain(cache, offline)
     ffmpeg, _ = sources.FFMPEG.obtain(cache, offline)
-    with tempfile.TemporaryDirectory(dir=output.parent) as folder:
+    with tempfile.TemporaryDirectory(prefix=f"{WORK}{os.getpid()}-", dir=output.parent) as folder:
         work = Path(folder)
         release, metadata = sources.prepare(cache, offline, work / "dependencies")
         stock = work / "stock.dmg"
@@ -92,7 +142,7 @@ def build(cache, offline, output, key, cellular=False, chosen=frozenset(extras.K
         patched = kernel.build(ipsw)
         candidate = work / "unsigned.ipsw"
         notes = {"Cellular": cellular, "Extras": extras.text(extras.without(chosen, tweaks.skipped)), "DeviceKey": True,
-                 "Key": ssh_key.public(key).split()[1]}
+                 "Key": ssh_key.public(key).split()[1], "Version": made_by}
         firmware.package(ipsw, member, system, patched, candidate, notes)
         with candidate.open("rb") as src:
             checksum = firmware.digest(src).hex()
@@ -108,13 +158,18 @@ def build(cache, offline, output, key, cellular=False, chosen=frozenset(extras.K
 def about(archive):
     notes = firmware.contents(archive)
     if not notes:
-        return ("Built by an older version of this script, which doesn't take over the device\n"
-                "key: push notifications and iMessage can't work. Build it again (option 1).")
+        return "Built by an older version of this script."
     return f"Cellular: {'yes' if notes['Cellular'] else 'no'}. Extra apps and features: {notes['Extras']}."
+
+def check_version(archive):
+    if firmware.contents(archive).get("Version") != version():
+        raise ValueError("this file was built by another version of this script, so the iPhone wouldn't get\n"
+                         "what this one has. Build it again (option 1)")
 
 def check(path):
     kind = firmware.check_archive(path)
     if kind == "patched":
+        check_version(path)
         print("D10AP/D101AP / 14D27 — IPSW OK (patched kernel + rootfs).")
         print(about(path))
     else:
@@ -181,12 +236,14 @@ def file_chooser(archive, saves, log):
         return chosen[ecid]
     return choose
 
+@device.finder_waits()
 def install(cache, archive, saves, offline=False, log=print, key=None):
     archive = Path(archive)
     if not archive.is_file():
         raise FileNotFoundError(f"IPSW not found: {archive}")
     if firmware.check_archive(archive) != "patched":
         raise ValueError("stock kernel IPSW; build the patched IPSW first")
+    check_version(archive)
     made_for = firmware.contents(archive).get("Key")
     if key and made_for and (not key.exists() or ssh_key.public(key).split()[1] != made_for):
         raise ValueError("this file was built with another key than the one in inputs/ssh,\n"
@@ -199,7 +256,9 @@ def install(cache, archive, saves, offline=False, log=print, key=None):
             "python3 build.py save")
     confirm_erase(archive)
     sources.ensure_runtime(cache, offline)
-    ramdisk.prepare_kit(cache, offline, log)
+    kit = ramdisk.prepare_kit(cache, offline, log)
+    if not offline:
+        ramdisk.check_servers(kit)
     choose = file_chooser(archive, saves, log)
     files = device.restore(cache, archive, log=log, offline=offline, check=choose)
     try:
@@ -293,6 +352,9 @@ def main(argv=None):
     saves, key = args.inputs.resolve() / "phone", args.inputs.resolve() / "ssh/iphone"
     chosen = extras.parse("all") if args.extras is None else args.extras
     os.umask(0o077)
+    if args.action not in ("help", "check"):  # asleep, the Mac would lose the iPhone. This ends together with the script
+        subprocess.Popen(["/usr/bin/caffeinate", "-di", "-w", str(os.getpid())], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if args.action == "help":
         print(guide.text())
     elif args.action == "check":

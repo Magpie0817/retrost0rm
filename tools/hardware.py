@@ -283,9 +283,10 @@ def sign_in(stage, donor, owners):
     (stage / SECURITYD_FOLDER).mkdir(parents=True)
     shutil.copyfile(stage / "private/var/Keychains/TrustStore.sqlite3", stage / SECURITYD_FOLDER / "TrustStore.sqlite3")
     owners[SECURITYD_FOLDER] = [0, 0, 0o700, stat.S_IFDIR]
-    # The release's own try at this, which was never switched on
-    job = "com.skeuse.gsad.plist"
-    (stage / JOBS / job).rename(stage / ".skeuse_backup/disabled_daemons" / job)
+    # The release's own try at this, which was never switched on, and its job for the program that has another one here.
+    # Only iOS 6's securityd should open iOS 6's keychain, skeuse-cellular refuses to run beside that job.
+    for job in ("com.skeuse.gsad.plist", "com.skeuse.securityd10.plist"):
+        (stage / JOBS / job).rename(stage / ".skeuse_backup/disabled_daemons" / job)
 
 def entitlements(path):
     """The rights in a program's own signature. codesign shows none if another tool than Apple's has signed it."""

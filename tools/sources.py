@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+import platform
 import re
 import shutil
 import subprocess
@@ -46,7 +47,7 @@ def _install_wheels(cache, offline, destination):
 
 def ensure_runtime(cache, offline=False, destination=None):
     destination = Path(destination) if destination is not None else Path(cache) / "runtime"
-    tag = f"{sys.implementation.cache_tag}\n"
+    tag = f"{sys.implementation.cache_tag} {platform.machine()}\n"  # some of the libraries are for one kind of processor
     marker = destination / ".complete"
     if marker.is_file() and marker.read_text() == tag:
         if str(destination) not in sys.path:

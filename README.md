@@ -200,7 +200,7 @@ To connect another iPhone or to remove it, double-click **reminders.command** ag
 - **Haptics:** **Settings > Sounds**, at the end. *Keyboard Haptics* is off at first.
 - **Go back:** swipe from the left edge to the right, in apps with a back button at the top. Switch it off in **Settings > Skeuse** if an app doesn't get along with it. Safari's pages aren't part of it.
 - **More options** are in **Settings > Skeuse**.
-- **Passcode:** it locks the screen, but unlike on a normal iPhone it doesn't encrypt your data. Someone who has your phone and a cable can read what is on it. Don't keep anything on it that has to stay secret if you lose it.
+- **Passcode: don't set one on iOS 6 yet.** It hasn't been tested on this build, and in a related project a passcode locked the phone again right after every unlock. It wouldn't encrypt your data either: someone who has your phone and a cable can read what is on it. Don't keep anything on it that has to stay secret if you lose it.
 - **Keep the project folder.** `inputs` holds the files that start *your* phone, and your activation files. Without it you have to install again. To use a newer version of this project, move `inputs` into the new folder.
 
 ## Problems

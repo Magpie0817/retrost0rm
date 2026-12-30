@@ -128,7 +128,7 @@ def _with_ios6(saves, ecid, log):
         return log("\nThis iPhone runs iOS 6 already, and its files are saved.\nYou don't need this step.")
     names = ", ".join(f"{part} (for {phone_files.NEEDED[part]})" for part in gaps)
     raise ValueError("this iPhone runs iOS 6 already, and only iOS 15 has its files.\n"
-                     + _wrap(f"Not saved in this folder: {names}.") + "\n"
+                     + _wrap(f"Missing in this folder, or no longer valid: {names}.") + "\n"
                      "- If you saved them with another project folder, move its folder inputs in\n"
                      "  here, see \"A newer version\" in the README.\n"
                      "- If you can do without them, you don't need this step.\n"

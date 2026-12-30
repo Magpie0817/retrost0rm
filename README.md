@@ -59,7 +59,7 @@ Tested on an iPhone 7 A1660 (`iPhone9,1`), unless it says otherwise. ✅ works, 
 - **A Lightning cable.** One with the older USB-A plug works best.
 - **A backup of your data.** Everything on the phone is erased, and iOS 6 can't use a backup from a newer iOS.
 
-Download the project with the green **Code** button above > **Download ZIP**, and unpack it to a place where it can stay. You need this folder every time you start the phone. Then double-click **retrora1n.command** to open the menu. Type the number or letter you want and press **Return**: **h** explains every step, and Return alone closes the menu. If macOS blocks the file the first time, open **System Settings > Privacy & Security**, scroll down and click **Open Anyway**.
+Download the project with the green **Code** button above > **Download ZIP**, and unpack it to a place where it can stay. You need this folder every time you start the phone. If you already use an older version, read [A newer version](#a-newer-version) first. Then double-click **retrora1n.command** to open the menu. Type the number or letter you want and press **Return**: **h** explains every step, and Return alone closes the menu. If macOS blocks the file the first time, open **System Settings > Privacy & Security**, scroll down and click **Open Anyway**.
 
 ### DFU mode
 Several steps ask for DFU mode. Connect the phone to the Mac, then:

@@ -31,6 +31,7 @@ extern pid_t waitpid(pid_t, int *, int);
 extern int execv(const char *, char *const[]);
 extern kern_return_t bootstrap_look_up(mach_port_t, const char *, mach_port_t *);
 extern kern_return_t bootstrap_check_in(mach_port_t, const char *, mach_port_t *);
+extern kern_return_t mach_vm_read_overwrite(task_t, uint64_t, uint64_t, uint64_t, uint64_t *);
 
 static mach_port_t g_proxy;
 static int g_log = -1;
@@ -302,6 +303,89 @@ static void *proxy_thread(void *arg) {
     return 0;
 }
 
+/* iOS 6's crash reporter can't read a 64-bit program. It crashes itself, launchd starts it again after 10 seconds, and
+ * only after the second time does the program end that crashed: 11 seconds without a modem, for example. So the kernel
+ * reports the crash of the child here, this program notes the place, and the child ends at once. */
+static mach_port_t g_crash;
+
+static int read64(task_t task, uint64_t from, void *to, size_t size) {
+    uint64_t got = 0;
+    return !mach_vm_read_overwrite(task, from, size, (uintptr_t)to, &got) && got == size;
+}
+
+/* A code address as "library+offset". dyld keeps the list of what it has loaded: address, path, date. */
+static void name_place(task_t task, const char *what, uint64_t place) {
+    static struct { uint64_t base, path, date; } images[1024];
+    static uint32_t count;
+    static int known;
+    if (!known) {
+        struct { uint64_t address, size; int32_t format; } where;   /* struct task_dyld_info */
+        mach_msg_type_number_t words = sizeof where / 4;
+        struct { uint32_t version, count; uint64_t list; } all;     /* the start of struct dyld_all_image_infos */
+        known = 1;
+        if (!task_info(task, 17 /* TASK_DYLD_INFO */, (task_info_t)&where, &words) && read64(task, where.address, &all, sizeof all)) {
+            count = all.count < 1024 ? all.count : 1024;
+            if (!read64(task, all.list, images, count * sizeof images[0])) count = 0;
+        }
+    }
+    uint32_t best = count;
+    for (uint32_t i = 0; i < count; i++)
+        if (images[i].base <= place && (best == count || images[i].base > images[best].base)) best = i;
+    char path[256] = "?";
+    uint64_t base = best < count ? images[best].base : 0;
+    for (size_t n = sizeof path; best < count && n >= 32 && !read64(task, images[best].path, path, n); n /= 2) {}
+    path[sizeof path - 1] = 0;
+    const char *name = strrchr(path, '/');
+    xpc6_log("C %s 0x%llx %s+0x%llx\n", what, place, name ? name + 1 : path, place - base);
+}
+
+static void *crash_thread(void *arg) {
+    (void)arg;
+    for (;;) {
+#pragma pack(push, 4)
+        struct {
+            mach_msg_header_t h;
+            mach_msg_body_t body;
+            mach_msg_port_descriptor_t thread, task;
+            NDR_record_t ndr;
+            int32_t type;
+            uint32_t codes;
+            int64_t code[2];
+            uint8_t rest[128];
+        } m;
+        struct { mach_msg_header_t h; NDR_record_t ndr; kern_return_t result; } answer;
+#pragma pack(pop)
+        memset(&m, 0, sizeof m);
+        if (mach_msg(&m.h, MACH_RCV_MSG, 0, sizeof m, g_crash, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL)) continue;
+        if (m.h.msgh_id == 2405 /* mach_exception_raise */ && m.h.msgh_bits & MACH_MSGH_BITS_COMPLEX && m.body.msgh_descriptor_count == 2) {
+            struct { uint64_t x[29], fp, lr, sp, pc; uint32_t flags, more; } cpu;
+            mach_msg_type_number_t words = sizeof cpu / 4;
+            uint64_t frame[2];
+            xpc6_log("C crash %d: code=0x%llx address=0x%llx\n", m.type, m.code[0], m.code[1]);
+            memset(&cpu, 0, sizeof cpu);
+            if (!thread_get_state(m.thread.name, 6 /* ARM_THREAD_STATE64 */, (thread_state_t)&cpu, &words)) {
+                name_place(m.task.name, "at", cpu.pc);
+                name_place(m.task.name, "lr", cpu.lr);
+                for (int i = 0; i < 16 && read64(m.task.name, cpu.fp, frame, sizeof frame) && frame[0] > cpu.fp; i++) {
+                    name_place(m.task.name, "<-", frame[1]);
+                    cpu.fp = frame[0];
+                }
+            }
+        }
+        memset(&answer, 0, sizeof answer);
+        answer.h.msgh_bits = MACH_MSGH_BITS(MACH_MSGH_BITS_REMOTE(m.h.msgh_bits), 0);
+        answer.h.msgh_size = sizeof answer;
+        answer.h.msgh_remote_port = m.h.msgh_remote_port;
+        answer.h.msgh_id = m.h.msgh_id + 100;
+        answer.ndr = NDR_record;
+        answer.result = KERN_SUCCESS;
+        m.h.msgh_remote_port = 0;
+        if (mach_msg(&answer.h, MACH_SEND_MSG, sizeof answer, 0, 0, MACH_MSG_TIMEOUT_NONE, 0)) xpc6_log("C no answer sent\n");
+        mach_msg_destroy(&m.h);
+    }
+    return 0;
+}
+
 static pid_t g_child;
 /* launchd stops the job: stop the child too. After 20 seconds launchd would only end this program, and the child would
  * keep its service. When iOS is shut down, launchd waits for that for ever and the iPhone doesn't switch off. */
@@ -337,11 +421,26 @@ int main(int argc, char **argv) {
     is_commcenter = is_cellular && !strcmp(argv[1], "/usr/libexec/skeuse_commcenter10");
     is_signin = !strcmp(argv[0], "skeuse_signin_launch");
     g_log = open("/private/var/tmp/xpc6launch.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
+    if (g_log >= 0 && lseek(g_log, 0, SEEK_END) > 256 * 1024 && !rename("/private/var/tmp/xpc6launch.log", "/private/var/tmp/xpc6launch.log.old")) {
+        close(g_log);
+        g_log = open("/private/var/tmp/xpc6launch.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
+    }
     g_trace = access("/private/var/tmp/xpc6_trace", F_OK) == 0;
     if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &g_proxy)) return 70;
     mach_port_insert_right(mach_task_self(), g_proxy, g_proxy, MACH_MSG_TYPE_MAKE_SEND);
     mach_port_t real = bootstrap_port;
     task_set_special_port(mach_task_self(), TASK_BOOTSTRAP_PORT, g_proxy);
+    /* The child keeps this one too, and this program gets its own back. */
+    exception_mask_t crash_mask = EXC_MASK_CRASH;
+    mach_port_t crash_port = 0;
+    exception_behavior_t crash_behavior = 0;
+    thread_state_flavor_t crash_flavor = 0;
+    mach_msg_type_number_t crash_count = 1;
+    if (!mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &g_crash)) {
+        mach_port_insert_right(mach_task_self(), g_crash, g_crash, MACH_MSG_TYPE_MAKE_SEND);
+        task_get_exception_ports(mach_task_self(), EXC_MASK_CRASH, &crash_mask, &crash_count, &crash_port, &crash_behavior, &crash_flavor);
+        task_set_exception_ports(mach_task_self(), EXC_MASK_CRASH, g_crash, (exception_behavior_t)(EXCEPTION_DEFAULT | MACH_EXCEPTION_CODES), 0);
+    }
     pid_t pid = fork();
     if (pid == 0) {
         execv(argv[1], argv + 1);
@@ -353,9 +452,11 @@ int main(int argc, char **argv) {
     signal(SIGINT, fwd);
     signal(SIGHUP, fwd);
     task_set_special_port(mach_task_self(), TASK_BOOTSTRAP_PORT, real);
+    if (g_crash) task_set_exception_ports(mach_task_self(), EXC_MASK_CRASH, crash_port, crash_port ? crash_behavior : EXCEPTION_DEFAULT, crash_flavor);
     xpc6_log("B launched %s pid=%d proxy=0x%x real=0x%x\n", argv[1], pid, g_proxy, real);
     pthread_t th;
     pthread_create(&th, 0, proxy_thread, 0);
+    if (g_crash) pthread_create(&th, 0, crash_thread, 0);
     if (is_signin) pthread_create(&th, 0, end_unused, 0);
     int st = 0;
     while (waitpid(pid, &st, 0) < 0) {}

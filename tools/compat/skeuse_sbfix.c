@@ -8,6 +8,7 @@
 #include <mach-o/dyld.h>
 #include <mach-o/loader.h>
 #include <mach-o/nlist.h>
+#include "skeuse_passcode.h"
 extern const char *getprogname(void);
 
 static void *(*o_aa_clientInfo_c)(void *, void *) = NULL;
@@ -336,8 +337,7 @@ static int my_MKBGetDeviceLockState(void *opts) {
 
 static signed char my_passcode_set(void *self, void *cmd) {
     (void)self; (void)cmd;
-    int st = skeuse_sep_lock_state();
-    return st >= 0 && st != 3;
+    return passcode_is_set(skeuse_sep_lock_state(), "/private/var/mobile/Library/Preferences/com.skeuse.passcode");
 }
 
 static signed char my_passcode_locked(void *self, void *cmd) {

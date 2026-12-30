@@ -35,7 +35,7 @@ AGAIN = ("Start iOS 15, make sure it has no passcode and the SIM card works, "
          "and wait a few minutes before you save again")
 KEY_AGAIN = "Restart the phone, check that it's activated, and save again"
 OLD_KEY = textwrap.fill("WARNING: the device key wasn't saved this time, so the one from your earlier save stays. If the "
-                        f"phone was erased after that, it's outdated. {KEY_AGAIN}.", 78)
+                        f"phone was erased after that, it's outdated. {KEY_AGAIN} with the jailbreak (option 4).", 79)
 
 # Same steps as the kit's mount_filesystems, but the system and data volumes are opened read-only.
 OPEN = """

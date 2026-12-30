@@ -497,7 +497,7 @@ def save(cache, saves, offline=False, log=None):
     log("The phone must run stock iOS 15, be activated and have no passcode. Its data\n"
         "is only read. The device key for push notifications and iMessage can't be saved\n"
         "this way.")
-    log(device.dfu_instructions())
+    device.ask_for_dfu(log)
     ecid = device.wait_for_dfu(log)["ecid"]
     target = phone_files.folder(saves, ecid)
     if target.exists() and phone_files.missing(target).keys() <= {phone_files.KEY}:
@@ -543,8 +543,7 @@ def rebuild_var(cache, ipsw_path, choose, offline=False, log=None):
         var_tgz = Path(scratch) / "var.tar.gz"
         extract_var_tar_gz(ipsw_path, var_tgz, log=log)
 
-        log("Enter DFU for /private/var setup:")
-        log(device.dfu_instructions())
+        device.ask_for_dfu(log)
         ecid = device.wait_for_dfu(log)["ecid"]
         files = choose(ecid)
 

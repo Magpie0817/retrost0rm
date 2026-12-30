@@ -74,8 +74,9 @@ def text():
         _part("1) Build and verify the IPSW",
               "Puts iOS 6 together on this Mac, the iPhone isn't needed for it. The\n"
               "script asks which extras you want, and whether you want cellular. To\n"
-              "change that later, or to use a newer version of this project, take this\n"
-              "option again, and install again."),
+              "change that later, take this option again, and install again.",
+              "If you come from an older version of this project, move its folder inputs\n"
+              "in here first, see \"A newer version\" in README.md."),
         _part("2) Install",
               "Erases the iPhone and installs iOS 6. You have to type ERASE first. The\n"
               "script asks for DFU mode twice: to install, and to put your files back."),

@@ -17,11 +17,11 @@ This is a fork of [epf78tv/retrora1n](https://github.com/epf78tv/retrora1n), whi
 ![Dark mode in Messages, Settings, Calendar, Notes and Reminders](docs/dark-mode.png)
 
 > [!WARNING]
-> **Work in progress.** This is a first version of the guide, and [some parts](#what-works) don't work or haven't been tested yet. All steps have run on a real iPhone 7, once, but the new way of saving in [step 1](#1-save-your-activation-files) is still being tested. Installing and starting often need several tries. Unless you want to help with testing, wait for the first release.
+> **Work in progress.** This is a first version of the guide, and [some parts](#what-works) don't work or haven't been tested yet. All steps have run on a real iPhone 7, but only on one. Installing often needs several tries. Unless you want to help with testing, wait for the first release.
 >
 > Installing **erases the phone**. And iOS 6 only starts with help from your Mac: after every restart you have to [boot it](#4-boot) again.
 
-**Contents:** [What works](#what-works) · [What you need](#what-you-need) · [1. Save your activation files](#1-save-your-activation-files) · [2. Build](#2-build) · [3. Install](#3-install) · [4. Boot](#4-boot) · [5. Set up](#5-set-up) · [6. Cellular](#6-cellular-experimental) · [iCloud](#icloud) · [Everyday use](#everyday-use) · [Problems](#problems) · [Back to iOS 15](#back-to-ios-15)
+**Contents:** [What works](#what-works) · [What you need](#what-you-need) · [1. Save your activation files](#1-save-your-activation-files) · [2. Build](#2-build) · [3. Install](#3-install) · [4. Boot](#4-boot) · [5. Set up](#5-set-up) · [6. Cellular](#6-cellular-experimental) · [iCloud](#icloud) · [Everyday use](#everyday-use) · [Security](#security) · [Problems](#problems) · [Back to iOS 15](#back-to-ios-15)
 
 ## What works
 Tested on an iPhone 7 A1660 (`iPhone9,1`), unless it says otherwise. ✅ works, 🧪 needs more testing, ❌ doesn't work yet.
@@ -48,7 +48,8 @@ Tested on an iPhone 7 A1660 (`iPhone9,1`), unless it says otherwise. ✅ works, 
 | 🧪 iCloud | See [iCloud](#icloud). |
 | ✅ Long running times | Programs used to leave memory of the kernel behind, until iOS closed apps and services after some days of use. Fixed: 12,000 program starts in a row leave nothing behind. |
 | 🧪 Siri | Apple's own Siri signs in and answers, with your phone's activation certificate from step 1. It knows the time, dates and jokes, and looks up most other questions in Safari. Apple's server doesn't answer questions about stocks for iOS 6 anymore. The sound of the answers was distorted. A fix is in, but not confirmed yet. |
-| 🧪 iMessage and push notifications | **Nobody has confirmed yet that they work.** Apple only lets a phone in that shows its own device key. Step 1 now saves this key from iOS 15, and installing puts it back on the phone. Turning iMessage on also sends a text message to Apple. |
+| 🧪 Push notifications | With the device key from step 1, the phone connects to Apple's push service, over Wi-Fi and over mobile data. A bug in the kernel of iOS 10 was in the way. The script now repairs it at every start. That part has only been tested in an emulator so far, and the same repair by hand on a real phone. |
+| 🧪 iMessage | Should work now that push notifications do, but **nobody has tried it yet.** Turning it on also sends a text message to Apple. |
 | ❌ Bluetooth headphones | [Reported](https://github.com/epf78tv/retrora1n/issues/9) to disconnect right after connecting. |
 
 ## What you need
@@ -78,7 +79,7 @@ If Finder offers to update or restore the phone during any of the steps, click *
 |---|---|
 | Activation certificate | Siri |
 | Modem ticket | Calls and mobile data |
-| Device key | Push notifications and iMessage. The script saves the key and puts it back, but nobody has confirmed yet that they work with it. The key is good for three years after the activation, then you need iOS 15 once more for a new one. |
+| Device key | Push notifications and iMessage. The key is good for three years after the activation, then you need iOS 15 once more for a new one. |
 
 > [!IMPORTANT]
 > **Everybody has to save their own files.** They are made for one single phone, so files from someone else are useless on yours. They also identify your phone, so never upload or share them.
@@ -181,7 +182,7 @@ Sign in under **Settings > iCloud**, with the code as described [above](#signing
 | Mail | Works with the tweak iCloudMailFix, see [Extras](#extras). |
 | Reminders | iCloud stores them in a new format that iOS 6 can't read. Your Mac can pass them on, see below. |
 | Notes | Only notes that are kept in your mail account. iOS 6 can't read the new format. |
-| Messages | Nobody has confirmed yet that iMessage works, see [What works](#what-works). Messages in iCloud came later than iOS 6 and can't work. |
+| Messages | iMessage hasn't been tried yet, see [What works](#what-works). Messages in iCloud came later than iOS 6 and can't work. |
 | Photo Stream, documents, backup | Switched off by Apple for iOS 6. |
 
 ### Reminders from iCloud
@@ -196,17 +197,25 @@ The iPhone syncs whenever it can reach the Mac, so leave the Mac on. Nothing goe
 To connect another iPhone or to remove it, double-click **reminders.command** again. This has been tested with sample data, but not with a real iCloud account yet.
 
 ## Everyday use
-- **Restarting:** turn the phone off with the slider, enter DFU mode and press **3**. Don't force it off if you can avoid it, because that can damage files, most of all right after installing something.
+- **Restarting:** turn the phone off with the slider, enter DFU mode and press **3**. If you have to force it off, wait half a minute after your last change. The phone writes everything down for good every 30 seconds, and whenever the screen turns on or off. What came after that can get lost.
 - **Home button:** choose how strong the click feels in **Settings > General > Home Button**.
 - **Dark mode:** **Settings > Dark Mode**, with a switch for everything and one for each app. It keeps the textures and the shine of iOS 6. Apps in the background are closed when you switch, so they start with the new look. Websites in Safari and the pictures in designed emails stay as they are.
 - **Haptics:** **Settings > Sounds**, at the end. *Keyboard Haptics* is off at first.
 - **Go back:** swipe from the left edge to the right, in apps with a back button at the top. Switch it off in **Settings > Skeuse** if an app doesn't get along with it. Safari's pages aren't part of it.
 - **More options** are in **Settings > Skeuse**.
-- **Passcode: don't set one on iOS 6 yet.** It hasn't been tested on this build, and in a related project a passcode locked the phone again right after every unlock. It wouldn't encrypt your data either: someone who has your phone and a cable can read what is on it. Don't keep anything on it that has to stay secret if you lose it.
+- **Passcode: don't set one on iOS 6 yet.** It hasn't been tested on this build, and in a related project a passcode locked the phone again right after every unlock. It wouldn't encrypt your data either, see [Security](#security).
 - **Keep the project folder.** `inputs` holds the files that start *your* phone, and your activation files. Without it you have to install again. To use a newer version of this project, move `inputs` into the new folder.
 
+## Security
+iOS 6 is from 2013 and doesn't get security updates anymore. This project repairs some holes, for example the one in secure connections known as "goto fail", but by far not all of them. Know this before you use the phone every day:
+
+- **If you lose it:** encryption doesn't protect your data on iOS 6, not even your saved passwords. Someone who has your phone and a cable can read everything. Don't keep anything on it that has to stay secret.
+- **Apps** aren't locked into their own area like on a normal iPhone. A bad app or tweak can read everything, so only install what you trust.
+- **Wi-Fi and Bluetooth** have known holes that later versions of iOS closed. Someone nearby could get into the phone through them without you doing anything. Turn Bluetooth off when you don't need it, and stay away from public Wi-Fi.
+- **Passwords:** use an app-specific password where you can. Leave online banking and your most important passwords to another device.
+
 ## Problems
-- **It stops at "Booting...":** this used to happen in about half of the starts or more, before iOS 6 is even touched. This version contains a fix that still has to prove itself on more starts. If it hangs anyway, look at the thin line at the lower end of the screen, enter DFU mode again and keep trying. Nothing on the phone gets lost. The colour of the line says how far it came: none, grey, blue or orange = it hung before the kernel, green, yellow or red = the kernel was started, with a second line above it = the kernel ran into an error right away.
+- **It stops at "Booting...":** this used to happen in about half of the starts or more, before iOS 6 is even touched. This version contains a fix. With it, all starts so far worked at the first try, but that's only four, on one phone. If it hangs anyway, look at the thin line at the lower end of the screen, enter DFU mode again and keep trying. Nothing on the phone gets lost. After three hangs, the script tries it without the fix. Push notifications and iMessage don't work then, until the next normal start. The colour of the line says how far it came: none, grey, blue or orange = it hung before the kernel, green, yellow or red = the kernel was started, with a second line above it = the kernel ran into an error right away.
 - **The screen is black, but the script keeps waiting for DFU mode:** the Mac's USB connection can get stuck. Unplug the cable at the Mac and plug it back in. The phone stays in DFU mode, and the script finds it right away.
 - **The phone doesn't enter DFU mode:** use another cable or another port, and connect it directly instead of through a hub or display. Timing matters, so just try again.
 - **It hangs while installing or booting:** a part of the process fails often on this chip. The script notices it and asks for DFU mode again. Several tries are normal.
@@ -253,8 +262,8 @@ ssh -p 2222 -o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa -
 ```
 
 ## Plans
-- Testing text messages
-- Testing iMessage and push notifications
+- Testing text messages and iMessage
+- Better [security](#security)
 - Linux
 
 ## Credits

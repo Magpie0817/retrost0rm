@@ -3,9 +3,8 @@
 // Vibration: iOS 6 sends its patterns to a kernel entry named "vibrator". The iPhone 7 has none, so the
 // engine plays them, with the 73 Hz tone that iOS 10 uses.
 #include "Gain.h"
+#include "imports.h"
 #include <fcntl.h>
-#include <mach-o/loader.h>
-#include <mach-o/nlist.h>
 extern P dispatch_queue_create(const char *, P);
 extern uint64_t dispatch_time(uint64_t, int64_t);
 extern void dispatch_after(uint64_t, P, void (^)(void)), dispatch_async(P, void (^)(void));
@@ -331,39 +330,7 @@ static P vibrator(const char *name) {
     P (*matching)(const char *) = dlsym(RTLD_DEFAULT, strcmp(name, "vibrator") ? "IOServiceNameMatching" : "IOServiceMatching");
     return matching(strcmp(name, "vibrator") ? name : "IOPlatformExpertDevice"); // any entry that exists will do
 }
-
-// Points an import of CoreMedia, the only place that knows the vibrator, to a function of this file
-static void replace(const struct mach_header *h, intptr_t slide, const char *name, const void *function) {
-    const struct load_command *c = (const void *)(h + 1);
-    const struct symtab_command *symbols = 0;
-    const struct dysymtab_command *dynamic = 0;
-    const char *link = 0;
-    for (U i = 0; i < h->ncmds; i++, c = (const void *)((const char *)c + c->cmdsize)) {
-        const struct segment_command *s = (const void *)c;
-        if (c->cmd == LC_SYMTAB)
-            symbols = (const void *)c;
-        else if (c->cmd == LC_DYSYMTAB)
-            dynamic = (const void *)c;
-        else if (c->cmd == LC_SEGMENT && !strcmp(s->segname, "__LINKEDIT"))
-            link = (const char *)(s->vmaddr + slide - s->fileoff);
-    }
-    if (!symbols || !dynamic || !link)
-        return;
-    const struct nlist *table = (const void *)(link + symbols->symoff);
-    const U *indirect = (const void *)(link + dynamic->indirectsymoff);
-    c = (const void *)(h + 1);
-    for (U i = 0; i < h->ncmds; i++, c = (const void *)((const char *)c + c->cmdsize)) {
-        const struct segment_command *s = (const void *)c;
-        const struct section *e = (const void *)(s + 1);
-        for (U k = 0; c->cmd == LC_SEGMENT && k < s->nsects; k++, e++)
-            if ((e->flags & 255) == S_LAZY_SYMBOL_POINTERS || (e->flags & 255) == S_NON_LAZY_SYMBOL_POINTERS)
-                for (U j = 0; j < e->size / 4; j++) {
-                    U symbol = indirect[e->reserved1 + j];
-                    if (symbol < symbols->nsyms && !strcmp(link + symbols->stroff + table[symbol].n_un.n_strx, name))
-                        ((const void **)(e->addr + slide))[j] = function;
-                }
-    }
-}
+// CoreMedia is the only place that knows the vibrator
 static void stand_in(void) {
     U (*count)(void) = dlsym(RTLD_DEFAULT, "_dyld_image_count");
     const char *(*path)(U) = dlsym(RTLD_DEFAULT, "_dyld_get_image_name");

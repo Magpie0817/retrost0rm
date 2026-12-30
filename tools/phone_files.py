@@ -80,7 +80,8 @@ def unpack(data, target):
     count = 0
     with tarfile.open(fileobj=io.BytesIO(data)) as archive:
         for member in archive:
-            if not member.isfile():
+            # The tar on iOS 15 adds files like ._IC-Info.sisv for what iOS notes about a file.
+            if not member.isfile() or Path(member.name).name.startswith("._"):
                 continue
             if member.name.startswith("/") or ".." in Path(member.name).parts:
                 raise ValueError("unsafe file name in the copy from the phone")
@@ -96,11 +97,9 @@ def fetch(run, target, log, root="/mnt2"):
 
     Never logs names or contents, they identify the phone."""
     target.mkdir(mode=0o700)
-    # Without the variable, the tar on iOS 15 adds a file like ._IC-Info.sisv for what iOS notes about a file.
-    command = f'[ -e "$1" ] || exit {NOT_FOUND}; COPYFILE_DISABLE=1 tar -cf - "$@"'
     for part, path in PARTS.items():
         for _ in range(3):  # a running iOS can change a file while it's read
-            result = run(f"cd {root} && set -- {path}; {command}")
+            result = run(f'cd {root} && set -- {path}; [ -e "$1" ] || exit {NOT_FOUND}; tar -cf - "$@"')
             if result.returncode in (0, NOT_FOUND):
                 break
         if result.returncode == NOT_FOUND:

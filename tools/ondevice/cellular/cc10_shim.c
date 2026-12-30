@@ -519,14 +519,9 @@ static int poke(uint8_t *f, const void *bytes, size_t n) {
 }
 
 #ifndef LOG_ONLY
-/* --- IPv6 for carrier connections (calls over LTE need it) ---
- * iOS 10 chooses the id of its IPConfiguration service itself. iOS 6's configd ignores that, returns its own id and
- * publishes the address under it, so the address was never seen. Keep configd's id. It can't remove a service by
- * interface and id either (request 20013), only by id (20008). */
-typedef struct { uint8_t bytes[128]; uint32_t len; } service_id;
-static __thread service_id g_service;    /* id of the last service this thread added */
-
-static int ipconfig_call(mach_msg_header_t *h, uint32_t size, uint32_t room, uint32_t remote, int id, uint32_t bits) {
+/* A request to one of iOS 6's services, written by hand: iOS 10 expects a different answer. */
+static int ios6_call(mach_msg_header_t *h, uint32_t size, uint32_t room, uint32_t remote, int id,
+                     uint32_t bits) {
     uint32_t rp = mig_get_reply_port();
     h->msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE) | bits;
     h->msgh_size = size;
@@ -541,6 +536,13 @@ static int ipconfig_call(mach_msg_header_t *h, uint32_t size, uint32_t room, uin
     memcpy(&ret, (uint8_t *)h + 0x20, 4);
     return ret;
 }
+
+/* --- IPv6 for carrier connections (calls over LTE need it) ---
+ * iOS 10 chooses the id of its IPConfiguration service itself. iOS 6's configd ignores that, returns its own id and
+ * publishes the address under it, so the address was never seen. Keep configd's id. It can't remove a service by
+ * interface and id either (request 20013), only by id (20008). */
+typedef struct { uint8_t bytes[128]; uint32_t len; } service_id;
+static __thread service_id g_service;    /* id of the last service this thread added */
 
 static int my_ipconfig_add(uint32_t server, const char *ifname, const void *xml, uint32_t xml_len,
                            uint8_t *sid, uint32_t *sid_len, uint32_t *status) {
@@ -558,7 +560,7 @@ static int my_ipconfig_add(uint32_t server, const char *ifname, const void *xml,
     m.q.size = m.q.len = xml_len;
     m.q.ndr = NDR_record;
     memcpy(m.q.name, ifname, 32);
-    int kr = ipconfig_call(&m.h, sizeof m.q, sizeof m.b, server, 20007, MACH_MSGH_BITS_COMPLEX);
+    int kr = ios6_call(&m.h, sizeof m.q, sizeof m.b, server, 20007, MACH_MSGH_BITS_COMPLEX);
     uint32_t n = 0, pad;
     g_service.len = 0;
     if (!kr) {
@@ -583,7 +585,7 @@ static int my_ipconfig_remove(uint32_t server, const char *ifname, const void *s
     memcpy(m.b + 0x18, &NDR_record, 8);
     memcpy(m.b + 0x20, &sid_len, 4);
     memcpy(m.b + 0x24, sid, sid_len);
-    int kr = ipconfig_call(&m.h, (sid_len + 0x27) & ~3u, sizeof m.b, server, 20008, 0);
+    int kr = ios6_call(&m.h, (sid_len + 0x27) & ~3u, sizeof m.b, server, 20008, 0);
     if (!kr) memcpy(status, m.b + 0x24, 4);
     outf("--- ipconfig remove %.32s -> %d status %u\n", ifname, kr, kr ? 0 : *status);
     return kr;
@@ -710,6 +712,130 @@ static void ipconfig_ios6(void) {
     outf("--- ipconfig for iOS 6 -> %d\n", ok);
 }
 
+/* --- "don't sleep now" ---
+ * The modem service asks for that while it signs in to the network and while a call or a text comes in. In iOS 10 the
+ * message for it is "the system is active". In iOS 6 the same number means "the user is active", and that doesn't keep
+ * the phone awake. iOS 6 also answers all these requests with fewer values than iOS 10 expects, which then reports an
+ * error and forgets the number of its request, so it can't change the request or take it back. */
+typedef union {
+    mach_msg_header_t h;
+    uint8_t b[96];
+    struct __attribute__((packed, aligned(4))) {
+        mach_msg_header_t h; uint32_t count; uint64_t addr; uint32_t kind, size; NDR_record_t ndr; uint32_t v[2];
+    } q;
+} power_msg;
+
+static void power_data(power_msg *m, const void *data, uint32_t len) {
+    memset(m, 0, sizeof *m);
+    m->q.count = 1;
+    m->q.addr = (uint64_t)(uintptr_t)data;
+    m->q.kind = 0x01000100;              /* out of line, virtual copy */
+    m->q.size = len;
+    m->q.ndr = NDR_record;
+}
+
+static int power_call(power_msg *m, uint32_t size, uint32_t server, int id, uint32_t bits, uint32_t answer, int *status) {
+    int kr = ios6_call(&m->h, size, sizeof *m, server, id, bits);
+    if (!kr && m->h.msgh_size != answer) kr = -300;
+    if (!kr) memcpy(status, m->b + answer - 4, 4);
+    return kr;
+}
+
+/* The values iOS 6 doesn't have: whether apps may nap, whether to trace the request. 0 is no. */
+static int my_power_create(uint32_t server, const void *data, uint32_t len, uint32_t *number, int *nap, int *trace, int *status) {
+    power_msg m;
+    power_data(&m, data, len);
+    m.q.v[0] = len;
+    int kr = power_call(&m, 0x38, server, 73007, MACH_MSGH_BITS_COMPLEX, 0x2c, status);
+    if (!kr) { memcpy(number, m.b + 0x24, 4); *nap = *trace = 0; }
+    return kr;
+}
+
+#define CF(type, name, ...) ((type (*)(__VA_ARGS__))dlsym(RTLD_DEFAULT, #name))
+static void *cf_string(const char *s) {
+    return CF(void *, CFStringCreateWithCString, void *, const char *, uint32_t)(0, s, 0x08000100);
+}
+
+/* iOS 6 has a mistake here: it takes the bytes of a changed time limit, a floating-point number, for a whole number of
+ * seconds, and the request never ends. So this gives it a floating-point number with the bytes of the whole number. */
+static void *power_limit(const void *data, uint32_t len) {
+    void (*rel)(void *) = CF(void, CFRelease, void *);
+    void *in = CF(void *, CFDataCreate, void *, const void *, long)(0, data, len), *out = 0;
+    void *d = in ? CF(void *, CFPropertyListCreateWithData, void *, void *, uint64_t, void *, void *)(0, in, 1, 0, 0) : 0;
+    void *key = cf_string("TimeoutSeconds"), *limit = d ? CF(void *, CFDictionaryGetValue, void *, void *)(d, key) : 0;
+    double s = 0;
+    if (limit && CF(uint8_t, CFNumberGetValue, void *, long, void *)(limit, 13 /* double */, &s) && s > 0) {
+        uint64_t whole = (uint64_t)s;
+        whole += (double)whole < s;
+        void *n = CF(void *, CFNumberCreate, void *, long, const void *)(0, 13, &whole);
+        CF(void, CFDictionarySetValue, void *, void *, void *)(d, key, n);
+        out = CF(void *, CFPropertyListCreateData, void *, void *, long, uint64_t, void *)(0, d, 200 /* binary */, 0, 0);
+        rel(n);
+    }
+    rel(key);
+    if (d) rel(d);
+    if (in) rel(in);
+    return out;
+}
+
+static int my_power_change(uint32_t server, uint32_t number, const void *data, uint32_t len, int *nap, int *more, int *trace, int *status) {
+    power_msg m;
+    void *changed = power_limit(data, len);
+    if (changed) {
+        data = CF(void *, CFDataGetBytePtr, void *)(changed);
+        len = (uint32_t)CF(long, CFDataGetLength, void *)(changed);
+    }
+    power_data(&m, data, len);
+    m.q.v[0] = number;
+    m.q.v[1] = len;
+    int kr = power_call(&m, 0x3c, server, 73008, MACH_MSGH_BITS_COMPLEX, 0x28, status);
+    if (!kr) *nap = *more = *trace = 0;
+    if (changed) CF(void, CFRelease, void *)(changed);
+    return kr;
+}
+
+static int my_power_count(uint32_t server, uint32_t number, int by, int *count, int *nap, int *more, int *status) {
+    power_msg m;
+    memset(&m, 0, sizeof m);
+    memcpy(m.b + 0x18, &NDR_record, 8);
+    memcpy(m.b + 0x20, &number, 4);
+    memcpy(m.b + 0x24, &by, 4);          /* 1: one more user, -1: one less */
+    int kr = power_call(&m, 0x28, server, 73009, 0, 0x28, status);
+    if (!kr) *count = *nap = *more = 0;
+    return kr;
+}
+
+/* The callers set their own time limit right after this. */
+static int my_system_active(const void *name, uint32_t *number, uint32_t *state) {
+    if (!name || !number || !state) return (int)0xe00002c2;      /* kIOReturnBadArgument */
+    static void *type, *action;
+    if (!type) type = cf_string("PreventUserIdleSystemSleep");
+    if (!action) action = cf_string("TimeoutActionRelease");
+    uint32_t n = 0;
+    int r = CF(int, IOPMAssertionCreateWithDescription, void *, const void *, void *, void *, void *, double, void *, uint32_t *)
+        (type, name, 0, 0, 0, 60, action, &n);
+    if (r) return r;
+    if (*number) CF(int, IOPMAssertionRelease, uint32_t)(*number);   /* iOS 10 goes on using an earlier request instead */
+    *number = n;
+    *state = 0;                          /* awake, not on the way to sleep */
+    return 0;
+}
+
+/* The first three are private functions in the shared cache, told apart by the number of their message. */
+static void power_ios6(void) {
+    static const struct { uint64_t at; uint32_t where, what; void *to; } f[] = {
+        { 0x1818e9d4c, 0x70, 0x7283a5e9 /* movk w9, #0x1d2f */, (void *)my_power_create },
+        { 0x1818e9ee4, 0x70, 0x7283a609 /* movk w9, #0x1d30 */, (void *)my_power_change },
+        { 0x1818ea07c, 0x58, 0x7283a629 /* movk w9, #0x1d31 */, (void *)my_power_count },
+    };
+    uint8_t *ref = (uint8_t *)dlsym(RTLD_DEFAULT, "IOPMAssertionDeclareSystemActivity");    /* 0x1819331c0 unslid */
+    int ok = ref != 0;
+    for (int i = 0; i < 3; i++) ok = ok && !memcmp(ref - 0x1819331c0ULL + f[i].at + f[i].where, &f[i].what, 4);
+    for (int i = 0; i < 3 && ok; i++) redirect(ref - 0x1819331c0ULL + f[i].at, f[i].to, &ok);
+    if (ok) redirect(ref, (void *)my_system_active, &ok);
+    outf("--- power requests for iOS 6 -> %d\n", ok);
+}
+
 extern const void *_dyld_get_image_header(uint32_t image_index);
 
 static void patch_main(uint64_t offset, const char *name,
@@ -804,5 +930,6 @@ __attribute__((constructor)) static void cc10_init(void) {
     no_callkit();
     no_audio_session();
     ipconfig_ios6();
+    power_ios6();
 #endif
 }

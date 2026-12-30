@@ -1,7 +1,7 @@
 // The Taptic Engine on iOS 6, inside mediaserverd: the only program with access to the kernel's audio devices.
 // Taps: any program posts the notification com.skeuse.haptic.<name>; the waves are Apple's, from iOS 10.
 // Vibration: iOS 6 sends its patterns to a kernel entry named "vibrator". The iPhone 7 has none, so the
-// engine plays them, with the 73 Hz tone that iOS 10 uses.
+// engine plays them, with the 73 Hz tone that iOS 10 uses. A few of iOS 6's sounds get the taps of iOS 10 instead.
 #include "Gain.h"
 #include "imports.h"
 #include <fcntl.h>
@@ -27,17 +27,25 @@ typedef struct {
     uint16_t at; // ms
     float volume;
 } Tap;
-// The patterns and volumes of UIKit and MediaToolbox in iOS 10.2.1 for the iPhone 7
+// The patterns and volumes of UIKit and MediaToolbox for the iPhone 7, from iOS 10.2.1. What it doesn't have yet (the
+// keyboard, menus, soft and rigid) is from iOS 15.8.8.
 static const struct {
     const char *name;
     Tap tap[4];
 } feels[] = {
     {"ready", {{0}}}, // a finger is down: start the engine
-    {"key", {{MICRO, H270, 0, .5f}}},
+    {"ringer", {{FULL, H150, 0, 1}, {FULL, H150, 70, 1}, {FULL, H150, 140, 1}}},
+    {"power", {{0}}}, // no tap, but the swell below
+    {"siri", {{MINI, H150, 0, 1}, {MINI, H150, 95, 1}}},
+    {"passcode", {{FULL, H150, 0, 1}, {FULL, H150, 100, 1}}},
+    {"key", {{FULL, H150, 0, .287f}}},
+    {"keyup", {{MINI, H230, 0, .378f}}},
     {"selection", {{MICRO, H270, 0, .4f}}},
     {"light", {{MICRO, H150, 0, .7f}}},
     {"medium", {{MINI, H150, 0, .7f}}},
     {"heavy", {{FULL, H200, 0, .8f}}},
+    {"soft", {{MINI, H80, 0, .79f}}},
+    {"rigid", {{MICRO, H300, 0, .825f}}},
     {"success", {{FULL, H200, 0, .7f}, {MINI, H300, 185, 1}}},
     {"warning", {{FULL, H300, 0, .9f}, {FULL, H270, 215, .9f}}},
     {"error", {{MINI, H300, 0, .85f}, {MINI, H300, 100, .75f}, {FULL, H200, 200, .65f}, {FULL, H150, 300, .75f}}},
@@ -46,10 +54,14 @@ static const struct {
     {"drop", {{MINI, H270, 0, .6f}}},
     {"edge", {{MICRO, H150, 0, 1}}},
     {"zoom", {{MICRO, H270, 0, .5f}}},
-    {"passcode", {{FULL, H150, 0, 1}, {FULL, H150, 100, 1}}},
-    {"siri", {{MINI, H150, 0, 1}, {MINI, H150, 95, 1}}},
+    {"loupe", {{MICRO, H200, 0, .925f}}},
+    {"menu", {{MINI, H230, 0, 1}}},
+    {"sheet", {{MICRO, H270, 0, .4f}}},
+    {"peek", {{MINI, H150, 0, 1}}}, // AudioServicesPlaySystemSound(1519) and the two after it
+    {"pop", {{FULL, H150, 0, 1}}},
+    {"nope", {{MINI, H150, 0, 1}, {MINI, H150, 70, 1}, {MINI, H150, 140, 1}}},
 };
-enum { KEY = 1, FEELS = sizeof feels / sizeof *feels };
+enum { RINGER = 1, POWER, SIRI, PASSCODE, KEY, KEYUP, FEELS = sizeof feels / sizeof *feels };
 
 typedef struct {
     const int16_t *wave;
@@ -62,9 +74,12 @@ typedef struct {
     int frames;
 } Step;
 typedef struct {
-    int count, again;
+    int count, again, fast; // 125 Hz instead of 73
     Step step[STEPS];
 } Plan;
+// A charger is connected
+static const Plan swell = {9, 0, 1, {{.1f, 2400}, {.6f, 2400}, {1, 960}, {1, 480}, {.5f, 960}, {.4f, 480}, {.25f, 1440},
+                                     {.1f, 2880}, {0, 7200}}};
 
 static struct {
     int16_t *data;
@@ -133,7 +148,8 @@ static int render_engine(U device, const void *t, const List *in, const void *it
             left--;
             level += slope;
             v += y * level * 32767.f * PATH;
-            float a = x * .99995387f - y * .00960498f, b = y * .99995387f + x * .00960498f; // 73.38 Hz
+            float c = current->fast ? .99986614f : .99995387f, s = current->fast ? .01636173f : .00960498f; // or 73.38 Hz
+            float a = x * c - y * s, b = y * c + x * s;
             float g = 1.5f - .5f * (a * a + b * b);
             x = a * g;
             y = b * g;
@@ -222,6 +238,7 @@ static void hum(const Plan *p) {
     plan = slot;
 }
 static long (*typeOf)(P);
+static P (*valueOf)(P, P);
 static int number(P n, int fallback) {
     static int (*value)(P, long, P);
     static long (*numbers)(void), (*booleans)(void);
@@ -260,23 +277,66 @@ static void read_settings(void) {
     system_on = setting("systemHaptics", 1);
     keys_on = setting("keyboardHaptics", 0);
 }
-static void play(int i) {
+// A recording would have every tap in it, so Apple's engine is still while somebody records. A phone call doesn't count.
+// But with the phone at the ear, the app that is still open behind the call has nothing to tap for.
+typedef struct {
+    const char *name, *key;
+    P field;
+    volatile int now;
+} News;
+static News recording = {"kCMSessionGlobalNotification_RecordingStateDidChange",
+                         "kCMSessionGlobalNotificationKey_RecordingStateDidChange_RecordingState"};
+static News call = {"kCMSessionGlobalNotification_CallIsActiveDidChange",
+                    "kCMSessionGlobalNotificationKey_CallIsActiveDidChange_CallActive"};
+static int at_ear;
+static void changed(P center, News *what, P name, P session, P news) {
+    what->now = news && number(valueOf(news, what->field), 0);
+}
+static void follow(News *what) {
+    void (*observe)(P, P, P, P, P, long) = dlsym(RTLD_DEFAULT, "CFNotificationCenterAddObserver");
+    P (*center)(void) = dlsym(RTLD_DEFAULT, "CFNotificationCenterGetLocalCenter");
+    P *name = dlsym(RTLD_DEFAULT, what->name), *key = dlsym(RTLD_DEFAULT, what->key);
+    if (!observe || !center || !name || !key)
+        return;
+    what->field = *key;
+    observe(center(), what, changed, *name, 0, 0);
+}
+
+static void play(int i, float strength) {
     static uint64_t last[FEELS];
+    if ((i < RINGER || i > SIRI) && (at_ear || (recording.now && !call.now)))
+        return;
     uint64_t t = mach_absolute_time();
-    if (!(i == KEY ? keys_on : system_on) || !wake(300) || t - last[i] < 40 * MS) // Apple's shortest gap between two
+    // Apple's shortest gap between two is 40 ms. A wrong passcode comes twice: from the lock screen and from its sound.
+    if (!(i == KEY || i == KEYUP ? keys_on : system_on) || !wake(300) || t - last[i] < (i == PASSCODE ? 500 : 40) * MS)
         return;
     last[i] = t;
+    if (i == POWER && !humming) {
+        Plan p = swell;
+        for (int n = 0; n < p.count; n++)
+            p.step[n].level *= strength;
+        hum(&p);
+    }
     for (const Tap *a = feels[i].tap; a < feels[i].tap + 4 && a->volume; a++)
         for (Voice *p = voices; p < voices + VOICES; p++)
             if (!p->live && waves[a->shape][a->tone].count) {
                 p->wave = waves[a->shape][a->tone].data;
                 p->count = waves[a->shape][a->tone].count;
                 p->position = -(int)a->at * (RATE / 1000);
-                p->gain = a->volume * zone[a->shape][a->tone] * PATH;
+                p->gain = a->volume * strength * zone[a->shape][a->tone] * PATH;
                 __sync_synchronize();
                 p->live = 1;
                 break;
             }
+}
+// Who wants a weaker tap leaves the percentage as the notification's state. It's only good for one.
+static U (*get_state)(int, uint64_t *), (*set_state)(int, uint64_t);
+static float strength(int token) {
+    uint64_t percent = 0;
+    if (!get_state || !set_state || get_state(token, &percent) || !percent)
+        return 1;
+    set_state(token, 0);
+    return percent > 100 ? 1 : (int)percent / 100.f;
 }
 
 static void add(Plan *p, float level, int ms) {
@@ -287,15 +347,23 @@ static void add(Plan *p, float level, int ms) {
     if (frames > ramp)
         p->step[p->count++] = (Step){level, frames - ramp};
 }
+// These sounds of iOS 6 vibrate in one piece. Newer versions of iOS tap instead.
+static int (*vibrate_for)(U, float, P);
+static volatile int sound; // the taps that are right for it
+static int sound_vibrates(U which, float seconds, P pattern) {
+    sound = which == 1102 ? PASSCODE : which == 1106 ? POWER : which == 1107 ? RINGER : 0;
+    int e = vibrate_for(which, seconds, pattern);
+    sound = 0;
+    return e;
+}
 // iOS 6's vibration: {hertz_millisecs: [on, ms, off, ms, ...], repeat: yes/no}, or a number of ms (0 stops).
 // "On" is yes, or {intensity: 65536 for full}.
 static int vibrate(U service, P what) {
-    static P pattern, repeat, intensity, (*item)(P, long), (*valueOf)(P, P);
+    static P pattern, repeat, intensity, (*item)(P, long);
     static long dictionaries, (*items)(P);
     if (!pattern) {
         items = dlsym(RTLD_DEFAULT, "CFArrayGetCount");
         item = dlsym(RTLD_DEFAULT, "CFArrayGetValueAtIndex");
-        valueOf = dlsym(RTLD_DEFAULT, "CFDictionaryGetValue");
         dictionaries = ((long (*)(void))dlsym(RTLD_DEFAULT, "CFDictionaryGetTypeID"))();
         repeat = text("repeat");
         intensity = text("intensity");
@@ -318,6 +386,14 @@ static int vibrate(U service, P what) {
     } else if ((total = number(what, 0)) > 0) {
         add(&p, 1, total);
     }
+    int taps = sound;
+    if (taps && total > 0 && !p.again && system_on) {
+        float most = 0;
+        for (int i = 0; i < p.count; i++)
+            most = p.step[i].level > most ? p.step[i].level : most;
+        dispatch_async(queue, ^{ play(taps, most); });
+        return 0;
+    }
     if (!p.again)
         add(&p, 0, 20);
     dispatch_async(queue, ^{
@@ -330,12 +406,15 @@ static P vibrator(const char *name) {
     P (*matching)(const char *) = dlsym(RTLD_DEFAULT, strcmp(name, "vibrator") ? "IOServiceNameMatching" : "IOServiceMatching");
     return matching(strcmp(name, "vibrator") ? name : "IOPlatformExpertDevice"); // any entry that exists will do
 }
-// CoreMedia is the only place that knows the vibrator
+// CoreMedia is the only place that knows the vibrator. mediaserverd itself asks it to vibrate for a sound.
 static void stand_in(void) {
     U (*count)(void) = dlsym(RTLD_DEFAULT, "_dyld_image_count");
     const char *(*path)(U) = dlsym(RTLD_DEFAULT, "_dyld_get_image_name");
     const struct mach_header *(*header)(U) = dlsym(RTLD_DEFAULT, "_dyld_get_image_header");
     intptr_t (*slide)(U) = dlsym(RTLD_DEFAULT, "_dyld_get_image_vmaddr_slide");
+    vibrate_for = dlsym(RTLD_DEFAULT, "CMSessionMgrVibrateForSystemSoundWithDurationAndPattern");
+    if (vibrate_for && header && slide)
+        replace(header(0), slide(0), "_CMSessionMgrVibrateForSystemSoundWithDurationAndPattern", sound_vibrates);
     for (U i = 0; count && path && header && slide && i < count(); i++)
         if (!strcmp(path(i), "/System/Library/Frameworks/CoreMedia.framework/CoreMedia")) {
             replace(header(i), slide(i), "_IORegistryEntrySetCFProperties", vibrate);
@@ -357,19 +436,29 @@ __attribute__((constructor)) static void begin(void) {
         return;
     queue = dispatch_queue_create("com.skeuse.haptic", 0);
     typeOf = dlsym(RTLD_DEFAULT, "CFGetTypeID");
+    valueOf = dlsym(RTLD_DEFAULT, "CFDictionaryGetValue");
     stand_in();
     later(3000, ^{
         static int token[FEELS];
         U (*listen)(const char *, int *, P, void (^)(int)) = dlsym(RTLD_DEFAULT, "notify_register_dispatch");
+        get_state = dlsym(RTLD_DEFAULT, "notify_get_state");
+        set_state = dlsym(RTLD_DEFAULT, "notify_set_state");
         prepare();
-        static int settings;
+        static int settings, ear;
         read_settings();
-        if (listen)
+        follow(&recording);
+        follow(&call);
+        if (listen) {
             listen("com.skeuse.haptic.settings", &settings, queue, ^(int t) { read_settings(); });
+            listen("com.apple.backboard.proximity.changed", &ear, queue, ^(int t) {
+                uint64_t near = 0;
+                at_ear = get_state && !get_state(t, &near) && near;
+            });
+        }
         for (int i = 0; listen && i < FEELS; i++) {
             char name[48];
             snprintf(name, sizeof name, "com.skeuse.haptic.%s", feels[i].name);
-            listen(name, &token[i], queue, ^(int t) { play(i); });
+            listen(name, &token[i], queue, ^(int t) { play(i, strength(t)); });
         }
         int (*thread)(P *, P, P (*)(P), P) = dlsym(RTLD_DEFAULT, "pthread_create");
         P made;

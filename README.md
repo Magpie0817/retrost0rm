@@ -208,7 +208,7 @@ To connect another iPhone or to remove it, double-click **reminders.command** ag
 ### A newer version
 Whatever helps the phone to start works as soon as you start it from the new folder. Everything else only gets onto the phone when you install it, and that erases the phone.
 
-1. Move the folder `inputs` from the old project folder into the new one, before you open the new menu. If Finder says that there is one already, click **Replace**. Only if you have already saved files or installed iOS 6 with the new version, click **Stop** and keep the one that is there.
+1. Move the folder `inputs` from the old project folder into the new one, before you open the new menu. If Finder says that there is one already, click **Replace**. Only if you have already saved files or installed iOS 6 with the new version, click **Stop** and keep the one that is there. If that one has no folder `phone` yet, or an empty one, move only `phone` out of the old `inputs` into it.
 2. Press **4** while iOS 6 is running. The script says whether all files of your phone are saved, and what to do if one is missing. An older version didn't save the device key for push notifications and iMessage yet.
 3. To install, press **1**, **2** and **3**. If you use cellular, [turn it on](#6-cellular-experimental) again after that.
 

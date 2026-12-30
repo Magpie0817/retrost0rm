@@ -125,12 +125,15 @@ def _with_ios6(saves, ecid, log):
     """iOS 6 is on the phone already, which has none of the files. Says what that means for the phone's owner."""
     gaps = phone_files.missing(phone_files.folder(saves, ecid))
     if not gaps:
-        return log("\nThis iPhone runs iOS 6 already, and its files are saved.\nYou don't need this step.")
+        return log("\nThis iPhone runs iOS 6 already, and its files are saved.\n"
+                   "You don't need this step. If iOS 6 was installed without them, they only get\n"
+                   "onto the iPhone when you install again (option 2), which erases it.")
     names = ", ".join(f"{part} (for {phone_files.NEEDED[part]})" for part in gaps)
     raise ValueError("this iPhone runs iOS 6 already, and only iOS 15 has its files.\n"
                      + _wrap(f"Missing in this folder, or no longer valid: {names}.") + "\n"
-                     "- If you saved them with another project folder, move its folder inputs in\n"
-                     "  here, see \"A newer version\" in the README.\n"
+                     "- If you saved them with another project folder, see \"A newer version\" in the\n"
+                     "  README for how to bring them over. If iOS 6 was installed without them, they\n"
+                     "  only get onto the iPhone when you install again (option 2), which erases it.\n"
                      "- If you can do without them, you don't need this step.\n"
                      "- Otherwise go back to iOS 15, which erases the iPhone: restore it in Finder,\n"
                      "  set it up and take option 4 again. See \"Back to iOS 15\" in the README.")

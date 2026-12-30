@@ -2,8 +2,9 @@
  * own encoder do the work with the iPhone's video chip. If the chip gives nothing, pictures are stored uncompressed.
  *
  * iOS 6 calls start, then encode for every picture on a queue of its own, complete at the end. A picture is known to it by a
- * number; the finished one may come back later and from another thread, here from read_answers(). */
+ * number; the finished one may come back later and from another thread, here from hand_out(). */
 #include <dlfcn.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
@@ -23,7 +24,7 @@
 #define VIDEO_TOOLBOX FRAMEWORKS "VideoToolbox.framework/VideoToolbox"
 #define BASE_OBJECTS FRAMEWORKS "CoreMedia.framework/CoreMedia"
 #define LOG "/private/var/tmp/skeuse_h264enc.log"
-#define PATIENCE 5
+#define SECOND 1000
 #endif
 
 typedef const void *CF;
@@ -31,7 +32,11 @@ typedef int32_t OSStatus;
 typedef struct { int64_t value; int32_t scale; uint32_t flags; int64_t epoch; } Time;
 typedef struct { int32_t width, height; } Size;
 enum { AVC1 = 0x61766331, BGRA = 0x42475241, VIDEO = 0x34323076, FULL = 0x34323066 };
+/* In seconds. iOS 6 ends its media service when something takes 9 of them, so no call may wait that long. Before its first
+ * picture a helper may still be starting. */
+enum { LONGEST_CALL = 6, LONGEST_SILENCE = 3, LONGEST_START = 15 };
 enum { NOT_SUPPORTED = -12900, PARAMETER = -12902, NO_MEMORY = -12904, MALFUNCTION = -12912, DROPPED = 2 };
+enum { ROOM = 32 };     /* so many pictures can be on their way */
 
 /* Everything from iOS 6's libraries, looked up by name. */
 #define CORE_FOUNDATION(F, V) \
@@ -149,15 +154,18 @@ enum { HOW_MANY = sizeof SETTINGS / sizeof *SETTINGS };
 
 typedef struct {
     pthread_mutex_t lock;
-    pthread_cond_t moved;                       /* first went up, or way changed */
+    pthread_cond_t moved;                       /* first or next went up, way or giving changed */
     void *session, *settings;
     int width, height, hd;
     enum { NEW, CHIP, PLAIN, BROKEN } way;
-    int memory, socket, child, reading, restarts, given, giving, changed, closing, orphan;
+    int memory, socket, child, reading, given, giving, changed, closing, orphan;
+    int restarts, late;                         /* since the last picture; the first helper never answered */
+    int silent;                                 /* for how many seconds somebody has waited for the helper */
     pthread_t reader;
     uint8_t *pictures;                          /* SLOTS of them */
-    struct { void *frame; Time time, duration; int key; } waiting[SLOTS];
-    uint32_t first, next;                       /* numbers of the oldest picture on its way and of the next one */
+    struct { void *frame; Time time, duration; int key, left_out; uint32_t number; } waiting[ROOM];
+    uint32_t first, next;                       /* of the pictures waiting to be handed out: the oldest one, and the end */
+    uint32_t oldest, number;                    /* the helper's: the oldest number that isn't done, and the next one */
     CF description;
 } Encoder;
 
@@ -166,46 +174,61 @@ static uint8_t *slot(Encoder *e, uint32_t picture) { return e->pictures + pictur
 static int read_all(int from, void *to, size_t bytes) {
     for (char *p = to; bytes;) {
         long n = read(from, p, bytes);
+        if (n < 0 && errno == EINTR) continue;
         if (n <= 0) return -1;
         p += n, bytes -= n;
     }
     return 0;
 }
-/* If the helper is gone, read_answers() notices and takes care of it. */
+/* If the helper is gone, hand_out() notices and takes care of it. */
 static void tell(Encoder *e, const Request *r) {
     if (e->socket >= 0 && write(e->socket, r, sizeof *r) < 0) {}
 }
 
+/* Files 0 and 1 are to be the helper's, but a program that closed its own gets these numbers for new ones. */
+static int above(int file) {
+    int better = file >= 0 && file < 3 ? fcntl(file, F_DUPFD, 3) : file;
+    if (better != file) close(file);
+    if (better >= 0) fcntl(better, F_SETFD, FD_CLOEXEC);
+    return better;
+}
 static int start_helper(Encoder *e) {
-    int pair[2], on = 1;
-    posix_spawn_file_actions_t files;
+    int pair[2], on = 1, error = -1;
     if (e->memory < 0 || socketpair(AF_UNIX, SOCK_STREAM, 0, pair)) return -1;
-    setsockopt(pair[0], SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
-    fcntl(pair[0], F_SETFD, FD_CLOEXEC);
-    posix_spawn_file_actions_init(&files);
-    posix_spawn_file_actions_adddup2(&files, pair[1], 0);
-    posix_spawn_file_actions_adddup2(&files, e->memory, 1);
-    char *arguments[] = {(char *)HELPER, NULL}, *environment[] = {(char *)"HOME=/var/mobile", NULL};
-    int error = posix_spawn(&e->child, HELPER, &files, NULL, arguments, environment);
-    posix_spawn_file_actions_destroy(&files);
-    close(pair[1]);
+    pair[0] = above(pair[0]), pair[1] = above(pair[1]);
+    if (pair[0] >= 0 && pair[1] >= 0) {
+        posix_spawn_file_actions_t files;
+        setsockopt(pair[0], SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
+        posix_spawn_file_actions_init(&files);
+        posix_spawn_file_actions_adddup2(&files, pair[1], 0);
+        posix_spawn_file_actions_adddup2(&files, e->memory, 1);
+        char *arguments[] = {(char *)HELPER, NULL}, *environment[] = {(char *)"HOME=/var/mobile", NULL};
+        error = posix_spawn(&e->child, HELPER, &files, NULL, arguments, environment);
+        posix_spawn_file_actions_destroy(&files);
+    }
+    if (pair[1] >= 0) close(pair[1]);
     if (error) {
         note("helper doesn't start: %d\n", error);
-        close(pair[0]);
+        if (pair[0] >= 0) close(pair[0]);
         e->child = 0;
         return -1;
     }
-    e->socket = pair[0];
+    e->socket = pair[0], e->silent = 0;
     return 0;
 }
 
-static void stop_helper(Encoder *e) {
-    if (e->socket >= 0) close(e->socket);
-    e->socket = -1;
-    for (int i = 0; e->child > 0; i++, usleep(10000)) {
-        if (i == 50) kill(e->child, SIGKILL);
-        if (waitpid(e->child, NULL, i < 100 ? WNOHANG : 0)) e->child = 0;
-    }
+/* One that is stuck in the kernel can't be waited for. */
+static void stop_helper(int socket, int child) {
+    if (socket >= 0) shutdown(socket, SHUT_RDWR), close(socket);
+    for (int i = 0; child > 0 && i < 100 && !waitpid(child, NULL, WNOHANG); i++, usleep(10000))
+        if (i == 50) kill(child, SIGKILL);
+}
+/* For one that doesn't answer; hand_out() notices and does the rest. With the lock held. */
+static void end_helper(Encoder *e) {
+    note("no answer from the helper\n");
+    e->silent = 0, e->late = !e->given;
+    if (e->child > 0) kill(e->child, SIGKILL);
+    if (e->socket >= 0) shutdown(e->socket, SHUT_RDWR);
 }
 
 static CF setting(Encoder *e, const char *name) {
@@ -238,17 +261,17 @@ static Request request(Encoder *e, int kind) {
 }
 
 /* The picture as the helper gets it; with the lock held. */
-static void send_picture(Encoder *e, uint32_t picture) {
-    Time t = e->waiting[picture % SLOTS].time, d = e->waiting[picture % SLOTS].duration;
-    Request r = {.kind = PICTURE, .number = picture, .time = t.value, .scale = t.scale, .key = e->waiting[picture % SLOTS].key};
-    if (d.flags & 1) r.duration = d.value, r.duration_scale = d.scale;
-    tell(e, &r);
+static void send_picture(Encoder *e, uint32_t place) {
+    typeof(e->waiting[0]) w = e->waiting[place % ROOM];
+    Request r = {.kind = PICTURE, .number = w.number, .time = w.time.value, .scale = w.time.scale, .key = w.key};
+    if (w.duration.flags & 1) r.duration = w.duration.value, r.duration_scale = w.duration.scale;
+    if (!w.left_out) tell(e, &r);
 }
 
 /* Asks for everything that's on its way: the encoder may hold pictures back until it sees more. With the lock held. */
 static void flush(Encoder *e) {
-    Request r = {.kind = FINISH, .number = e->next - 1};
-    if (e->first != e->next && e->way == CHIP) tell(e, &r);
+    Request r = {.kind = FINISH, .number = e->number - 1};
+    if (e->oldest != e->number && e->way == CHIP) tell(e, &r);
 }
 
 static CF describe(Encoder *e, const uint8_t *avcc, uint32_t bytes) {
@@ -272,8 +295,8 @@ static CF describe(Encoder *e, const uint8_t *avcc, uint32_t bytes) {
     return error ? NULL : result;
 }
 
-/* Hands a finished picture to iOS 6. Takes data over; without any the picture counts as left out. */
-static OSStatus give(Encoder *e, void *frame, Time time, Time duration, uint8_t *data, uint32_t bytes, int key, OSStatus error) {
+/* Hands a finished picture to iOS 6. Takes data over; without any the picture counts as left out and the result is 0. */
+static int give(Encoder *e, void *frame, Time time, Time duration, uint8_t *data, uint32_t bytes, int key, OSStatus error) {
     CF block = NULL, sample = NULL;
     size_t size = bytes;
     if (data && !error && e->description) {
@@ -290,57 +313,69 @@ static OSStatus give(Encoder *e, void *frame, Time time, Time duration, uint8_t 
         }
     }
     free(data);
-    if (sample) e->given = 1;
-    OSStatus result = VTEncoderSessionEmitEncodedFrame(e->session, frame, error, sample ? 0 : DROPPED, sample);
+    int given = sample != NULL;
+    VTEncoderSessionEmitEncodedFrame(e->session, frame, error, given ? 0 : DROPPED, sample);
     if (sample) CFRelease(sample);
     if (block) CFRelease(block);
-    return result;
+    return given;
 }
 
-static void give_plain(Encoder *e, uint32_t picture, void *frame, Time time, Time duration) {
+/* The same for the first one that waits, with the lock held. Its slot is free before that: iOS 6 may bring the next picture
+ * from inside. */
+static void give_first(Encoder *e, uint8_t *data, uint32_t bytes, int key, OSStatus error) {
+    typeof(e->waiting[0]) w = e->waiting[e->first % ROOM];
+    if (!w.left_out) e->oldest++;
+    e->first++, e->giving = 1;
+    pthread_cond_broadcast(&e->moved);
+    pthread_mutex_unlock(&e->lock);
+    int given = give(e, w.frame, w.time, w.duration, data, bytes, key, error);
+    pthread_mutex_lock(&e->lock);
+    if (given) e->given = 1, e->restarts = 0;
+    e->giving = 0;
+    pthread_cond_broadcast(&e->moved);
+}
+/* The first one uncompressed, with the lock held. */
+static void give_plain(Encoder *e) {
+    uint32_t picture = e->oldest;                   /* only this thread changes it */
+    pthread_mutex_unlock(&e->lock);
     uint8_t avcc[64], *data = malloc(plain_bytes(e->width, e->height));
     if (!e->description) e->description = describe(e, avcc, plain_description(avcc, e->width, e->height));
     uint32_t bytes = data ? plain_picture(data, slot(e, picture), e->width, e->height, picture) : 0;
-    give(e, frame, time, duration, data, bytes, 1, data ? 0 : NO_MEMORY);
+    pthread_mutex_lock(&e->lock);
+    give_first(e, data, bytes, 1, data ? 0 : NO_MEMORY);
 }
 
-/* The oldest picture is done. With the lock held. */
-static void done(Encoder *e) { e->giving = 0, e->first++; pthread_cond_broadcast(&e->moved); }
-
-/* The helper is gone. Returns 1 if there is a new one. */
-static int recover(Encoder *e) {
-    int again = 0;
+/* The helper is gone. A new one gets the pictures that aren't done, up to three times in a row, before the first picture once.
+ * Then the video ends, or if there was no picture at all, they are stored uncompressed. */
+static void recover(Encoder *e) {
     pthread_mutex_lock(&e->lock);
-    stop_helper(e);
-    if (!e->closing) {
-        note(e->given ? "helper lost\n" : "no picture from the video chip, storing them uncompressed\n");
-        if (e->given && e->restarts++ < 3 && !start_helper(e)) {
+    int socket = e->socket, child = e->child;
+    e->socket = -1, e->child = 0;
+    pthread_mutex_unlock(&e->lock);
+    stop_helper(socket, child);
+    pthread_mutex_lock(&e->lock);
+    if (e->way == CHIP && !e->closing) {
+        note("helper lost\n");
+        if (e->restarts < (e->given ? 3 : !e->late) && !start_helper(e)) {
+            e->restarts++;
             Request r = request(e, START);
             tell(e, &r);
             for (uint32_t i = e->first; i != e->next; i++) send_picture(e, i);
             flush(e);
-            again = 1;
-        } else {
-            e->way = e->given ? BROKEN : PLAIN;
-            if (e->way == PLAIN && e->description) CFRelease(e->description), e->description = NULL;
-        }
-        while (!again && e->first != e->next && !e->closing) {
-            typeof(e->waiting[0]) w = e->waiting[e->first % SLOTS];
-            e->giving = 1;
-            pthread_mutex_unlock(&e->lock);
-            if (e->way == PLAIN) give_plain(e, e->first, w.frame, w.time, w.duration);
-            else give(e, w.frame, w.time, w.duration, NULL, 0, 0, MALFUNCTION);
-            pthread_mutex_lock(&e->lock);
-            done(e);
+        } else if (e->given)
+            e->way = BROKEN;
+        else {
+            note("no picture from the video chip, storing them uncompressed\n");
+            e->way = PLAIN;
+            if (e->description) CFRelease(e->description), e->description = NULL;
         }
         pthread_cond_broadcast(&e->moved);
     }
     pthread_mutex_unlock(&e->lock);
-    return again;
 }
 
 static void destroy(Encoder *e) {
-    stop_helper(e);
+    stop_helper(e->socket, e->child);
     if (e->description) CFRelease(e->description);
     if (e->settings) CFRelease(e->settings);
     if (e->memory >= 0) munmap(e->pictures, SLOTS * (size_t)slot_bytes(e->width, e->height)), close(e->memory);
@@ -350,53 +385,66 @@ static void destroy(Encoder *e) {
     free(e);
 }
 
-static void *read_answers(void *encoder) {
-    Encoder *e = encoder;
+/* Returns 0 if the helper is gone. */
+static int read_answer(Encoder *e) {
+    Answer a;
+    uint8_t avcc[1024], *data = NULL;
     uint32_t most = plain_bytes(e->width, e->height) * 2;
-    while (!e->orphan) {
-        Answer a;
-        uint8_t avcc[1024], *data = NULL;
-        if (read_all(e->socket, &a, sizeof a) || a.description > sizeof avcc || a.data > most ||
-            read_all(e->socket, avcc, a.description) || (a.data && !(data = malloc(a.data))) || read_all(e->socket, data, a.data)) {
-            free(data);
-            if (recover(e)) continue;
-            break;
-        }
-        if (a.kind == FAILED) note("video chip: %d for %dx%d\n", (int)a.error, e->width, e->height);
-        if (a.description) {
-            CF new = describe(e, avcc, a.description), old = e->description;
-            if (new) e->description = new;
-            if (new && old) CFRelease(old);
-        }
-        pthread_mutex_lock(&e->lock);
-        while ((a.kind == CODED || a.kind == FINISHED) && e->first != e->next && (int32_t)(a.number - e->first) >= 0 && !e->closing) {
-            typeof(e->waiting[0]) w = e->waiting[e->first % SLOTS];
-            int this = a.kind == CODED && a.number == e->first;
-            e->giving = 1;
-            pthread_mutex_unlock(&e->lock);
-            give(e, w.frame, w.time, w.duration, this ? data : NULL, a.data, a.key, 0);     /* an earlier one was left out */
-            if (this) data = NULL;
-            pthread_mutex_lock(&e->lock);
-            done(e);
-        }
-        pthread_mutex_unlock(&e->lock);
+    if (read_all(e->socket, &a, sizeof a) || a.description > sizeof avcc || a.data > most ||
+        read_all(e->socket, avcc, a.description) || (a.data && !(data = malloc(a.data))) || read_all(e->socket, data, a.data)) {
         free(data);
+        return 0;
     }
-    if (e->orphan) pthread_detach(pthread_self()), destroy(e);
+    if (a.kind == FAILED) note("video chip: %d for %dx%d\n", (int)a.error, e->width, e->height);
+    if (a.description) {
+        CF new = describe(e, avcc, a.description), old = e->description;
+        if (new) e->description = new;
+        if (new && old) CFRelease(old);
+    }
+    pthread_mutex_lock(&e->lock);
+    e->silent = 0;
+    while ((a.kind == CODED || a.kind == FINISHED) && e->first != e->next && !e->closing) {
+        int out = e->waiting[e->first % ROOM].left_out, this = !out && a.kind == CODED && a.number == e->oldest;
+        if (!out && (int32_t)(a.number - e->oldest) < 0) break;
+        give_first(e, this ? data : NULL, a.data, a.key, 0);    /* an earlier one was left out by the encoder */
+        if (this) data = NULL;
+    }
+    pthread_mutex_unlock(&e->lock);
+    free(data);
+    return 1;
+}
+/* The thread that hands out all pictures. */
+static void *hand_out(void *encoder) {
+    Encoder *e = encoder;
+    pthread_mutex_lock(&e->lock);
+    while (e->way == CHIP && !e->closing) {
+        pthread_mutex_unlock(&e->lock);
+        if (!read_answer(e)) recover(e);
+        pthread_mutex_lock(&e->lock);
+    }
+    while (!e->closing && (e->way == PLAIN || e->first != e->next)) {
+        if (e->first == e->next) pthread_cond_wait(&e->moved, &e->lock);
+        else if (e->way == PLAIN && !e->waiting[e->first % ROOM].left_out) give_plain(e);
+        else give_first(e, NULL, 0, 0, 0);          /* if the helper is lost, the next call to encode tells the error */
+    }
+    int orphan = e->orphan;
+    pthread_mutex_unlock(&e->lock);
+    if (orphan) pthread_detach(pthread_self()), destroy(e);
     return NULL;
 }
 
-/* Waits until the oldest picture is done, with the lock held. A helper that says nothing for a while is ended. */
-static void wait_for_progress(Encoder *e) {
+/* Waits for hand_out() to get on, for a second at most, with the lock held. Returns 0 when left has been used up. A second in
+ * which iOS 6 is still busy with the last picture costs as much of it as busy says. */
+static int wait_for_progress(Encoder *e, int *left, int busy) {
     uint32_t before = e->first;
-    for (int try = 0; e->first == before && e->first != e->next && e->way != BROKEN; try++) {
-        struct timespec patience = {try ? PATIENCE : 1, 0};
-        if (!pthread_cond_timedwait_relative_np(&e->moved, &e->lock, &patience) || e->giving) { try = -1; continue; }
-        if (!try) { flush(e); continue; }
-        note("no answer from the helper\n");
-        if (e->child > 0) kill(e->child, SIGKILL);
-        if (try == 4) e->way = BROKEN;
-    }
+    struct timespec second = {SECOND / 1000, SECOND % 1000 * 1000000};
+    if (!*left || pthread_equal(e->reader, pthread_self())) return 0;
+    if (!pthread_cond_timedwait_relative_np(&e->moved, &e->lock, &second) || e->first != before) return 1;
+    *left -= e->giving ? busy : 1;
+    if (e->giving || e->way != CHIP) return 1;
+    if (++e->silent == 1) flush(e);
+    if (e->silent >= (e->given ? LONGEST_SILENCE : LONGEST_START)) end_helper(e);
+    return 1;
 }
 
 static Encoder *of(void *object) { return *(Encoder **)CMBaseObjectGetDerivedStorage(object); }
@@ -406,10 +454,12 @@ static void finalize(void *object) {
     *storage = NULL;
     if (!e) return;
     pthread_mutex_lock(&e->lock);
-    e->closing = 1;
+    int inside = e->reading && pthread_equal(e->reader, pthread_self());
+    e->closing = 1, e->orphan = inside;             /* let go inside give(): hand_out() does the rest */
     if (e->socket >= 0) shutdown(e->socket, SHUT_RDWR);
+    pthread_cond_broadcast(&e->moved);
     pthread_mutex_unlock(&e->lock);
-    if (e->reading && pthread_equal(e->reader, pthread_self())) { e->orphan = 1; return; }     /* let go inside give() */
+    if (inside) return;
     if (e->reading) pthread_join(e->reader, NULL);
     destroy(e);
 }
@@ -421,9 +471,10 @@ static OSStatus start(void *object, void *session, Size size, CF allocator) {
     char name[32];
     snprintf(name, sizeof name, "/skeuse.video.%x", arc4random());
     e->session = session, e->width = size.width, e->height = size.height;
-    e->memory = shm_open(name, O_RDWR | O_CREAT | O_EXCL, 0600);
+    int memory = shm_open(name, O_RDWR | O_CREAT | O_EXCL, 0600);
+    if (memory >= 0) shm_unlink(name);
+    e->memory = above(memory);
     if (e->memory >= 0) {
-        shm_unlink(name);
         e->pictures = ftruncate(e->memory, bytes) ? MAP_FAILED : mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, e->memory, 0);
         if (e->pictures == MAP_FAILED) close(e->memory), e->memory = -1;
     }
@@ -489,51 +540,56 @@ static OSStatus encode(void *object, void *frame, CF pixels, Time time, Time dur
     Encoder *e = of(object);
     if (!e || !e->pictures || !pixels) return PARAMETER;
     CF key = text("EncoderForceKeyframe");
-    int force = options && CFDictionaryGetValue(options, key) == *kCFBooleanTrue;
+    int force = options && CFDictionaryGetValue(options, key) == *kCFBooleanTrue, left = LONGEST_CALL;
     CFRelease(key);
     pthread_mutex_lock(&e->lock);
     if (e->way == NEW) {
         e->hd = is_hd(e, pixels, CVPixelBufferGetPixelFormatType(pixels) == BGRA);
-        e->way = PLAIN;
-        if (e->socket >= 0 && !pthread_create(&e->reader, NULL, read_answers, e)) {
-            Request r = request(e, START);
-            e->way = CHIP, e->reading = 1, e->changed = 0;
-            tell(e, &r);
-        }
+        e->way = e->socket >= 0 ? CHIP : PLAIN, e->changed = 0;
+        Request r = request(e, START);
+        tell(e, &r);
+        if (pthread_create(&e->reader, NULL, hand_out, e)) e->way = BROKEN;
+        else e->reading = 1;
     }
-    while (e->next - e->first >= SLOTS && e->way != BROKEN) wait_for_progress(e);
-    uint32_t picture = e->next;
-    int lost = e->way == BROKEN;
+    while (e->number - e->oldest >= SLOTS && e->way != BROKEN && wait_for_progress(e, &left, 1)) {}
+    uint32_t picture = e->number;
+    int way = e->way, full = picture - e->oldest >= SLOTS;      /* then this one is left out */
     pthread_mutex_unlock(&e->lock);
-    if (lost) return MALFUNCTION;
-    OSStatus error = take(e, pixels, slot(e, picture));     /* only this thread takes slots */
+    OSStatus error = way == BROKEN ? MALFUNCTION : full ? 0 : take(e, pixels, slot(e, picture));
     if (error) return error;
     pthread_mutex_lock(&e->lock);
-    while (e->way == PLAIN && e->first != e->next) wait_for_progress(e);
-    if (e->way == CHIP) {
-        if (e->changed) {
-            Request r = request(e, CHANGE);
-            e->changed = 0;
-            tell(e, &r);
-        }
-        e->waiting[picture % SLOTS] = (typeof(e->waiting[0])){frame, time, duration, force};
+    way = e->next - e->first >= ROOM ? BROKEN : e->way;
+    if (way == CHIP && e->changed) {
+        Request r = request(e, CHANGE);
+        e->changed = 0;
+        tell(e, &r);
+    }
+    if (way != BROKEN) {
+        e->waiting[e->next % ROOM] = (typeof(e->waiting[0])){frame, time, duration, force, full, picture};
+        if (!full) e->number++;
+        if (way == CHIP) send_picture(e, e->next);
         e->next++;
-        send_picture(e, picture);
+        pthread_cond_broadcast(&e->moved);
         if (info) *info |= 1;                       /* comes later */
-    } else if (e->way == PLAIN)
-        e->first = e->next = picture + 1;
-    int way = e->way;
+    }
     pthread_mutex_unlock(&e->lock);
-    if (way == PLAIN) give_plain(e, picture, frame, time, duration);
     return way == BROKEN ? MALFUNCTION : 0;
 }
 
 static OSStatus complete(void *object, Time until) {
     Encoder *e = of(object);
+    int left = LONGEST_CALL;
     if (!e) return PARAMETER;
     pthread_mutex_lock(&e->lock);
     flush(e);
-    while (e->first != e->next && e->way != BROKEN) wait_for_progress(e);
+    if (e->reading && !pthread_equal(e->reader, pthread_self())) {
+        while (e->first != e->next && e->way != BROKEN && wait_for_progress(e, &left, 0)) {}
+        if (e->first != e->next && e->way == CHIP) {        /* then without the last ones */
+            if (e->given) e->way = BROKEN;
+            end_helper(e);
+        }
+        while ((e->first != e->next || e->giving) && !e->closing) pthread_cond_wait(&e->moved, &e->lock);
+    }
     pthread_mutex_unlock(&e->lock);
     return 0;
 }

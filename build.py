@@ -13,6 +13,7 @@ from zipfile import BadZipFile
 
 TOOLS = Path(__file__).resolve().parent / "tools"
 sys.path.insert(0, str(TOOLS))
+import cellular_switch
 import device
 import extras
 import firmware
@@ -190,6 +191,10 @@ def boot(cache, offline=False, log=print):
     sources.ensure_runtime(cache, offline)
     return device.boot(cache, log=log, offline=offline)
 
+def cellular(cache, offline=False, log=print):
+    if cellular_switch.switch(cache, ask, offline, log):
+        boot(cache, offline, log)
+
 def fetch(cache, offline=False, chosen=frozenset(extras.KEYS)):
     for source in (firmware.IOS6, firmware.D10):
         source.obtain(cache, offline)
@@ -210,7 +215,8 @@ def extra_keys(text):
 
 def main(argv=None):
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=("help", "fetch", "build", "check", "save", "install", "fix-var", "boot"),
+    parser.add_argument("action", choices=("help", "fetch", "build", "check", "save", "install", "fix-var", "boot",
+                                           "cellular"),
                         help="help explains every step")
     parser.add_argument("archive", nargs="?", type=Path)
     parser.add_argument("--inputs", type=Path, default=Path("inputs"))
@@ -231,7 +237,7 @@ def main(argv=None):
         parser.error("--without-key is only for save")
     if args.extras is not None and args.action not in ("fetch", "build"):
         parser.error("--extras is only for fetch and build")
-    if args.action in ("help", "fetch", "build", "save") and args.archive:
+    if args.action in ("help", "fetch", "build", "save", "cellular") and args.archive:
         parser.error("archive path is only for check, install, or fix-var")
     if args.action in ("install", "fix-var") and args.archive is None and args.out == DEFAULT_OUTPUT:
         if any(p.is_file() and p.suffix.lower() == ".ipsw" and p != DEFAULT_OUTPUT
@@ -256,6 +262,8 @@ def main(argv=None):
         fix_var(cache, archive.absolute(), saves, args.offline)
     elif args.action == "save":
         save(cache, saves, args.offline, args.without_key)
+    elif args.action == "cellular":
+        cellular(cache, args.offline)
     else:
         boot(cache, args.offline)
 

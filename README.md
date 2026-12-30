@@ -126,7 +126,7 @@ You need this step after every restart, and also after the battery has run out. 
 ## 5. Set up
 Go through the iOS 6 setup and join your Wi-Fi. For networks that only allow WPA3, switch the router to WPA2/WPA3 mixed mode.
 
-SSH works over the USB cable only, not over Wi-Fi. The password is `alpine`.
+SSH works over the USB cable only, not over Wi-Fi. See [Command line](#command-line).
 
 ### Extras
 These are the extras from step 2.
@@ -145,22 +145,14 @@ All but dark mode and the swipe are Cydia packages, so you can remove them in Cy
 ## 6. Cellular (experimental)
 This needs a build with cellular from step 2, and the files from step 1. Finish the iOS 6 setup first.
 
-1. Connect the phone to your Mac. Open Terminal, type `cd ` with a space after it, drag the project folder into the window and press Return.
-2. Log in over the cable. The password is `alpine`:
-   ```sh
-   inputs/ipsw/legacy-ios-kit/Legacy-iOS-Kit-main/bin/macos/iproxy 2222 22 -s 127.0.0.1 &
-   ssh -p 2222 -o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@127.0.0.1
-   ```
-3. Turn cellular on:
-   ```sh
-   /usr/libexec/skeuse-cellular enable
-   ```
-   For mobile data, also run `/usr/libexec/skeuse-cellular data-enable`. Your carrier may charge for it. To turn only mobile data off again, use `data-disable`.
-4. Turn the phone off with the slider and [boot](#4-boot) it again.
+1. Connect the phone to your Mac while iOS 6 is running, and press **5** in the menu.
+2. Choose what to turn on: calls, texts and mobile data, or calls and texts only. Your carrier may charge for mobile data.
+3. Some carriers, mostly resellers, need their own APN for mobile data. Type it when the script asks for it, or just press Return.
+4. All of this counts from the next start. The script offers to shut the phone down and start it again right away, and asks for [DFU mode](#dfu-mode) as in [step 4](#4-boot).
 
-`/usr/libexec/skeuse-cellular disable` turns everything off at the next boot.
+The same option turns everything off again.
 
-**APN:** some carriers, mostly resellers, need their own. Set it in **Settings > General > Cellular > Cellular Data Network**. It applies within a few seconds once mobile data is on. Leave the field empty to go back to your carrier's.
+**APN:** you can also change it on the phone, in **Settings > General > Cellular > Cellular Data Network**. It applies within a few seconds once mobile data is on. Leave the field empty to go back to your carrier's.
 
 ## iCloud
 Sign in under **Settings > iCloud** with your Apple ID and password. If Apple sends you a six-digit code, sign in once more and type the code directly after the password, in the same field. This follows Apple's rules for old devices and hasn't been tested on this phone yet.
@@ -225,6 +217,7 @@ python3 build.py build     # step 2, with --extras and --cellular as you like
 python3 build.py check     # check a finished build
 python3 build.py install   # step 3
 python3 build.py boot      # step 4
+python3 build.py cellular  # step 6
 python3 build.py fix-var   # set up the phone's storage again, erases all data on it
 ```
 
@@ -234,10 +227,16 @@ python3 build.py fix-var   # set up the phone's storage again, erases all data o
 
 `python3 build.py fetch` downloads the files for building beforehand, and `--offline` builds without a connection afterwards.
 
+To log in to iOS 6 over the cable, run this in the project folder. The password is `alpine`:
+
+```sh
+inputs/ipsw/legacy-ios-kit/Legacy-iOS-Kit-main/bin/macos/iproxy 2222 22 -s 127.0.0.1 &
+ssh -p 2222 -o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@127.0.0.1
+```
+
 ## Plans
 - Testing text messages
 - Testing iMessage and push notifications
-- Turning cellular on without Terminal
 - Linux
 
 ## Credits

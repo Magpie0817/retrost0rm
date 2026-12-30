@@ -56,7 +56,7 @@ def text():
     return "\n\n".join((
         "retrora1n: iOS 6.1.4 for the iPhone 7",
         "Installing erases the iPhone, and iOS 6 only starts with help from this Mac.\n"
-        "The first time, take the steps in this order: 4, 1, 2, 3.",
+        "The first time, take the steps in this order: 4, 1, 2, 3, and 5 for cellular.",
         _part("4) Save this phone's files: once, while it still runs iOS 15",
               "When an iPhone is activated, Apple makes files for this one phone. iOS 6\n"
               "can't get them by itself, and installing erases them:",
@@ -75,6 +75,12 @@ def text():
         _part("3) Just Boot",
               "Starts iOS 6 and asks for DFU mode, too. You need this after every\n"
               "restart, and when the battery was empty."),
+        _part("5) Cellular on or off",
+              "Calls, texts and mobile data are off until you turn them on here. They\n"
+              "need a build with cellular (option 1) and the modem ticket (option 4).",
+              "Finish the setup of iOS 6 first, and connect the iPhone while it's running.\n"
+              "The script asks what to turn on, and for the APN if your carrier has its\n"
+              "own. It counts from the next start, and the script offers to do that."),
         _part("DFU mode", DFU),
         _part("When it stops",
               "Several tries are normal on the iPhone 7, and a failed start loses nothing.\n"

@@ -151,20 +151,20 @@ def wait_until_ready(kit, log, started=False, ticket=True):
             return facts
 
 @contextmanager
-def shell(kit):
-    """Gives a function that runs commands as root on the phone, if palera1n is running there."""
+def shell(kit, port=SHELL):
+    """Gives a function that runs commands as root on the phone, if a root shell answers at this port there."""
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
-    proxy = subprocess.Popen([str(kit / "bin/macos/iproxy"), str(port), str(SHELL), "-s", "127.0.0.1"],
+        local = probe.getsockname()[1]
+    proxy = subprocess.Popen([str(kit / "bin/macos/iproxy"), str(local), str(port), "-s", "127.0.0.1"],
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def run(command, **options):
-        return ramdisk._ssh(kit / "bin/macos/sshpass", command, port=port, **options)
+        return ramdisk._ssh(kit / "bin/macos/sshpass", command, port=local, **options)
     try:
         for _ in range(50):
             with socket.socket() as probe:
-                if probe.connect_ex(("127.0.0.1", port)) == 0:
+                if probe.connect_ex(("127.0.0.1", local)) == 0:
                     break
             time.sleep(0.1)
         yield run

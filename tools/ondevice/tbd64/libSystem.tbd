@@ -24,5 +24,6 @@ exports:
                _xpc_dictionary_get_uint64, _xpc_retain,
                __NSConcreteGlobalBlock, __Unwind_Resume, __dyld_get_image_vmaddr_slide, __dyld_image_count, _bootstrap_port, _dispatch_async, _dispatch_main,
                _dispatch_semaphore_create, _dispatch_semaphore_signal, _dispatch_semaphore_wait, _exit, _mkdir,
-               __exit, _getdtablesize, _mmap, _strchr, __dyld_get_image_name, _getsectiondata ]
+               __exit, _getdtablesize, _mmap, _strchr, __dyld_get_image_name, _getsectiondata,
+               _dup2, _poll, _shutdown, _strtoul, _usleep ]
 ...

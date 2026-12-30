@@ -15,19 +15,7 @@ codesign -f -s - "$name"
 
 xcrun clang -target arm64-apple-ios10.0 -isysroot "$(xcrun --show-sdk-path)" -O2 -fno-stack-protector -D_FORTIFY_SOURCE=0 \
     -Wall -Werror -Wno-incompatible-sysroot -c "$src/helper.c" -o helper.o
-for library in CF:CoreFoundation CM:CoreMedia CV:CoreVideo VT:VideoToolbox; do
-    framework=${library#*:}
-    cat > "$framework.tbd" <<TBD
---- !tapi-tbd
-tbd-version: 4
-targets: [ arm64-ios ]
-install-name: /System/Library/Frameworks/$framework.framework/$framework
-exports:
-  - targets: [ arm64-ios ]
-    symbols: [ $(xcrun nm -u helper.o | grep -E "^_+k?${library%:*}" | paste -sd, -) ]
-...
-TBD
-done
+bash "$od/stubs64.sh" helper.o CF:CoreFoundation CM:CoreMedia CV:CoreVideo VT:VideoToolbox
 xcrun ld -arch arm64 -platform_version ios 10.0 10.0 -bind_at_load -e _main -o skeuse_videoenc helper.o \
     {CoreFoundation,CoreMedia,CoreVideo,VideoToolbox}.tbd "$od/tbd64/libSystem.tbd"
 "${PYTHON:-python3}" "$od/macho64_relink.py" skeuse_videoenc

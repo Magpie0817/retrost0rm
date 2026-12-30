@@ -15,6 +15,10 @@ xcrun clang -O2 -Wall -framework CoreFoundation -o test_speaker "$src/test_speak
 ./test_speaker > /dev/null
 xcrun clang -O2 -Wall -framework CoreFoundation -o test_haptic "$src/test_haptic.c"
 ./test_haptic > /dev/null
+if [[ $(uname -m) == arm64 ]]; then
+    xcrun clang -O2 -Wall -Werror -o test_draw "$src/test_draw.c"
+    ./test_draw > /dev/null
+fi
 for n in Gain Haptic Earpiece Level; do
     "${cc[@]}" -fblocks -O2 -c "$src/$n.c" -o "$n.o"
 done
@@ -39,10 +43,11 @@ codesign --remove-signature VirtualAudio 2>/dev/null || true
 xcrun install_name_tool -change "$ca" "$path" VirtualAudio
 codesign -f -s - --identifier com.apple.skeuse.VirtualAudio VirtualAudio
 
-xcrun clang -target arm64-apple-ios10.0 -O1 -fblocks -fno-stack-protector -Wall -Wno-incompatible-sysroot \
-    -c "$src/h9stream.c" -o h9stream.o
-xcrun ld -arch arm64 -platform_version ios 10.0 10.0 -bind_at_load -e _main \
-    -o h9stream h9stream.o "$od"/tbd64/*.tbd
+xcrun clang -target arm64-apple-ios10.0 -isysroot "$(xcrun --show-sdk-path)" -O2 -fno-stack-protector -D_FORTIFY_SOURCE=0 \
+    -Wall -Werror -Wno-incompatible-sysroot -Wno-deprecated-declarations -c "$src/h9stream.c" -o h9stream.o
+bash "$od/stubs64.sh" h9stream.o CF:CoreFoundation CM:CoreMedia CV:CoreVideo
+xcrun ld -arch arm64 -platform_version ios 10.0 10.0 -bind_at_load -e _main -o h9stream h9stream.o \
+    {CoreFoundation,CoreMedia,CoreVideo}.tbd "$od/tbd64/libSystem.tbd"
 "${PYTHON:-python3}" "$od/macho64_relink.py" h9stream
 xcrun clang -target arm64-apple-ios10.0 -isysroot "$(xcrun --show-sdk-path)" -O1 -fno-stack-protector -Wall -Werror \
     -Wno-incompatible-sysroot -c "$src/fairplay.c" -o fairplay.o

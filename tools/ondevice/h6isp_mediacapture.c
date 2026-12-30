@@ -669,10 +669,21 @@ typedef struct {
     volatile int     in_isp;
 } H6BufferSlot;
 
+#ifdef SKEUSE_D10
+#include "d10/camera.h"
+#endif
 typedef struct H6Stream {
 #ifdef SKEUSE_D10
+    pthread_mutex_t      wire;          /* running, child and fd, while pump() may start h9stream again */
     int child, fd;
     pthread_t thread;
+    uint8_t             *memory;        /* pictures from h9stream */
+    size_t               memory_bytes;
+    int                  memory_fd;
+    unsigned             format_used;
+    uint8_t              care[5];       /* for each format: what h9stream could do last time */
+    unsigned             photo_w, photo_h; /* 0: a photo is like any other picture */
+    int64_t              last_taken;
 #endif
     struct H6Device     *dev;
     FigCaptureStreamRef  self_ref;
@@ -709,13 +720,13 @@ typedef struct H6Stream {
     volatile int         still_pending;
     uint32_t             frame_count;
 #ifdef SKEUSE_D10
+    unsigned             pending;       /* what h9stream doesn't know yet */
     unsigned             pending_af;
-    uint32_t             pending_window; /* New focus window: x, y, width, height; a byte each, 250 = all. */
-    unsigned             af_running, af_age; /* iOS 6 waits for a focus run: 1 asked for, 2 seen. */
-    struct {
-        int32_t focus_status, focus_stable, focus_position, focus_score, exposure_ready, iso, exposure_us, unused;
-    } report; /* What the camera said about the current frame. */
-    unsigned             pending_torch;
+    uint32_t             spot, meter;   /* where to focus and to measure the light: x, y, width, height; a byte each, 250 = all */
+    unsigned             hold;          /* 1 the exposure, 2 the white balance */
+    unsigned             af_running;    /* iOS 6 waits for a focus run: 1 asked for, 2 seen */
+    int64_t              af_since;
+    CameraReport         report;        /* what the camera said about the current picture */
     unsigned             torch_milli;
     unsigned             pending_still; /* 0 idle; 1 off; 2 on; 3 auto. */
     int32_t              flash_mode;
@@ -1105,8 +1116,8 @@ static void choose_isp_preset(uint32_t ch, uint32_t out_w, uint32_t out_h, H6ISP
 #define H6_FRONT_FNUMBER 2.2
 #define H6_REAR_FOCAL 3.99
 #define H6_FRONT_FOCAL 2.87
-/* A tap: iOS 6 gives the spot in thousandths of its picture, which can be a wide part of the camera's 4:3 one. */
-static void d10_focus_window(H6Stream *st, CFTypeRef value) {
+/* A tap: iOS 6 gives the spot in thousandths of its picture. */
+static void d10_window(uint32_t *window, CFTypeRef value) {
     static const char *const names[] = {"hStart", "vStart", "width", "height"};
     int32_t v[4] = {0};
     if (!value || p_CFGetTypeID(value) != p_CFDictionaryGetTypeID())
@@ -1117,13 +1128,6 @@ static void d10_focus_window(H6Stream *st, CFTypeRef value) {
         if (n) cf_to_i32(n, &v[i]);
         if (k) p_CFRelease(k);
     }
-    for (int i = 0; i < 2 && st->out_w && st->out_h; i++) {
-        uint32_t kept = i ? 1000 * 4 * st->out_h / (3 * st->out_w) : 1000 * 3 * st->out_w / (4 * st->out_h);
-        if (kept < 1000) {
-            v[i] = (int32_t)(500 + (v[i] - 500) * (int32_t)kept / 1000);
-            v[i + 2] = v[i + 2] * (int32_t)kept / 1000;
-        }
-    }
     uint32_t packed = 0;
     for (int i = 0; i < 4; i++) {
         int32_t start = i < 2 ? 0 : v[i - 2];
@@ -1132,7 +1136,7 @@ static void d10_focus_window(H6Stream *st, CFTypeRef value) {
         if (i >= 2 && v[i] < 4) return;
         packed = packed << 8 | (uint32_t)v[i] / 4;
     }
-    __atomic_store_n(&st->pending_window, packed, __ATOMIC_RELEASE);
+    __atomic_store_n(window, packed, __ATOMIC_RELEASE);
 }
 /* iOS 6 decides from these when to focus again, so they must be the camera's real values. */
 static void d10_focus_metadata(H6Stream *st, CFMutableDictionaryRef m) {
@@ -1140,7 +1144,7 @@ static void d10_focus_metadata(H6Stream *st, CFMutableDictionaryRef m) {
     CFStringRef peaks = p_CFStringCreateWithCString(NULL, "FocusPeakSumArray", kCFStringEncodingUTF8);
     bool front = st->channel != 0;
     if (p_kFigCaptureStreamMetadata_AEStable)
-        dict_set_i32(m, *p_kFigCaptureStreamMetadata_AEStable, front || st->report.exposure_ready || st->frame_count > 45);
+        dict_set_i32(m, *p_kFigCaptureStreamMetadata_AEStable, front || st->report.exposure_ready || st->frame_count > 66);
     if (limits)
         dict_set_i32(m, limits, 0);
     if (p_kFigCaptureStreamMetadata_AFStatus)
@@ -2064,8 +2068,13 @@ static OSStatus h6_stream_copy_property(CMBaseObjectRef obj, CFStringRef key,
 
 #ifdef SKEUSE_D10
 
+/* 0x200 and 0x201 let the exposure go and hold it, 0x300 and 0x301 the white balance. */
 static void stream_send_3a_cmd(H6Stream *st, uint16_t op, const char *name) {
-    (void)st; (void)op; (void)name;
+    unsigned bit = op >> 8 == 2 ? 1 : 2;
+    (void)name;
+    if (op & 1) __atomic_fetch_or(&st->hold, bit, __ATOMIC_ACQ_REL);
+    else __atomic_fetch_and(&st->hold, ~bit, __ATOMIC_ACQ_REL);
+    d10_changed(st, DO_HOLD);
 }
 #else
 static void stream_send_3a_cmd(H6Stream *st, uint16_t opcode, const char *name) {
@@ -2182,6 +2191,9 @@ static OSStatus h6_stream_set_property(CMBaseObjectRef obj, CFStringRef key, CFT
         int32_t v = 1;
         cf_to_i32(value, &v);
         st->min_fps = v;
+#ifdef SKEUSE_D10
+        d10_changed(st, DO_RATE);
+#endif
         h6log("[h6isp] Stream[%u] SetProperty(%s) = %d\n", st->channel, kname, v);
         return 0;
     }
@@ -2190,6 +2202,9 @@ static OSStatus h6_stream_set_property(CMBaseObjectRef obj, CFStringRef key, CFT
         int32_t v = 30;
         cf_to_i32(value, &v);
         st->max_fps = v;
+#ifdef SKEUSE_D10
+        d10_changed(st, DO_RATE);
+#endif
         h6log("[h6isp] Stream[%u] SetProperty(%s) = %d\n", st->channel, kname, v);
         return 0;
     }
@@ -2252,7 +2267,7 @@ static OSStatus h6_stream_set_property(CMBaseObjectRef obj, CFStringRef key, CFT
         pthread_mutex_lock(&st->lock);
         __atomic_store_n(&st->torch_milli, milli, __ATOMIC_RELEASE);
         if (st->running)
-            __atomic_store_n(&st->pending_torch, 1, __ATOMIC_RELEASE);
+            d10_changed(st, DO_TORCH);
         else
             d10_set_standalone_torch(st, milli);
         pthread_mutex_unlock(&st->lock);
@@ -2264,9 +2279,10 @@ static OSStatus h6_stream_set_property(CMBaseObjectRef obj, CFStringRef key, CFT
     }
 #endif
 #ifdef SKEUSE_D10
-    if (strcmp(kname, "AFWindowParams") == 0) {
-        if (!st->channel)
-            d10_focus_window(st, value);
+    if (strcmp(kname, "AFWindowParams") == 0 || strcmp(kname, "AEWindowParams") == 0) {
+        bool focus = kname[1] == 'F';
+        d10_window(focus ? &st->spot : &st->meter, value);
+        d10_changed(st, focus ? DO_SPOT : DO_METER);
         return 0;
     }
 #endif
@@ -2348,6 +2364,9 @@ static void h6_stream_finalize(CMBaseObjectRef obj) {
         if (st->formats[i].fmt_desc) { p_CFRelease(st->formats[i].fmt_desc); st->formats[i].fmt_desc = NULL; }
         if (st->formats[i].dict)     { p_CFRelease(st->formats[i].dict);     st->formats[i].dict = NULL; }
     }
+#ifdef SKEUSE_D10
+    pthread_mutex_destroy(&st->wire);
+#endif
     pthread_mutex_destroy(&st->lock);
 }
 
@@ -2454,6 +2473,7 @@ static OSStatus create_h6_stream(CFAllocatorRef alloc, H6Device *dev, uint32_t c
 #ifdef SKEUSE_D10
     st->fd          = -1;
     st->torch_fd    = -1;
+    pthread_mutex_init(&st->wire, NULL);
 #endif
     pthread_mutex_init(&st->lock, NULL);
 

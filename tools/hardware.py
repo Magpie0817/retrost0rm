@@ -180,6 +180,16 @@ def profiles(stage, donor, cellular):
     (stage / "Library/Audio/Tunings/D101").symlink_to("D10")
     replace_board(stage / (CACHE + "armv7s"), (0x0165CC5E, 0x017770E1))
 
+def device_identity(stage):
+    """Moves the phone's own certificate and key, which only the installer has (phone_files.py), into iOS 6's keychain."""
+    source = Path(__file__).with_name("identity")
+    program = stage / "usr/libexec/skeuse_identity"
+    with tempfile.TemporaryDirectory() as work:
+        subprocess.run(["bash", str(source / "build.sh")], cwd=work, check=True)
+        shutil.copyfile(Path(work) / program.name, program)
+    program.chmod(0o755)
+    shutil.copyfile(source / "com.skeuse.identity.plist", stage / JOBS / "com.skeuse.identity.plist")
+
 def no_updates(stage):
     """Apple's list of updates offers iOS 15 to the iPhone 7, whatever runs on it. iOS 6 would download those 4 GB
     by itself on Wi-Fi and ask to install them. So it gets the small list for the Apple TV, finds nothing for
@@ -318,6 +328,7 @@ def configure(inputs, stock, donor, release, ipsw, cellular=False, chosen=(), pa
     launchctl = stage / "bin/launchctl"
     print(" ", d10_fixes.patch_launchctl_file(launchctl, stage / "bin/launchctl.orig"))
     no_updates(stage)
+    device_identity(stage)
     patch_locationd(stage)
     wifid = stage / "usr/sbin/wifid"
     wifid.write_bytes(d10_fixes.patch_wifid(wifid.read_bytes()))

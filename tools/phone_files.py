@@ -19,6 +19,10 @@ PARTS = {
     "lockdown settings": "root/Library/Lockdown/data_ark.plist",
     "lockdown keys": "root/Library/Lockdown/device_*_key.pem",
 }
+# The phone's own device certificate and key, for push notifications and iMessage. iOS 15 keeps them in its keychain,
+# so they aren't among the parts above. tools/identity moves the file into iOS 6's keychain at the first start.
+IDENTITY = "identity.plist"
+IDENTITY_TARGET = "root/Library/Skeuse/identity.plist"
 # What iOS 6 can't do without them.
 NEEDED = {"activation certificate": "Siri", "modem ticket": "cellular"}
 NOT_FOUND = 44
@@ -125,6 +129,8 @@ def load(saves, ecid):
     if "modem ticket" not in gaps:
         settings = {"kPostponementTicket": ticket(save), "kPostponementTicketLock": False}
         files.append((TICKET, 25, 0o600, plistlib.dumps(settings, fmt=plistlib.FMT_BINARY)))
+    if (save / IDENTITY).is_file():
+        files.append((IDENTITY_TARGET, 0, 0o600, (save / IDENTITY).read_bytes()))
     return files, gaps
 
 def put_back(run, files):

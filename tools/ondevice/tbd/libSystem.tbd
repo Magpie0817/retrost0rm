@@ -8,5 +8,6 @@ exports:
                __Unwind_SjLj_Register, __Unwind_SjLj_Resume, __Unwind_SjLj_Unregister, ___stack_chk_fail, ___stack_chk_guard, __dispatch_main_q, __dyld_get_image_header, __dyld_get_image_vmaddr_slide, _dispatch_after, _dispatch_async, _dispatch_get_global_queue, _dispatch_queue_create, _dispatch_time, _getprogname,
                _poll, _posix_spawn, _posix_spawn_file_actions_addclose, _posix_spawn_file_actions_adddup2, _posix_spawn_file_actions_destroy, _posix_spawn_file_actions_init, _setsockopt, _shutdown, _socketpair,
                _xpc_array_create, _xpc_connection_create_mach_service, _xpc_connection_resume, _xpc_connection_send_message, _xpc_connection_send_message_with_reply_sync, _xpc_connection_set_event_handler,
-               _xpc_dictionary_create, _xpc_dictionary_get_int64, _xpc_dictionary_get_string, _xpc_dictionary_get_value, _xpc_dictionary_set_int64, _xpc_dictionary_set_string, _xpc_dictionary_set_value, _xpc_get_type, _xpc_release ]
+               _xpc_dictionary_create, _xpc_dictionary_get_int64, _xpc_dictionary_get_string, _xpc_dictionary_get_value, _xpc_dictionary_set_int64, _xpc_dictionary_set_string, _xpc_dictionary_set_value, _xpc_get_type, _xpc_release,
+               _fprintf, _fwrite, _notify_post, ___stderrp, _exit, _unlink, ___error ]
 ...

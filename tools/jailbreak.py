@@ -102,8 +102,8 @@ def to_do(facts, devices):
         return ["Unplug all other iPhones, iPads and iPods."]
     if not facts:
         if _connected(devices, RECOVERY):
-            return [f"It's in recovery mode. To restart it, {ramdisk.RESTART}. If iOS 6 is on it, press Control-C "
-                    "and start it with option 3 first."]
+            return ["It's in recovery mode. If Finder is updating or restoring it right now, leave it alone. Otherwise "
+                    f"restart it: {ramdisk.RESTART}. If iOS 6 is on it, press Control-C and start it with option 3 first."]
         return ["Plug it into this Mac, unlock it and tap Trust."]
     if facts.get("ProductType") not in device.BOARDS.values():
         return ["This is not an iPhone 7. Unplug it and connect the iPhone 7."]

@@ -13,6 +13,8 @@ xcrun clang -O2 -Wall -o test_bridge "$src/test_bridge.c"
 ./test_bridge > /dev/null
 xcrun clang -O2 -Wall -framework CoreFoundation -o test_speaker "$src/test_speaker.c"
 ./test_speaker > /dev/null
+xcrun clang -O2 -Wall -framework CoreFoundation -o test_haptic "$src/test_haptic.c"
+./test_haptic > /dev/null
 for n in Gain Haptic Earpiece Level; do
     "${cc[@]}" -fblocks -O2 -c "$src/$n.c" -o "$n.o"
 done

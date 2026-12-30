@@ -130,7 +130,7 @@ int main(void) {
 
     // No call comes up, and then the next one does
     call_from_lock_screen();
-    CHECK(!seconds(2) && seconds(1) == 1 && screen);
+    CHECK(!seconds(WAIT_FOR_CALL - 2) && seconds(1) == 1 && screen);
     CHECK(!seconds(5) && !waiting);
     call_from_lock_screen();
     CHECK(!seconds(2));
@@ -145,7 +145,7 @@ int main(void) {
     calls = 0;
     set_aside(0);
     set_aside(1);
-    CHECK(!seconds(3) && seconds(1) == 1);
+    CHECK(!seconds(WAIT_FOR_CALL - 1) && seconds(1) == 1);
     nothing_left();
 
     // The lock screen is still there, or the code was entered during the call
@@ -154,7 +154,7 @@ int main(void) {
     screen = locked = 0;
     CHECK(!seconds(60));
     locked = 1;
-    CHECK(seconds(4) == 1);
+    CHECK(seconds(WAIT_FOR_CALL) == 1);
     nothing_left();
 
     // FaceTime, the emergency dialer and the time after an emergency call

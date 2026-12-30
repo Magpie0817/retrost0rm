@@ -1,6 +1,6 @@
 // lock_logic.h : when the lock comes back after a call. No Apple code in here, so that it can be tested on a Mac.
 enum {
-    WAIT_FOR_CALL = 4,   // seconds until the Phone app has started and dialed
+    WAIT_FOR_CALL = 6,   // looks, one a second: the Phone app may have to start before it dials
     WAIT_AFTER_CALL = 3, // it says by itself after 1.25 s that a call is over
 };
 typedef struct {

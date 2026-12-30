@@ -2,6 +2,7 @@ import hashlib
 import io
 import os
 from pathlib import Path
+import plistlib
 import re
 import stat
 import subprocess
@@ -9,10 +10,11 @@ import tarfile
 import tempfile
 
 from firmware import Download
+import webkit6_fix
 
 VICTORLOBE = "https://repo.victorlobe.me/"
 PRELOADING = "https://cydia.preloading.dev/"
-WEBKIT6 = "https://github.com/aronsz26/WebKit6/releases/download/v1.1-beta6/"
+WEBKIT6 = "https://github.com/aronsz26/WebKit6/releases/download/v1.1.3/"
 SOURCES = "private/etc/apt/sources.list.d/retrora1n.list"
 DPKG = "private/var/lib/dpkg"
 
@@ -41,8 +43,8 @@ PACKAGES = (
             "db00d98edbcfa3d6cd6f81d45629051f8a341eab508eb7e475f312a94f502574"),
     Package(PRELOADING + "dev.preloading.retranslate_1.1.0_iphoneos-arm.deb", 18432,
             "f9dd235a3461dc6a55aaa5bf5aa669d200568cb5e38cecdaa5199e607be7ae83"),
-    Package(WEBKIT6 + "com.aronsz26.webkit6_1.1.beta6_iphoneos-arm.deb", 65018710,
-            "cbefdb716ce02cb6a6bfad3223a6ca542f5797c6d36b50466403a234a4a5c0fe"),
+    Package(WEBKIT6 + "com.aronsz26.webkit6_1.1.3_iphoneos-arm.deb", 64474346,
+            "70302bf43d5e8f88275fac20bdcdf8e1aaf4396779dbb2f242bb2df2743ea9f2"),
 )
 
 skipped = []
@@ -128,6 +130,8 @@ def install(stage, owners, packages):
                 owners[target] = [uid, gid, mode, stat.S_IFDIR]
             elif member.isfile():
                 content = data.extractfile(member).read()
+                if path == "var/lib/webkit6/WebKit6Safari.dylib":
+                    content = webkit6_fix.repair(content)
                 put(target, content, mode, uid, gid)
                 sums += f"{hashlib.md5(content).hexdigest()}  {path}\n"
             else:
@@ -137,6 +141,9 @@ def install(stage, owners, packages):
             folder = "private/var/lib/webkit6/data"
             (stage / folder).mkdir()
             owners[folder] = [501, 501, 0o700, stat.S_IFDIR]
+            # Without an answer, it sends its author data about the phone once a day.
+            put("private/var/mobile/Library/Preferences/com.aronsz26.webkit6.safari.plist",
+                plistlib.dumps({"ShareDiagnostics": False}), uid=501, gid=501)
 
         info = f"{DPKG}/info/{name}"
         put(f"{info}.list", "".join(f"/{path}\n" for path in files).encode())

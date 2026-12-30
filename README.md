@@ -238,7 +238,7 @@ If you want iOS 6 again after that, set up iOS 15 and save your files again firs
 Please share this page, and not your finished build. The file in `out` contains Apple's software, and `inputs` holds your phone's own files. Everybody can build it for themselves with the steps above.
 
 ## Command line
-The menu runs `build.py`, which you can also use directly. Open Terminal, type `cd ` with a space after it, drag the project folder into the window and press Return. Then type one of these commands:
+The menu runs `build.py`, which you can also use directly. Open Terminal. If the menu is open there, press **Command-N** for a new window. Type `cd ` with a space after it, drag the project folder into the window and press Return. Then type one of these commands:
 
 ```sh
 python3 build.py help      # explains every step

@@ -114,7 +114,7 @@ Press **3** and put the phone in [DFU mode](#dfu-mode) again. If the first try f
 You need this step after every restart, and also after the battery has run out. Until then the phone shows the recovery screen or stays black. Nothing is lost.
 
 ## 5. Set up
-Go through the iOS 6 setup and join your Wi-Fi. For networks that only allow WPA3, switch the router to WPA2/WPA3 mixed mode.
+Go through the iOS 6 setup and join your Wi-Fi. For networks that only allow WPA3, switch the router to WPA2/WPA3 mixed mode. To use your Apple ID, you need a small trick, see [Signing in with your Apple ID](#signing-in-with-your-apple-id).
 
 SSH works over the USB cable only, not over Wi-Fi. The password is `alpine`.
 
@@ -127,7 +127,7 @@ These are the extras from step 2.
 - **Veteris:** a store with old app versions. Get YouTube and other apps there.
 - **TubeReplacer:** makes the old YouTube app work.
 - **GoogleFix:** Google in Safari's old engine, if you switch the new one off.
-- **iCloudMailFix:** iCloud Mail and Notes. You have to add the mail account by hand, see **Settings > iCloud Mail Fix > Instructions**.
+- **iCloudMailFix:** iCloud Mail and Notes. You have to add the mail account by hand, with an app-specific password. See **Settings > iCloud Mail Fix > Instructions**.
 - **Retranslate, PinterestFix, FixMyFriends:** for the Google Translate, Pinterest and Find My Friends apps.
 
 All but dark mode and the swipe are Cydia packages, so you can remove them in Cydia. To add one of the others later, use the Cydia sources `https://repo.victorlobe.me/` and `https://cydia.preloading.dev/`, or the [releases of WebKit6](https://github.com/aronsz26/WebKit6/releases). Dark mode, the swipe and the brightness slider are only in the build. Don't add tweaks that repair the App Store, Maps, Weather, Stocks or secure connections. That is built in already, and a second fix can break it.
@@ -152,8 +152,26 @@ This needs a build with cellular from step 2, and the files from step 1. Finish 
 
 **APN:** some carriers, mostly resellers, need their own. Set it in **Settings > General > Cellular > Cellular Data Network**. It applies within a few seconds once mobile data is on. Leave the field empty to go back to your carrier's.
 
+## Signing in with your Apple ID
+iOS 6 is older than Apple's two-factor authentication. It has no field for the six-digit code and only says that the password is wrong. The code goes into the password field instead, directly after the password:
+
+1. Enter your Apple ID and your password and sign in, as usual. This first try fails, but Apple sends you a code.
+2. Tap **Allow** on your other Apple device and note the six-digit code. If you have no other device, the code comes as a text message.
+3. Enter the password once more and type the code right behind it, without a space. With the password `password` and the code `123456`, you type this:
+
+   ```
+   password123456
+   ```
+4. Sign in right away, because a code doesn't last long.
+
+This goes for everything that asks for your Apple ID, such as iCloud, Messages, FaceTime, the App Store and Game Center. Expect a new code for each of them. If it doesn't work during the iOS 6 setup, skip the Apple ID there and sign in later in the Settings app.
+
+**No code?** Get one by hand. On an iPhone with a newer iOS, go to **Settings > your name > Sign-In & Security > Two-Factor Authentication > Get Verification Code**. On a Mac, it's the same path in System Settings.
+
+**iCloud Mail** is different, because you add it by hand as a mail account. Use an [app-specific password](https://support.apple.com/102654) for it, without a code.
+
 ## iCloud
-Sign in under **Settings > iCloud** with your Apple ID and password. If Apple sends you a six-digit code, sign in once more and type the code directly after the password, in the same field. This follows Apple's rules for old devices and hasn't been tested on this phone yet.
+Sign in under **Settings > iCloud**, with the code as described [above](#signing-in-with-your-apple-id). Not every service has been tried on this phone yet.
 
 | Service | On iOS 6 |
 |---|---|

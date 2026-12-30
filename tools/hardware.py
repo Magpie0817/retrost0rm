@@ -16,6 +16,7 @@ CACHE = "System/Library/Caches/com.apple.dyld/dyld_shared_cache_"
 GPU = "System/Library/Extensions/AGXMetalA10.bundle"
 TWEAKS = "Library/MobileSubstrate/DynamicLibraries"
 JOBS = "System/Library/LaunchDaemons"
+SECURITYD_FOLDER = "private/var/skeuse/secd10"
 HELPERS = (
     ("usr/libexec/mtmergeprops", "mtmergeprops"),
     ("usr/sbin/cfprefsd", "cfprefsd"),
@@ -207,6 +208,42 @@ def power_off(stage):
     for job in source.glob("*.plist"):
         shutil.copyfile(job, stage / JOBS / job.name)
 
+def own_keychain(path):
+    """iOS 10's service for passwords and certificates gets a folder of its own. The release only sets another home folder
+    for it, which it ignores. So it would open iOS 6's keychain and convert it, and iOS 6 throws away what it can't read."""
+    data, old, new = path.read_bytes(), b"\0Library/Keychains\0", b"\0" + SECURITYD_FOLDER.removeprefix("private/").encode() + b"\0"
+    if data.count(old) != 1 or len(old) != len(new):
+        raise ValueError(f"unexpected folder in {path}")
+    rights = entitlements(path)
+    path.write_bytes(data.replace(old, new))
+    with tempfile.TemporaryDirectory() as work:
+        sign(path, rights, Path(work))
+
+def sign_in(stage, donor, owners):
+    """Two-factor authentication for iOS 6's own sign-ins (tools/signin), with iOS 10's service for it."""
+    source, relink = Path(__file__).with_name("signin"), Path(__file__).with_name("ondevice") / "macho64_relink.py"
+    with tempfile.TemporaryDirectory() as work:
+        subprocess.run(["bash", str(source / "build.sh")], cwd=work, check=True)
+        for name in ("usr/libexec/skeuse_signin10", "usr/lib/libSkeuSEAkdShim.dylib", "usr/lib/libSkeuSEAdidShim.dylib",
+                     f"{TWEAKS}/SkeuseSignIn.dylib"):
+            shutil.copyfile(Path(work) / Path(name).name, stage / name)
+            (stage / name).chmod(0o755)
+    shutil.copyfile(source / "SkeuseSignIn.plist", stage / TWEAKS / "SkeuseSignIn.plist")
+    for job in source.glob("com.skeuse.*.plist"):
+        shutil.copyfile(job, stage / JOBS / job.name)
+    framework = "System/Library/PrivateFrameworks/AuthKit.framework"  # its texts are in there as well
+    for folder in (framework, "System/Library/Security/Certificates.bundle"):
+        shutil.copytree(donor / folder, stage / folder)
+    relink_helper(donor / framework / "akd", stage / framework / "akd", ["/usr/lib/libSkeuSEAkdShim.dylib"], relink)
+    relink_helper(donor / "usr/libexec/adid", stage / "usr/libexec/skeuse_adid10", ["/usr/lib/libSkeuSEAdidShim.dylib"], relink)
+    own_keychain(stage / "usr/libexec/skeuse_securityd10")
+    (stage / SECURITYD_FOLDER).mkdir(parents=True)
+    shutil.copyfile(stage / "private/var/Keychains/TrustStore.sqlite3", stage / SECURITYD_FOLDER / "TrustStore.sqlite3")
+    owners[SECURITYD_FOLDER] = [0, 0, 0o700, stat.S_IFDIR]
+    # The release's own try at this, which was never switched on
+    job = "com.skeuse.gsad.plist"
+    (stage / JOBS / job).rename(stage / ".skeuse_backup/disabled_daemons" / job)
+
 def entitlements(path):
     """The rights in a program's own signature. codesign shows none if another tool than Apple's has signed it."""
     data = path.read_bytes()
@@ -390,6 +427,8 @@ def configure(inputs, stock, donor, release, ipsw, cellular=False, chosen=(), pa
     wifid = stage / "usr/sbin/wifid"
     wifid.write_bytes(d10_fixes.patch_wifid(wifid.read_bytes()))
     print(f"Adding {roots.add(stage)} current root certificates...", flush=True)
+    print("Adding the sign-in with a code...", flush=True)
+    sign_in(stage, donor, owners)
     if cellular:
         from cellular import add_cellular
         print("Adding cellular support...", flush=True)

@@ -21,5 +21,7 @@ exports:
                __xpc_type_array, __xpc_type_error, _clock_gettime, _dispatch_after_f, _dispatch_async_f, _dispatch_queue_create, _dispatch_time, _strtoull, _sysctl, _time, _xpc_array_get_count,
                _xpc_array_get_int64, _xpc_array_get_string, _xpc_connection_copy_entitlement_value, _xpc_connection_set_event_handler,
                _xpc_dictionary_create_reply, _xpc_dictionary_get_data, _xpc_dictionary_get_double, _xpc_dictionary_get_remote_connection,
-               _xpc_dictionary_get_uint64, _xpc_retain ]
+               _xpc_dictionary_get_uint64, _xpc_retain,
+               __NSConcreteGlobalBlock, __Unwind_Resume, __dyld_get_image_vmaddr_slide, __dyld_image_count, _bootstrap_port, _dispatch_async, _dispatch_main,
+               _dispatch_semaphore_create, _dispatch_semaphore_signal, _dispatch_semaphore_wait, _exit, _mkdir ]
 ...

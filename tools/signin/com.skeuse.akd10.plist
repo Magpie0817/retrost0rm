@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>__OSINSTALL_ENVIRONMENT</key>
+		<string>1</string>
+	</dict>
+	<key>Label</key>
+	<string>com.skeuse.akd10</string>
+	<key>MachServices</key>
+	<dict>
+		<key>com.apple.ak.anisette.xpc</key>
+		<true/>
+		<key>com.apple.ak.aps</key>
+		<true/>
+		<key>com.apple.ak.auth.xpc</key>
+		<true/>
+		<key>com.apple.akd.followup</key>
+		<true/>
+	</dict>
+	<key>Program</key>
+	<string>/usr/libexec/skeuse_xpc6launch</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>skeuse_signin_launch</string>
+		<string>/System/Library/PrivateFrameworks/AuthKit.framework/akd</string>
+	</array>
+	<key>Umask</key>
+	<integer>63</integer>
+	<key>UserName</key>
+	<string>mobile</string>
+</dict>
+</plist>

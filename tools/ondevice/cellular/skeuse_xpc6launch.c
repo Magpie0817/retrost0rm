@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <stdarg.h>
 #include <fcntl.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <mach/mach.h>
@@ -195,6 +196,7 @@ static unsigned miss_count(const char *name) {
     return 0;
 }
 static int is_cellular, is_commcenter;  /* started as skeuse_cc_launch */
+static int is_signin;                   /* started as skeuse_signin_launch, see tools/signin */
 
 /* iOS 10 servers that run beside an iOS 6 one of the same name (different protocol): iOS 10 children
  * look up / check in the Skeuse name instead. */
@@ -209,6 +211,14 @@ static const char *remap(const char *n) {
         /* iOS 6's locationd gets refused there, and CommCenter crashes on that each time. */
         { "com.apple.commcenter.atcs.xpc", "com.skeuse.commcenter.atcs10" },
     };
+    static const char *signin[][2] = {
+        /* This one has a folder of its own. The one above would open iOS 6's keychain, and iOS 6 can't read it any more then. */
+        { "com.apple.securityd", "com.skeuse.signin.securityd10" },
+        /* iOS 6's service for accounts speaks another protocol. Nobody answers here, and the sign-in goes on without it. */
+        { "com.apple.accountsd.accountmanager", "com.skeuse.signin.accountsd10" },
+    };
+    for (unsigned i = 0; n && is_signin && i < sizeof signin / sizeof signin[0]; i++)
+        if (!strcmp(n, signin[i][0])) return signin[i][1];
     for (unsigned i = 0; n && i < (is_cellular ? sizeof map / sizeof map[0] : 4); i++)
         if (!strcmp(n, map[i][0])) return map[i][1];
     return n;
@@ -301,6 +311,22 @@ static void fwd(int sig) {
     if (sig == SIGTERM) alarm(is_commcenter ? 15 : 3);
 }
 
+/* A sign-in needs iOS 10's services for a minute. Ten minutes after the last one they end, and launchd starts them again
+ * for the next. While somebody signs in, the library in tools/signin has this file locked. */
+static void *end_unused(void *arg) {
+    (void)arg;
+    for (int minutes = 0; minutes < 10; minutes++) {
+        sleep(60);
+        int file = open("/private/var/mobile/Library/Caches/com.skeuse.signin.lock", O_RDONLY | O_NOFOLLOW);
+        if (file < 0) continue;
+        if (flock(file, LOCK_SH | LOCK_NB)) minutes = -1;
+        close(file);
+    }
+    xpc6_log("B unused, ends\n");
+    fwd(SIGTERM);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     /* per-daemon containers of iOS 10 children (container10_shim, fairplay10_shim); children run as mobile/root */
     mkdir("/private/var/skeuse", 0755);
@@ -309,6 +335,7 @@ int main(int argc, char **argv) {
     if (argc < 2) return 64;
     is_cellular = !strcmp(argv[0], "/usr/libexec/skeuse_cc_launch");
     is_commcenter = is_cellular && !strcmp(argv[1], "/usr/libexec/skeuse_commcenter10");
+    is_signin = !strcmp(argv[0], "skeuse_signin_launch");
     g_log = open("/private/var/tmp/xpc6launch.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
     g_trace = access("/private/var/tmp/xpc6_trace", F_OK) == 0;
     if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &g_proxy)) return 70;
@@ -329,6 +356,7 @@ int main(int argc, char **argv) {
     xpc6_log("B launched %s pid=%d proxy=0x%x real=0x%x\n", argv[1], pid, g_proxy, real);
     pthread_t th;
     pthread_create(&th, 0, proxy_thread, 0);
+    if (is_signin) pthread_create(&th, 0, end_unused, 0);
     int st = 0;
     while (waitpid(pid, &st, 0) < 0) {}
     xpc6_log("B child %d exited: status=0x%x (signal %d)\n", pid, st, st & 0x7f);

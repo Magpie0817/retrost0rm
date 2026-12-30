@@ -527,6 +527,26 @@ def video_encoder(stage):
             shutil.copyfile(Path(work) / name, stage / folder / name)
             (stage / folder / name).chmod(0o755)
 
+def heat_protection(stage, donor):
+    """iOS 10's heat service (tools/heat). iOS 6's own one knows neither the iPhone 7's sensors nor what can be slowed down in it."""
+    tools, source, bundle = Path(__file__).with_name("heat"), donor / "System/Library/Watchdog/ThermalMonitor.bundle", stage / "usr/lib/SkeuHeat.bundle"
+    for folder in (".", "D10AP.bundle", "D101AP.bundle"):  # the last two only have the phone's table, the programs in them are empty
+        (bundle / folder).mkdir()
+        shutil.copyfile(source / folder / "Info.plist", bundle / folder / "Info.plist")
+    with tempfile.TemporaryDirectory() as work:
+        subprocess.run(["bash", str(tools / "build.sh")], cwd=work, check=True)
+        service = Path(work) / "ThermalMonitor"
+        subprocess.run(["lipo", source / service.name, "-thin", "armv7s", "-output", service], check=True)
+        subprocess.run(["codesign", "--remove-signature", service], check=True)
+        libraries = subprocess.run(["otool", "-L", service], check=True, capture_output=True, text=True).stdout.splitlines()[1:]
+        changes = [word for line in libraries for word in ("-change", line.split()[0], "/usr/lib/libSkeuHeat.dylib")]
+        subprocess.run(["install_name_tool", *changes, service], check=True)
+        subprocess.run(["codesign", "-f", "-s", "-", service], check=True)
+        for name in ("usr/libexec/skeuse_heatd", "usr/lib/libSkeuHeat.dylib", "usr/lib/SkeuHeat.bundle/ThermalMonitor"):
+            shutil.copyfile(Path(work) / Path(name).name, stage / name)
+            (stage / name).chmod(0o755)
+    shutil.copyfile(tools / "com.skeuse.heat.plist", stage / JOBS / "com.skeuse.heat.plist")
+
 def panorama(stage):
     """The Camera app's panorama mode. iOS 6 only knows the models of its time that have it, this one gets the iPhone 5's settings."""
     for path in (stage / "System/Library/PrivateFrameworks/ACTFramework.framework").glob("firebreak-*.plist"):
@@ -570,6 +590,8 @@ def configure(inputs, stock, donor, release, ipsw, ffmpeg, key, cellular=False, 
     drop_retired_roots(stage / "usr/libexec/securityd")
     print("Adding the sign-in with a code...", flush=True)
     sign_in(stage, donor, owners)
+    print("Adding the protection from heat and cold...", flush=True)
+    heat_protection(stage, donor)
     print("Closing gaps in the lock screen...", flush=True)
     add_library(stage, "SkeuseLockScreen", Path(__file__).with_name("lockscreen") / "build.sh")
     if cellular:

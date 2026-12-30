@@ -15,5 +15,6 @@ exports:
                _pthread_cond_broadcast, _pthread_cond_timedwait, _pthread_getspecific, _pthread_key_create, _pthread_setspecific,
                _arc4random, _fchmod, _fstat, _ftruncate, _mmap, _munmap, _pthread_cond_destroy, _pthread_cond_init, _pthread_cond_timedwait_relative_np, _pthread_cond_wait,
                _pthread_equal, _pthread_self, _shm_open, _shm_unlink, _strsep,
-               _fclose, _fgets, _fopen ]
+               ___fixunsdfdi, ___floatundidf, __dispatch_source_type_signal, __dispatch_source_type_timer, _dispatch_resume, _dispatch_set_context, _dispatch_source_create,
+               _dispatch_source_set_event_handler_f, _dispatch_source_set_timer, _fclose, _fgets, _fopen, _localtime_r, _lstat, _mach_timebase_info, _pthread_mutex_trylock, _strftime, _strlcat ]
 ...

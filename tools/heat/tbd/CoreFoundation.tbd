@@ -1,0 +1,8 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ armv7s-ios ]
+install-name: /System/Library/Frameworks/CoreFoundation.framework/CoreFoundation
+exports:
+  - targets: [ armv7s-ios ]
+    symbols: [ _CFArrayAppendValue, _CFArrayCreateMutableCopy, _CFArrayGetCount, _CFArrayGetValueAtIndex, _CFBooleanGetTypeID, _CFBooleanGetValue, _CFBundleCreate, _CFBundleGetFunctionPointerForName, _CFBundleLoadExecutable, _CFDictionaryGetValue, _CFGetTypeID, _CFNumberCreate, _CFNumberGetTypeID, _CFNumberGetValue, _CFRelease, _CFRetain, _CFRunLoopAddObserver, _CFRunLoopGetCurrent, _CFRunLoopObserverCreate, _CFRunLoopRun, _CFStringCreateWithCString, _CFStringGetCString, _CFStringGetTypeID, _CFURLCreateFromFileSystemRepresentation, _kCFRunLoopCommonModes ]
+...

@@ -55,6 +55,7 @@ Tested on an iPhone 7 A1660 (`iPhone9,1`), unless it says otherwise. ✅ works, 
 | 🧪 iCloud | See [iCloud](#icloud). |
 | 🧪 After January 2027 | Apple is replacing the certificates that older iPhones need for signing in, push notifications, iMessage and FaceTime. This version already has the new ones. The servers of today all pass. The rest will show when Apple switches over. |
 | 🧪 Standby | About 1.2 % of the battery per hour with Wi-Fi and cellular on, measured over two hours without the cable. |
+| 🧪 Heat and cold | iOS 6 can't read the temperature sensors of the iPhone 7, so it did nothing when the phone got hot. Now the service from iOS 10 does that job: in the heat, it dims the screen, charges more slowly and slows the chip down, and iOS 6 shows its temperature warning when it gets too much. When the battery is cold, and even more if it's almost empty then, the chip slows down as well, so that the phone doesn't suddenly switch off. Tested on a real phone with made-up temperatures, not in real heat or cold yet. |
 | 🧪 Location | Found through the Wi-Fi networks around you, to within about 65 meters in our test. There is no GPS, because iOS 6 can't ask the modem of this iPhone for it. |
 | ✅ Long running times | Programs used to leave memory of the kernel behind, until iOS closed apps and services after some days of use. Fixed: 12,000 program starts in a row leave nothing behind. |
 | ✅ Quick while busy | iOS 6 asks the kernel for help with work that can't wait and with work in the background. The kernel of iOS 10 takes both for the same, so an app could stand still while others were busy. Fixed: on a real phone, urgent work behind 96 other tasks used to wait 1.3 seconds and now starts right away. |
@@ -283,6 +284,7 @@ iOS 6 is from 2013. This build closes many of its known holes, but it can't make
 - **Only the device key is missing, or "iOS 15 isn't activated":** restart the phone, which ends the jailbreak. Check that iOS 15 is activated and save again.
 - **"could not open the phone's storage":** the phone needs iOS 15 without a passcode.
 - **"iPhone is disabled", also after a restart:** iOS 6 does that after 11 wrong passcodes, for good. Your data is still there: the key in `inputs/ssh` opens the phone over the cable, see [Command line](#command-line).
+- **The phone is slow, or the screen is darker than usual:** maybe it protects itself because it's hot, or because its battery is cold. The file `/private/var/log/skeuse_heat.log` on the phone says since when, and what it limits. If the protection is wrong, you can switch it off for good. [Open the phone over the cable](#command-line) and type `launchctl unload -w /System/Library/LaunchDaemons/com.skeuse.heat.plist`.
 - **An app or tweak crashes the home screen:** remove it in Cydia. Install tweaks one at a time, so you know which one it was.
 - **Something else:** the logs in `inputs/ipsw/logs` say more. Before you show them to anyone, remove serial numbers, other long numbers and your Mac's user name. Please don't report problems with this fork to the original project or to Skeuse.
 

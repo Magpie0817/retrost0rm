@@ -1,0 +1,9 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ armv7s-ios ]
+install-name: /usr/lib/libobjc.A.dylib
+exports:
+  - targets: [ armv7s-ios ]
+    symbols: [ __objc_empty_cache, __objc_empty_vtable, _objc_autoreleasePoolPop, _objc_autoreleasePoolPush, _objc_msgSend ]
+    objc-classes: [ NSObject ]
+...

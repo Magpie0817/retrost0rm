@@ -529,6 +529,8 @@ def configure(inputs, stock, donor, release, ipsw, ffmpeg, key, cellular=False, 
     drop_retired_roots(stage / "usr/libexec/securityd")
     print("Adding the sign-in with a code...", flush=True)
     sign_in(stage, donor, owners)
+    print("Closing gaps in the lock screen...", flush=True)
+    add_library(stage, "SkeuseLockScreen", Path(__file__).with_name("lockscreen") / "build.sh")
     if cellular:
         from cellular import add_cellular
         print("Adding cellular support...", flush=True)

@@ -59,7 +59,7 @@ Tested on an iPhone 7 A1660 (`iPhone9,1`), unless it says otherwise. ✅ works, 
 | 🧪 Protection | A firewall, a stricter lock screen and more, see [Security](#security). Each part has been tested on its own on a real phone, except for the question before a new computer may connect: that has only been seen to refuse while the phone is locked. |
 | 🧪 Passcode | The parts it needs are built in and passed their tests, but nobody has unlocked a phone with it yet. Wait with it until this line has a ✅. |
 | 🧪 iMessage | Should work now that push notifications do, but **nobody has tried it yet.** Turning it on also sends a text message to Apple. |
-| ❌ Bluetooth headphones | [Reported](https://github.com/epf78tv/retrora1n/issues/9) to disconnect right after connecting. Bluetooth is off at first, you can turn it on in **Settings > Bluetooth**. |
+| ❌ Bluetooth headphones | [Reported](https://github.com/epf78tv/retrora1n/issues/9) to disconnect right after connecting. Two known faults with AirPods are repaired: they went silent after a pause, and calls lost them after ten seconds. That has only been tested in an emulator. Bluetooth is off at first, you can turn it on in **Settings > Bluetooth**. |
 
 ## What you need
 - **An iPhone 7**, not the Plus. Look at **Settings > General > About > Model Number** and tap it to see the number with the A. A1660, A1779 and A1780 are `iPhone9,1` (Qualcomm modem), A1778 is `iPhone9,3` (Intel modem).
@@ -323,6 +323,7 @@ Thanks to everyone who made this project possible!
 - LukeZGD (Legacy iOS Kit)
 - libimobiledevice (irecovery, ideviceinfo, idevicediagnostics, iproxy)
 - axi0mX (checkm8)
+- Dane Bentley (ios6-airpods-fix), who found the two faults with AirPods
 - [FFmpeg](https://ffmpeg.org) (the decoder for H.264 videos, licensed under LGPL 2.1 or later), in KiwiOnGit's frame for iOS 6
 - Jay “Saurik” Freeman (Cydia, and Substrate)
 

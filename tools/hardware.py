@@ -484,8 +484,10 @@ def patch_locationd(stage):
 
 def close_bluetooth(stage):
     import btguard
+    import btsound
     program = stage / "usr/sbin/BTServer"
     btguard.protect(program)
+    btsound.repair(program)
     with tempfile.TemporaryDirectory() as work:
         sign(program, entitlements(program), Path(work))
 

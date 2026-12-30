@@ -13,7 +13,7 @@ This is a fork of [epf78tv/retrora1n](https://github.com/epf78tv/retrora1n), whi
 - signing in to your Apple ID with the code from your other devices
 - your iCloud Reminders, with the help of your Mac
 - Safari with a current engine, by [WebKit6](https://github.com/aronsz26/WebKit6)
-- a firewall, SSH with a key of your own, and Bluetooth that ignores strangers
+- better [protection](#security): a firewall, a question before a new computer may connect, SSH with a key of your own, and Bluetooth that ignores strangers
 - certificates for Apple's servers that still count after January 2027
 - saving the phone's activation files and its device key, tweaks for today's services, and a brightness slider in the app switcher
 
@@ -55,6 +55,7 @@ Tested on an iPhone 7 A1660 (`iPhone9,1`), unless it says otherwise. ✅ works, 
 | ✅ Long running times | Programs used to leave memory of the kernel behind, until iOS closed apps and services after some days of use. Fixed: 12,000 program starts in a row leave nothing behind. |
 | 🧪 Siri | Apple's own Siri signs in and answers, with your phone's activation certificate from step 1. It knows the time, dates and jokes, and looks up most other questions in Safari. Apple's server doesn't answer questions about stocks for iOS 6 anymore. The sound of the answers was distorted. Two causes are fixed and measured, but nobody has listened to the result yet. |
 | 🧪 Push notifications | With the device key from step 1, the phone connects to Apple's push service, over Wi-Fi and over mobile data. A bug in the kernel of iOS 10 was in the way. The script now repairs it at every start. That part has only been tested in an emulator so far, and the same repair by hand on a real phone. |
+| 🧪 Protection | A firewall, a stricter lock screen and more, see [Security](#security). Each part has been tested on its own on a real phone, except for the question before a new computer may connect: that has only been seen to refuse while the phone is locked. |
 | 🧪 Passcode | The parts it needs are built in and passed their tests, but nobody has unlocked a phone with it yet. Wait with it until this line has a ✅. |
 | 🧪 iMessage | Should work now that push notifications do, but **nobody has tried it yet.** Turning it on also sends a text message to Apple. |
 | ❌ Bluetooth headphones | [Reported](https://github.com/epf78tv/retrora1n/issues/9) to disconnect right after connecting. Bluetooth is off at first, you can turn it on in **Settings > Bluetooth**. |
@@ -222,12 +223,29 @@ Whatever helps the phone to start works as soon as you start it from the new fol
 3. To install, press **1**, **2** and **3**. If you use cellular, [turn it on](#6-cellular-experimental) again after that.
 
 ## Security
-iOS 6 is from 2013 and doesn't get security updates anymore. This project repairs some holes, for example the one in secure connections known as "goto fail", but by far not all of them. Know this before you use the phone every day:
+iOS 6 is from 2013. This build closes many of its known holes, but it can't make the phone as safe as a current iPhone.
 
-- **If you lose it:** encryption doesn't protect your data on iOS 6, not even your saved passwords. Someone who has your phone and a cable can read everything. Don't keep anything on it that has to stay secret.
-- **Apps** aren't locked into their own area like on a normal iPhone. A bad app or tweak can read everything, so only install what you trust.
-- **Wi-Fi and Bluetooth** have known holes that later versions of iOS closed. Someone nearby could get into the phone through them without you doing anything. Turn Bluetooth off when you don't need it, and stay away from public Wi-Fi.
-- **Passwords:** use an app-specific password where you can. Leave online banking and your most important passwords to another device.
+**If someone has your phone**
+- **They can read everything on it.** iOS 6 doesn't encrypt your data here, not even saved passwords, with or without a passcode. It takes a computer and some knowledge. Don't keep anything on the phone that has to stay secret. Encryption is [planned](#plans).
+- **Over the cable,** a new computer only gets in after you tap **Trust** on the phone, and never while the phone is locked. SSH only opens with the key in the folder `inputs/ssh`. Whoever has that folder and your phone can read everything too, so never pass it on.
+- **On the lock screen,** wrong codes always count, and the lock comes back by itself if a call from there fails. In **Settings > General > Passcode Lock**, choose *Immediately*, and turn off *Siri*, *Passbook* and *Reply with Message* for the lock screen. Two things always work without the code: the camera, which only shows the pictures just taken, and calling back a missed call.
+- **Never use *Erase Data* or *Erase All Content and Settings*.** They would also wipe what iOS 6 needs on this iPhone, and you'd have to install it again.
+
+**Over the air**
+- **A firewall** lets nobody open a connection to the phone, neither from the same Wi-Fi nor from the Internet. That's why syncing with iTunes over Wi-Fi doesn't work, and neither do apps that receive files over Wi-Fi.
+- **Wi-Fi:** the phone no longer joins open networks and ones with the old WEP by itself, you have to tap them. Stay away from public Wi-Fi anyway.
+- **Bluetooth** is off at first. When it's on, strangers can only reach the phone while its page in Settings is open. Accessories with an app of their own, messages in the car and games over Bluetooth don't work anymore.
+- The chips for Wi-Fi and Bluetooth still run software from 2016 with known holes. Turn Bluetooth off when you don't need it.
+
+**On the Internet**
+- **Websites:** the [Modern Safari](#extras) has a current engine. Mail and most other apps still use the old one. Turn off **Settings > Mail, Contacts, Calendars > Load Remote Images**.
+- **Pictures and videos:** videos go through a current decoder. TIFF, BMP, JPEG 2000 and raw pictures from cameras don't open anymore, because their old decoders are full of holes. Videos and passes that somebody sends you have no preview until you tap them.
+- **Secure connections:** 51 old certificate authorities that Apple and Mozilla no longer trust are switched off.
+- **FaceTime:** only take calls from people you know.
+
+**Apps and passwords**
+- Apps aren't locked into their own area like on a normal iPhone. A bad app or tweak can read everything, so only install what you trust.
+- Use an app-specific password where you can. Leave online banking and your most important passwords to another device.
 
 ## Problems
 - **It stops at "Booting...":** this used to happen in about half of the starts or more, before iOS 6 is even touched. This version contains a fix. With it, all starts so far worked at the first try, but that's only four, on one phone. If it hangs anyway, look at the thin line at the lower end of the screen, enter DFU mode again and keep trying. Nothing on the phone gets lost. After three hangs, the script tries it without the fix. Those tries have no line, and push notifications and iMessage don't work then until the next normal start. The colour of the line says how far it came: none, grey, blue or orange = it hung before the kernel, green, yellow or red = the kernel was started, with a second line above it = the kernel ran into an error right away.
@@ -283,7 +301,7 @@ ssh -p 2222 -i inputs/ssh/iphone -o StrictHostKeyChecking=no -o UserKnownHostsFi
 
 ## Plans
 - Testing text messages and iMessage
-- Better [security](#security)
+- Encryption, so that nobody can read a phone that was lost or stolen
 - Linux
 
 ## Credits

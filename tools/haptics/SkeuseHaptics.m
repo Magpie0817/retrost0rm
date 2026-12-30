@@ -40,7 +40,6 @@ extern double CFAbsoluteTimeGetCurrent(void);
 - (BOOL)isDecelerating;
 - (BOOL)isZoomBouncing;
 - (BOOL)isEditing;
-- (BOOL)isGrabbed;
 - (BOOL)isOn;
 - (BOOL)isRingerMuted;
 @end
@@ -67,8 +66,8 @@ static void (*original_event)(id, SEL, id);
 static void event(id window, SEL cmd, id event) {
     id touch = [[event allTouches] anyObject];
     if (touch && ![touch phase]) {
-        static const char *const names[] = {"UISwitch", "UISlider", "UISegmentedControl", "UIPickerTableView", "UITableViewIndex",
-                                            "UITableViewCellReorderControl", "UIPageControl", "SBIconView", "SBAwayLockBar"};
+        static const char *const names[] = {"UISwitch", "UISlider", "UIPickerTableView", "UITableViewIndex",
+                                            "UITableViewCellReorderControl", "SBAwayLockBar"};
         id view = [touch view];
         for (int depth = 0; view && depth < 8; depth++, view = [view superview])
             for (unsigned i = 0; i < sizeof names / sizeof *names; i++)
@@ -86,8 +85,6 @@ static void actions(id control, SEL cmd, unsigned events, id event) {
     if (events & CHANGED) {
         if (is(control, "UIRefreshControl")) {
             FEEL("light");
-        } else if (is(control, "UISegmentedControl") || is(control, "UIPageControl")) {
-            FEEL("selection");
         } else if (is(control, "UISlider") && [control isTracking]) {
             float value = [control value], low = [control minimumValue], high = [control maximumValue];
             int end = value <= low ? 1 : value >= high ? 2 : 0;
@@ -188,26 +185,12 @@ static void key(id keyboard, SEL cmd, id touch) {
 }
 
 // The Home Screen and the Lock Screen
-static double shaking;
 static void (*original_editing)(id, SEL, BOOL);
 static void editing(id icons, SEL cmd, BOOL edit) {
     BOOL before = [icons isEditing];
     original_editing(icons, cmd, edit);
-    if (edit && !before) {
-        shaking = CFAbsoluteTimeGetCurrent();
+    if (edit && !before)
         FEEL("medium");
-    }
-}
-static void (*original_grabbed)(id, SEL, BOOL);
-static void grabbed(id icon, SEL cmd, BOOL grab) {
-    BOOL before = [icon isGrabbed];
-    original_grabbed(icon, cmd, grab);
-    if (before == grab || CFAbsoluteTimeGetCurrent() - shaking < .5)
-        return;
-    if (grab)
-        FEEL("grab");
-    else
-        FEEL("drop");
 }
 static void (*original_failed)(id, SEL);
 static void failed(id view, SEL cmd) {
@@ -253,7 +236,6 @@ __attribute__((constructor)) static void start(void) {
     hook("UIActionSheet", @selector(didMoveToWindow), "v8@0:4", sheet, &original_window);
     hook("UIKeyboardLayoutStar", @selector(touchDown:), "v12@0:4@8", key, &original_key);
     hook("SBIconController", @selector(setIsEditing:), "v12@0:4c8", editing, &original_editing);
-    hook("SBIconView", @selector(setIsGrabbed:), "v12@0:4c8", grabbed, &original_grabbed);
     hook("SBAwayView", @selector(deviceUnlockFailed), "v8@0:4", failed, &original_failed);
     hook("SBAwayView", @selector(lockBarUnlocked:freezeKnobInLockedPosition:), "v16@0:4@8c12", unlocked, &original_unlocked);
     hook("SBAssistantController", @selector(uiPluginWantsActivation:forEvent:revealMode:completion:), "c24@0:4@8i12i16@?20", siri,

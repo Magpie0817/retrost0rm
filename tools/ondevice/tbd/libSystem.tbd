@@ -11,5 +11,6 @@ exports:
                _xpc_dictionary_create, _xpc_dictionary_get_int64, _xpc_dictionary_get_string, _xpc_dictionary_get_value, _xpc_dictionary_set_int64, _xpc_dictionary_set_string, _xpc_dictionary_set_value, _xpc_get_type, _xpc_release,
                _fprintf, _fwrite, _notify_post, ___stderrp, _exit, _unlink, ___error,
                _fcntl, _flock, _fsctl, _gettimeofday, _notify_register_file_descriptor, _proc_listallpids, _proc_pidinfo,
-               _reboot, _rename, _strcpy, _sync, _unmount ]
+               _reboot, _rename, _strcpy, _sync, _unmount,
+               _pthread_cond_broadcast, _pthread_cond_timedwait, _pthread_getspecific, _pthread_key_create, _pthread_setspecific ]
 ...

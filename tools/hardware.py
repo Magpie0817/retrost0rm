@@ -19,6 +19,24 @@ GPU = "System/Library/Extensions/AGXMetalA10.bundle"
 TWEAKS = "Library/MobileSubstrate/DynamicLibraries"
 JOBS = "System/Library/LaunchDaemons"
 SECURITYD_FOLDER = "private/var/skeuse/secd10"
+# iOS 10's names for the texts of the question before a computer pairs, by the words in tools/pairing/skeuse_pairing.c
+TRUST_TEXTS = {
+    "Trust This Computer?": "TRUST_DIALOG_HEADER",
+    "Your settings and data will be accessible from this computer when connected.": "TRUST_DIALOG_MESSAGE",
+    "Don’t Trust": "TRUST_DIALOG_DENY_TRUST",
+    "Trust": "TRUST_DIALOG_ALLOW_TRUST",
+}
+# What a paired computer could start over the cable and doesn't need
+CLOSED_SERVICES = (
+    # copies of photos, typed words, logs and the keys of other paired computers, past the password of the backup
+    "mobile.file_relay",
+    "pcapd",  # everything the phone sends and receives
+    "iosdiagnostics.relay",  # for Apple's support; mobile.diagnostics_relay has taken over
+    "mobile.debug_image_mount",  # starts programs from a disk image that only Apple can make
+    # Apple's own test tools, their programs aren't in the system
+    "hpd.mobile", "mobile.MDMService", "purpletestr", "radios.wirelesstester.mobile", "radios.wirelesstester.root", "rasd",
+    "thermalmonitor.thermtgraphrelay",
+)
 HELPERS = (
     ("usr/libexec/mtmergeprops", "mtmergeprops"),
     ("usr/sbin/cfprefsd", "cfprefsd"),
@@ -315,6 +333,32 @@ def closed_ports(stage):
     job["Sockets"]["MyIPv6Socket"]["SockNodeName"] = "::1"
     path.write_bytes(plistlib.dumps(job, fmt=plistlib.FMT_BINARY))
 
+def trust_question(stage, donor):
+    """The phone asks before a new computer may pair (tools/pairing), and a paired one gets fewer services."""
+    source, library = Path(__file__).with_name("pairing"), "usr/lib/libSkeusePairing.dylib"
+    with tempfile.TemporaryDirectory() as work:
+        subprocess.run(["bash", str(source / "build.sh"), str(stage / "usr/libexec/lockdownd")], cwd=work, check=True)
+        shutil.copyfile(Path(work) / Path(library).name, stage / library)
+    (stage / library).chmod(0o755)
+    job = stage / JOBS / "com.apple.mobile.lockdown.plist"
+    launch = plistlib.loads(job.read_bytes())
+    launch["EnvironmentVariables"]["DYLD_INSERT_LIBRARIES"] += ":/" + library
+    job.write_bytes(plistlib.dumps(launch))
+
+    folder = "System/Library/Lockdown/Localization.bundle"
+    for language in (donor / folder).glob("*.lproj"):
+        words = plistlib.loads((language / "Pairing.strings").read_bytes())
+        target = stage / folder / language.name / "Localizable.strings"
+        target.parent.mkdir(parents=True)
+        target.write_bytes(plistlib.dumps({text: words[name] for text, name in TRUST_TEXTS.items()}, fmt=plistlib.FMT_BINARY))
+    shutil.copyfile(donor / folder / "Info.plist", stage / folder / "Info.plist")
+
+    listed = stage / "System/Library/Lockdown/Services.plist"
+    services = plistlib.loads(listed.read_bytes())
+    for name in CLOSED_SERVICES:
+        del services["com.apple." + name]
+    listed.write_bytes(plistlib.dumps(services, fmt=plistlib.FMT_BINARY))
+
 def no_updates(stage):
     """Apple's list of updates offers iOS 15 to the iPhone 7, whatever runs on it. iOS 6 would download those 4 GB
     by itself on Wi-Fi and ask to install them. So it gets the small list for the Apple TV, finds nothing for
@@ -474,6 +518,7 @@ def configure(inputs, stock, donor, release, ipsw, ffmpeg, key, cellular=False, 
     device_identity(stage)
     power_off(stage)
     lockdown_rights(stage)
+    trust_question(stage, donor)
     patch_locationd(stage)
     wifid = stage / "usr/sbin/wifid"
     wifid.write_bytes(d10_fixes.patch_wifid(wifid.read_bytes()))

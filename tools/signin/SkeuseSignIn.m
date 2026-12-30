@@ -320,7 +320,11 @@ static pid_t start_program(int file) {
     posix_spawnattr_t attributes;
     posix_spawn_file_actions_t files;
     posix_spawnattr_init(&attributes);
-    posix_spawnattr_setflags(&attributes, POSIX_SPAWN_CLOEXEC_DEFAULT);
+    // The threads of a queue hold signals back, and a program gets that from the thread that starts it. This one has to
+    // hear SIGTERM.
+    sigset_t none = 0;
+    posix_spawnattr_setsigmask(&attributes, &none);
+    posix_spawnattr_setflags(&attributes, POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGMASK);
     posix_spawn_file_actions_init(&files);
     posix_spawn_file_actions_adddup2(&files, file, 0);
     posix_spawn_file_actions_adddup2(&files, file, 1);
@@ -370,10 +374,11 @@ static Outcome sign_in(NSString *user, NSString *password, int service, BOOL qui
             }
         }
         close(ends[0]);  // The program ends when it notices this.
+        // One that is stuck in the kernel can't be waited for: the next sign-in needs the lock.
         int status;
-        for (int tenths = 0; child && !waitpid(child, &status, WNOHANG); tenths++) {
-            if (tenths == 30)
-                kill(child, SIGTERM);
+        for (int tenths = 0; child && tenths < 120 && !waitpid(child, &status, WNOHANG); tenths++) {
+            if (tenths == 30 || tenths == 100)
+                kill(child, tenths == 30 ? SIGTERM : SIGKILL);
             usleep(100000);
         }
     }
@@ -486,7 +491,8 @@ static void sign_in_and_perform(id self, SEL command, Answer handler) {
         void *pool = objc_autoreleasePoolPush();
         __block id response = nil, error = nil;
         dispatch_sync(answers, ^{
-            if (last_answer.of == of && time(NULL) - last_answer.at < AT_ONCE) {
+            // Without a sign, because somebody can set the clock back.
+            if (last_answer.of == of && (unsigned)(time(NULL) - last_answer.at) < AT_ONCE) {
                 response = [[last_answer.response retain] autorelease];
                 error = [[last_answer.error retain] autorelease];
             }
@@ -511,7 +517,7 @@ static void sign_in_and_perform(id self, SEL command, Answer handler) {
     });
 }
 
-// The page in Settings for Messages and FaceTime gives up after 30 seconds. Nobody has the code by then.
+// The page for Messages and FaceTime, in Settings and in Messages, gives up after 30 seconds. Nobody has the code by then.
 static void wait_for_the_code(id self, SEL command) { [self _startTimeoutWithDuration:ANSWER_WITHIN]; }
 
 // --- App Store and iTunes ----------------------------------------------------------------------------------------------
@@ -569,6 +575,10 @@ __attribute__((constructor)) static void start(void) {
     else if (!strcmp(name, "gamed"))
         send_to_game_center = (void (*)(id, SEL, id, id, BOOL, void (^)(id)))replace("GKClientProxy", @selector(_authenticateUsername:password:validateOnly:handler:), sign_in_and_send_to_game_center);
     else {
+        // On a phone without cellular, Messages shows this page as well.
+        replace("CNFRegSignInController", @selector(_startTimeout), wait_for_the_code);
+        if (!strcmp(name, "MobileSMS"))
+            return;
         dlopen("/System/Library/PrivateFrameworks/AppleAccount.framework/AppleAccount", RTLD_LAZY);
         url_request = (id (*)(id, SEL))replace("AAAuthenticateRequest", @selector(urlRequest), url_request_with_token);
         url_credential = (id (*)(id, SEL))replace("AAAuthenticateRequest", @selector(urlCredential), url_credential_with_token);
@@ -576,6 +586,5 @@ __attribute__((constructor)) static void start(void) {
         answers = dispatch_queue_create("com.skeuse.signin.answers", NULL);
         perform_request = (void (*)(id, SEL, Answer))replace_here("AASetupAssistantDelegateTokenFetchRequest", @selector(performRequestWithHandler:), sign_in_and_perform);
         replace_here("AASetupAssistantSetupDelegatesRequest", @selector(performRequestWithHandler:), sign_in_and_perform);
-        replace("CNFRegSignInController", @selector(_startTimeout), wait_for_the_code);
     }
 }

@@ -8,6 +8,7 @@
 		<array>
 			<string>Preferences</string>
 			<string>MobileMail</string>
+			<string>MobileSMS</string>
 			<string>Setup</string>
 			<string>accountsd</string>
 			<string>itunesstored</string>

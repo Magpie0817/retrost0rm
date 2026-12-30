@@ -3,7 +3,9 @@
 // xcrun clang -fblocks -w tools/signin/test_requests.m -framework Foundation -o /tmp/test_requests && /tmp/test_requests
 #include <dlfcn.h>
 #include <sched.h>
+#include <signal.h>
 #include <spawn.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 #define notify_register_check state_find
@@ -12,6 +14,8 @@
 #define usleep nap
 #define time(where) seconds
 #define posix_spawn launch
+#define waitpid reap
+#define kill end
 #define constructor used
 #define PROGRAM "/bin/ls"
 #define LAUNCHER launcher
@@ -22,10 +26,14 @@ static char launcher[1024], lock_file[1024];
 static time_t seconds = 1000;
 int nap(unsigned microseconds);
 int launch(pid_t *, const char *, const posix_spawn_file_actions_t *, const posix_spawnattr_t *, char *const *, char *const *);
+pid_t reap(pid_t, int *, int);
+int end(pid_t, int);
 #include "SkeuseSignIn.m"
 #undef constructor
 #undef usleep
 #undef posix_spawn
+#undef waitpid
+#undef kill
 
 extern int printf(const char *, ...), snprintf(char *, unsigned long, const char *, ...), _NSGetExecutablePath(char *, unsigned *);
 extern void setprogname(const char *);
@@ -55,7 +63,7 @@ static int failed;
 
 // --- The phone's state, time and lock ---
 
-static int is_locked, is_on, naps, naps_before, starts, held = -1, held_for;
+static int is_locked, is_on, naps, naps_before, starts, ended, held = -1, held_for;
 unsigned state_find(const char *name, int *token) {
     *token = strstr(name, "lockstate") ? 1 : 2;
     return 0;
@@ -75,6 +83,25 @@ int launch(pid_t *child, const char *path, const posix_spawn_file_actions_t *fil
     starts++;
     return posix_spawn(child, path, files, attributes, program, surroundings);
 }
+static enum { HEARS, IS_DEAF, IS_STUCK } program_is;
+static pid_t stuck;
+pid_t reap(pid_t child, int *status, int how) {
+    if (program_is == IS_STUCK) {
+        stuck = child;
+        return 0;
+    }
+    pid_t got = waitpid(child, status, how);
+    if (got == child)
+        ended = *status;
+    return got;
+}
+int end(pid_t child, int with) {
+    int result = kill(child, with);
+    siginfo_t info;
+    if (program_is == HEARS || with == SIGKILL)
+        waitid(P_PID, child, &info, WEXITED | WNOWAIT);  // so that the test doesn't depend on how fast the Mac is
+    return result;
+}
 static void hold_the_lock(int naps_until_free) {
     held = open(LOCK, O_RDWR | O_CREAT, 0600);
     flock(held, LOCK_EX);
@@ -91,6 +118,14 @@ static int play_program(void) {
     NSString *user = string_in(start, @"user"), *password = string_in(start, @"password");
     if ([user isEqualToString:@"gone"])
         return 1;
+    if ([user isEqualToString:@"asleep"] || [user isEqualToString:@"deaf"]) {
+        if ([user isEqualToString:@"deaf"])
+            signal(SIGTERM, SIG_IGN);
+        close(0);
+        close(1);
+        sleep(20);
+        return 2;
+    }
     if ([user isEqualToString:@"cancel"])
         send_message(1, YES_TO(@"cancelled"));
     else if ([user isEqualToString:@"without"])
@@ -316,6 +351,14 @@ int main(int count, char **arguments) {
     Class fetch = objc_getClass("AASetupAssistantDelegateTokenFetchRequest");
     IMP before = method_getImplementation(class_getInstanceMethod(objc_getClass("AARequest"), @selector(performRequestWithHandler:)));
 
+    // Messages on a phone without cellular: only the page's time
+    setprogname("MobileSMS");
+    start();
+    [[CNFRegSignInController new] _startTimeout];
+    TRUE_THAT(time_limit == 900);
+    time_limit = 0;
+    TRUE_THAT(before == method_getImplementation(class_getInstanceMethod(fetch, @selector(performRequestWithHandler:))));
+
     // Apple's accounts service, with somebody using the phone
     setprogname("accountsd");
     start();
@@ -341,14 +384,27 @@ int main(int count, char **arguments) {
         TRUE_THAT(perform(class, @"without", @"wrong") == wrong && !got_error && sent_requests == 1);
         TRUE_THAT([[perform(class, @"without", @"right") objectForKey:@"password"] isEqual:@"right"] && sent_requests == 2);
         TRUE_THAT([[perform(class, @"without", @"wrong") objectForKey:@"password"] isEqual:@"wrong"] && sent_requests == 3);
+        gap = -3600;  // The clock has been set back.
+        starts = 0;
+        TRUE_THAT([[perform(class, @"without", @"wrong") objectForKey:@"password"] isEqual:@"wrong"] && starts == 1);
         gap = AT_ONCE;
+        // One that hangs has to end, although the queue's threads hold signals back. Nobody waits for one that can't.
+        TRUE_THAT([[perform(class, @"asleep", @"secret") objectForKey:@"password"] isEqual:@"secret"] && !got_error);
+        TRUE_THAT(WIFSIGNALED(ended) && WTERMSIG(ended) == SIGTERM);
+        program_is = IS_DEAF;
+        TRUE_THAT([[perform(class, @"deaf", @"secret") objectForKey:@"password"] isEqual:@"secret"] && !got_error);
+        TRUE_THAT(WIFSIGNALED(ended) && WTERMSIG(ended) == SIGKILL);
+        program_is = IS_STUCK;
+        TRUE_THAT([[perform(class, @"me", @"secret") objectForKey:@"password"] isEqual:@"token(secret,1,0)"] && naps - naps_before == 120);
+        program_is = HEARS;
+        TRUE_THAT(waitpid(stuck, &ended, 0) == stuck);
         TRUE_THAT([perform(class, @"me", nil) count] == 2 && [perform(class, nil, @"secret") count] == 2);
         TRUE_THAT([[perform(class, @"me", @"") objectForKey:@"password"] isEqual:@""]);
         is_locked = 1;
         TRUE_THAT([[perform(class, @"me", @"secret") objectForKey:@"password"] isEqual:@"token(secret,1,1)"]);
         is_locked = 0;
     }
-    TRUE_THAT(handed_on == 28);
+    TRUE_THAT(handed_on == 36);
     // Other requests stay as they are.
     TRUE_THAT(before == method_getImplementation(class_getInstanceMethod(objc_getClass("AARequest"), @selector(performRequestWithHandler:))));
     TRUE_THAT(before != method_getImplementation(class_getInstanceMethod(fetch, @selector(performRequestWithHandler:))));

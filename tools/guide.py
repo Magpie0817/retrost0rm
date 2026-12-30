@@ -74,7 +74,8 @@ def text():
         _part("1) Build and verify the IPSW",
               "Puts iOS 6 together on this Mac, the iPhone isn't needed for it. The\n"
               "script asks which extras you want, and whether you want cellular. To\n"
-              "change that later, take this option again, and install again."),
+              "change that later, or to use a newer version of this project, take this\n"
+              "option again, and install again."),
         _part("2) Install",
               "Erases the iPhone and installs iOS 6. You have to type ERASE first. The\n"
               "script asks for DFU mode twice: to install, and to put your files back."),
@@ -106,5 +107,7 @@ def text():
               "- It keeps failing: try another cable (USB-A is best) and another port,\n"
               "  and restart the Mac.\n"
               "- iOS 6 is on the iPhone already, but its files were never saved: restore\n"
-              "  the iPhone in Finder. That erases it and brings iOS 15 back for option 4."),
+              "  the iPhone in Finder. That erases it and brings iOS 15 back for option 4.\n"
+              "  Quit the menu before that, because a step that still waits takes the\n"
+              "  iPhone as soon as it's in DFU mode."),
         "README.md in this folder explains everything in more detail."))

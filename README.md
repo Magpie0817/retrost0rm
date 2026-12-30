@@ -83,7 +83,7 @@ If Finder offers to update or restore the phone during any of the steps, click *
 > [!IMPORTANT]
 > **Everybody has to save their own files.** They are made for one single phone, so files from someone else are useless on yours. They also identify your phone, so never upload or share them.
 
-The phone has to run iOS 15 for this step. If it already has iOS 6, [go back to iOS 15](#back-to-ios-15) first.
+The phone has to run iOS 15 for this step. If it already has iOS 6, press **4** while iOS 6 is running: the script says whether the phone's files are saved already. [Go back to iOS 15](#back-to-ios-15) only if one is missing that you need, because that erases the phone.
 
 1. Update the phone to the newest iOS 15, or restore it in Finder.
 2. Put in your SIM card and set the phone up as usual, with Wi-Fi. **Skip the passcode and Touch ID.** You don't need an Apple ID, choose **Set Up Later** when it asks for one. The setup doesn't have to be finished, as long as the phone is activated.
@@ -203,7 +203,14 @@ To connect another iPhone or to remove it, double-click **reminders.command** ag
 - **Go back:** swipe from the left edge to the right, in apps with a back button at the top. Switch it off in **Settings > Skeuse** if an app doesn't get along with it. Safari's pages aren't part of it.
 - **More options** are in **Settings > Skeuse**.
 - **Passcode: don't set one on iOS 6 yet.** It hasn't been tested on this build, and in a related project a passcode locked the phone again right after every unlock. It wouldn't encrypt your data either: someone who has your phone and a cable can read what is on it. Don't keep anything on it that has to stay secret if you lose it.
-- **Keep the project folder.** `inputs` holds the files that start *your* phone, and your activation files. Without it you have to install again. To use a newer version of this project, move `inputs` into the new folder.
+- **Keep the project folder.** `inputs` holds the files that start *your* phone, and your activation files. Without it you have to install again.
+
+### A newer version
+A newer version of this project only gets onto the phone when you install it, and that erases the phone.
+
+1. Move the folder `inputs` from the old project folder into the new one, before you open the new menu. If Finder says that there is one already, click **Replace**. Only if you have already saved files or installed iOS 6 with the new version, click **Stop** and keep the one that is there.
+2. Press **4** while iOS 6 is running. The script says whether all files of your phone are saved, and what to do if one is missing. An older version didn't save the device key for push notifications and iMessage yet.
+3. Press **1**, **2** and **3**. If you use cellular, [turn it on](#6-cellular-experimental) again after that.
 
 ## Problems
 - **It stops at "Booting...":** this used to happen in about half of the starts or more, before iOS 6 is even touched. This version contains a fix that still has to prove itself on more starts. If it hangs anyway, look at the thin line at the lower end of the screen, enter DFU mode again and keep trying. Nothing on the phone gets lost. The colour of the line says how far it came: none, grey, blue or orange = it hung before the kernel, green, yellow or red = the kernel was started, with a second line above it = the kernel ran into an error right away.
@@ -220,7 +227,9 @@ To connect another iPhone or to remove it, double-click **reminders.command** ag
 - **Something else:** the logs in `inputs/ipsw/logs` say more. Before you show them to anyone, remove serial numbers, other long numbers and your Mac's user name. Please don't report problems with this fork to the original project or to Skeuse.
 
 ## Back to iOS 15
-Connect the phone, put it in [DFU mode](#dfu-mode), open Finder, select the phone and click **Restore**. That installs the newest iOS 15 and erases iOS 6. Your saved activation files stay on the Mac.
+Quit the menu first, or close its window. A step that is still waiting takes the phone as soon as it's in DFU mode, before Finder can restore it.
+
+Then connect the phone, put it in [DFU mode](#dfu-mode), open Finder, select the phone and click **Restore**. That installs the newest iOS 15 and erases iOS 6. Your saved activation files stay on the Mac.
 
 If you want iOS 6 again after that, set up iOS 15 and save your files again first (option **4**): the device key is a new one then.
 

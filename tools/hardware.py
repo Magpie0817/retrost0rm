@@ -444,7 +444,16 @@ def close_bluetooth(stage):
     with tempfile.TemporaryDirectory() as work:
         sign(program, entitlements(program), Path(work))
 
-def configure(inputs, stock, donor, release, ipsw, key, cellular=False, chosen=(), packages=None):
+def video_decoder(stage, ffmpeg):
+    """Every H.264 video goes through this one, received ones too. The release's is from 2023: it has a known hole, takes many
+    videos for damaged, and shows others with their pictures out of order."""
+    target = stage / "System/Library/VideoDecoders/H264H2.videodecoder"
+    with tempfile.TemporaryDirectory() as work:
+        subprocess.run(["bash", str(Path(__file__).with_name("h264") / "build.sh"), str(ffmpeg.resolve())], cwd=work, check=True)
+        shutil.copyfile(Path(work) / target.name, target)
+    target.chmod(0o755)
+
+def configure(inputs, stock, donor, release, ipsw, ffmpeg, key, cellular=False, chosen=(), packages=None):
     import ssh_key
     import staging
     import tweaks
@@ -456,6 +465,8 @@ def configure(inputs, stock, donor, release, ipsw, key, cellular=False, chosen=(
     graphics(donor, stage, inputs)
     runtime(stage, donor, ipsw)
     profiles(stage, donor, cellular)
+    print("Building the video decoder...", flush=True)
+    video_decoder(stage, ffmpeg)
     print("Patching launchctl, locationd, wifid and the Bluetooth server...", flush=True)
     launchctl = stage / "bin/launchctl"
     print(" ", d10_fixes.patch_launchctl_file(launchctl, stage / "bin/launchctl.orig"))

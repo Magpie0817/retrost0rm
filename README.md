@@ -43,6 +43,7 @@ Tested on an iPhone 7 A1660 (`iPhone9,1`), unless it says otherwise. ✅ works, 
 | 🧪 Recents, call time and data usage | Calls show up in Recents, missed calls get their badge, and Settings > General > Usage counts call time and cellular data. Recents has only been tested with simulated calls so far. |
 | 🧪 Alarms | Ring on time with the screen off. The phone also wakes up by itself from deep sleep at a planned time. A real alarm after a night without the cable hasn't been tested yet. |
 | 🧪 Camera | No longer refocuses all the time. Only tested in a dark room so far. |
+| ✅ Videos | H.264 videos, the usual kind, show all their pictures in the right order. Before, many videos from the web had most pictures in the wrong order, and some apps took them for damaged. Rare kinds with 10-bit color or 4:2:2 don't play. |
 | ✅ Dark mode | In Apple's apps, on the pages of the App Store and the iTunes Store, in Cydia, on the search page of the Home Screen, on the keyboard, and from the first moment while an app opens. Each app can keep its light look. Apps with a theme of their own stay as they are: Camera, Weather, Calculator, Compass, Voice Memos, Stocks, Passbook and Game Center. In Maps, the bars get dark, the map doesn't. Other apps may have details that are still light. |
 | ✅ Swipe from the left edge to go back | Like in newer versions of iOS: the page follows your finger and glides on at its speed. |
 | ✅ Modern websites in Safari | WebKit6 replaces the engine under Apple's Safari. Tested with eleven big sites, for example Wikipedia, Reddit, Amazon and OpenStreetMap. You can leave Safari while a page is still saving something. It carries on when you come back. |
@@ -303,6 +304,7 @@ Thanks to everyone who made this project possible!
 - LukeZGD (Legacy iOS Kit)
 - libimobiledevice (irecovery, ideviceinfo, idevicediagnostics, iproxy)
 - axi0mX (checkm8)
+- [FFmpeg](https://ffmpeg.org) (the decoder for H.264 videos, licensed under LGPL 2.1 or later), in KiwiOnGit's frame for iOS 6
 - Jay “Saurik” Freeman (Cydia, and Substrate)
 
 ### Skeuse Extras

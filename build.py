@@ -48,9 +48,9 @@ def mounted(dmg, *, owners):
         if not mount.is_mount():
             mount.rmdir()
 
-def volumes(inputs, stock, donor, output, release, ipsw, key, cellular, chosen, packages):
+def volumes(inputs, stock, donor, output, release, ipsw, ffmpeg, key, cellular, chosen, packages):
     with mounted(stock, owners=True) as original, mounted(donor, owners=False) as hardware:
-        board.configure(inputs, original, hardware, release, ipsw, key, cellular, chosen, packages)
+        board.configure(inputs, original, hardware, release, ipsw, ffmpeg, key, cellular, chosen, packages)
         subprocess.run([
             sys.executable, "-B", TOOLS / "build_flash_image.py",
             "--stock-mount", original, "--staging", inputs / "stage_d10",
@@ -73,6 +73,7 @@ def build(cache, offline, output, key, cellular=False, chosen=frozenset(extras.K
         raise ValueError("need at least 20 GiB free")
     packages = tweaks.fetch(cache, offline, extras.packages(chosen))
     ipsw, member = firmware.D10.obtain(cache, offline)
+    ffmpeg, _ = sources.FFMPEG.obtain(cache, offline)
     with tempfile.TemporaryDirectory(dir=output.parent) as folder:
         work = Path(folder)
         release, metadata = sources.prepare(cache, offline, work / "dependencies")
@@ -83,7 +84,7 @@ def build(cache, offline, output, key, cellular=False, chosen=frozenset(extras.K
                 raise ValueError("unexpected iOS 6 rootfs image")
         donor = work / "donor.dmg"
         sources.unpack(ipsw, member, donor)
-        volumes(work, stock, donor, work / "volumes", release, ipsw, key, cellular, chosen, packages)
+        volumes(work, stock, donor, work / "volumes", release, ipsw, ffmpeg, key, cellular, chosen, packages)
         system = work / "system.dmg"
         image.build_os_dmg(work, system, work / "volumes")
         print("Patching D10 kernelcache...", flush=True)
@@ -230,7 +231,7 @@ def cellular(cache, offline=False, log=print, key=None):
         boot(cache, offline, log)
 
 def fetch(cache, offline=False, chosen=frozenset(extras.KEYS)):
-    for source in (firmware.IOS6, firmware.D10):
+    for source in (firmware.IOS6, firmware.D10, sources.FFMPEG):
         source.obtain(cache, offline)
     with tempfile.TemporaryDirectory() as folder:
         sources.prepare(cache, offline, Path(folder) / "dependencies")

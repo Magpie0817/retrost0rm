@@ -15,6 +15,8 @@ TOOLS = Download(RELEASE + "skeuse-tools.tar.gz", 1383786,
                  "75fbe16205918d91a2958b300f2d48cb2fe310ed379e609a6e5b92fcabeeb660")
 OVERLAY = Download(RELEASE + "skeuse-overlay.tar", 24464341,
                    "f80fbdb905a52b98986ec0f03c41674790522dd221f6398fdfd8546ddedaa26e")
+FFMPEG = Download("https://ffmpeg.org/releases/ffmpeg-4.4.9.tar.xz", 9643096,
+                  "c85dc1f9f35c34bcd1bbba3fdbb44ece296e13769f822534b28b7b1c7be302a1")
 MODULES = ("vfdecrypt", "overlay", "extract_gles10", "link_se_gpu_compat",
            "compact_gpu_dylib", "rebuild_gpu_dyld_info")
 METADATA = "docs/keys_6.1.4_iPhone5,1.txt"

@@ -10,6 +10,10 @@
 //   start_guard   in place of the code PongoOS copies behind the kernel for the last jump. device.py moves it to a page the kernel doesn't need yet. It
 //                 gives the L2 memory back, waits for late errors and clears them. Only then the kernel starts.
 //
+// start_guard also repairs one instruction of the kernel, here and not in kernel_patch.py so that iPhones with an older build get it at their next start.
+// iOS 10 copies the eighth argument of a call from a 32-bit program as one byte instead of four. In iOS 6 that breaks every second request to fseventsd:
+// networkd waits for its answer for ever, and without networkd there are no push notifications and no iMessage.
+//
 // What it leaves behind: a bar at the lower end of the screen (grey, blue, orange = still at work, green = no error, yellow = cleared, red = they don't
 // stop), a second bar above it if the kernel runs into one of its endless loops (white = late error, red = any other), and
 // " late=NN-CCCCCCCC-SSSSSSSSSSSSSSSS-P" at the end of the kernel's arguments: how many errors, the class of the first one, what the chip's error registers
@@ -169,7 +173,17 @@ main:
     add     x5, x4, #0x380
     bl      sign
 done:
-    dsb     sy
+    mov     w4, #0x921c             // the eighth argument: 0xfffffff0071d12c4, seen from the kernel's first instruction
+    movk    w4, #0x10, lsl #16
+    ldr     w5, [x29, x4]
+    mov     w6, #0x1ee2             // sub w2, w23, #7
+    movk    w6, #0x5100, lsl #16
+    cmp     w5, w6
+    b.ne    1f
+    mov     w5, #0x0082             // mov w2, #4
+    movk    w5, #0x5280, lsl #16
+    str     w5, [x29, x4]
+1:  dsb     sy
     ic      iallu
     dsb     sy
     isb

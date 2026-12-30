@@ -40,20 +40,20 @@ KPF_PROLOGUE = bytes.fromhex("ff4304d1")
 KPF_RET = bytes.fromhex("c0035fd6")
 PONGO_RAW_SHA384 = "203ee2b4b8ab310e2c536b790d1e7051e37deaa2f05252aeab97ccef8b457db0ad16d5bb786c09856463e6f3693be0b5"
 PONGO_SHA256 = {
-    True: "22f67843aad8d1a46057bfb4ce454ff3d4bd4b1474f8fd8a6a6eb6f1703ab25a",
+    True: "435472c85b8d63c3e9e3d0bcee825ef4c489482610f0789557bf500fb5c7e22b",
     False: "6b2ac202b748ec17b588687d2214b327dee92431b85c1c4a5aca198a386c8851",
 }
 # The last code before the kernel, from start_guard.S. It goes into unused space of PongoOS.
-START_FLUSH = 0x6a4
+START_FLUSH = 0x6cc
 START_GUARD = zlib.decompress(base64.b64decode(
-    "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"
+    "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"
 ))
 PONGO_GUARD = 0x31800
 GUARD_TRIES = 3  # after so many starts that hang, PongoOS's own last steps get a chance
@@ -596,6 +596,8 @@ def boot(cache, log=None, offline=False, attempts=5):
             sent_boot = any(re.search(r"\bSent\s+bootux\b", line, re.I) for line in lines)
             if sent_boot:
                 if _wait_for_normal_usb(before, log):
+                    if hung >= GUARD_TRIES:
+                        log("This was a start without the start guard: push notifications and iMessage only work after the next restart.")
                     return files
                 hung += 1
                 if attempt < attempts:

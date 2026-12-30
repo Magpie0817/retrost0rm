@@ -54,6 +54,9 @@ def _missing(kit, run):
         return "This is not an iPhone 7 with iOS 6. Unplug it and connect the right one.", None
     try:
         answer = run("id -u", timeout=20)
+    except ramdisk.LockedOut:
+        return ("iOS 6 was installed from another project folder, and only its key opens it.\n"
+                "Press Control-C and copy the folder inputs/ssh from there into this one."), None
     except ValueError:
         return "Wait until iOS 6 has started.", None
     if answer.returncode == WRONG_PASSWORD:
@@ -110,12 +113,12 @@ def _shut_down(run, log):
     log("iOS has ended, but the iPhone didn't switch itself off. Enter DFU mode anyway,\n"
         "the buttons still work.")
 
-def switch(cache, ask, can_start, offline=False, log=print):
+def switch(cache, ask, can_start, offline=False, log=print, key=None):
     """Asks what to turn on or off and does it. Returns whether the iPhone was shut down to be started again.
 
     can_start says for a phone's ECID whether this folder is able to start it."""
     kit = ramdisk.prepare_kit(cache, offline=offline, log=log)
-    with jailbreak.shell(kit, SSH) as run:
+    with jailbreak.shell(kit, SSH, key) as run:
         facts = _wait_until_ready(kit, run, log)
         if run(f"[ -x {SWITCH} ]").returncode:
             raise ValueError("this iOS 6 was built without cellular. Build it again with cellular (option 1) and "

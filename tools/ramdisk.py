@@ -316,22 +316,28 @@ def extract_var_tar_gz(ipsw_path, out_path, log=None):
         log(f"Prepared /private/var ({count} entries, {Path(out_path).stat().st_size / 1e6:.1f} MB).")
     return count
 
-def _ssh(sshpass, command, timeout=120, stdin=subprocess.DEVNULL, port=SSH_PORT):
-    cmd = [
-        str(sshpass), "-p", "alpine", "/usr/bin/ssh", "-p", str(port),
-        "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
-        "-o", "HostKeyAlgorithms=+ssh-rsa", "-o", "PubkeyAuthentication=no",
-        "-o", "LogLevel=ERROR", "-o", "ConnectTimeout=10", "root@127.0.0.1",
-        "export PATH=/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:$PATH; " + command,
-    ]
-    try:
-        result = subprocess.run(cmd, stdin=stdin, capture_output=True, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        raise ValueError("the phone stopped answering") from None
-    if not 0 <= result.returncode < 255:
+class LockedOut(ValueError):
+    """The phone answers, but neither the key nor the password opens it."""
+
+def _ssh(sshpass, command, timeout=120, stdin=subprocess.DEVNULL, port=SSH_PORT, key=None):
+    """Runs a command as root, with the password alpine. If there is a key it comes first: iOS 6 opens with nothing else."""
+    ssh = ["/usr/bin/ssh", "-p", str(port), "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
+           "-o", "HostKeyAlgorithms=+ssh-rsa", "-o", "LogLevel=ERROR", "-o", "ConnectTimeout=10"]
+    ways = [[str(sshpass), "-p", "alpine", *ssh, "-o", "PubkeyAuthentication=no"]]
+    if key and key.exists():
+        ways.insert(0, [*ssh, "-i", str(key), "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes"])
+    for way in ways:
+        try:
+            result = subprocess.run([*way, "root@127.0.0.1", "export PATH=/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:$PATH; " + command],
+                                    stdin=stdin, capture_output=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            raise ValueError("the phone stopped answering") from None
+        if 0 <= result.returncode < 255:
+            return result
         reason = result.stderr.decode("utf-8", "replace").strip()
-        raise ValueError(f"no connection to the phone, check the cable ({reason})")
-    return result
+        if "Permission denied" not in reason:
+            raise ValueError(f"no connection to the phone, check the cable ({reason})")
+    raise LockedOut(f"the phone doesn't let this Mac in ({reason})")
 
 def _text(result):
     return (result.stdout + result.stderr).decode("utf-8", "replace").strip()

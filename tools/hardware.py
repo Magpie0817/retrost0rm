@@ -430,7 +430,8 @@ def close_bluetooth(stage):
     with tempfile.TemporaryDirectory() as work:
         sign(program, entitlements(program), Path(work))
 
-def configure(inputs, stock, donor, release, ipsw, cellular=False, chosen=(), packages=None):
+def configure(inputs, stock, donor, release, ipsw, key, cellular=False, chosen=(), packages=None):
+    import ssh_key
     import staging
     import tweaks
 
@@ -452,6 +453,7 @@ def configure(inputs, stock, donor, release, ipsw, cellular=False, chosen=(), pa
     wifid = stage / "usr/sbin/wifid"
     wifid.write_bytes(d10_fixes.patch_wifid(wifid.read_bytes()))
     close_bluetooth(stage)
+    ssh_key.lock(stage, ssh_key.public(key))
     print(f"Adding {roots.add(stage)} current root certificates and dropping {len(roots.RETIRED)} old ones...", flush=True)
     drop_retired_roots(stage / "usr/libexec/securityd")
     print("Adding the sign-in with a code...", flush=True)

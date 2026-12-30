@@ -1,9 +1,11 @@
 #!/bin/sh
 set -eu
 umask 077
-key=/etc/ssh/ssh_host_rsa_key
+key=/etc/ssh/ssh_host_ed25519_key
 [ ! -L "$key" ] || exit 1
 if [ ! -e "$key" ]; then
-    /usr/bin/ssh-keygen -q -t rsa -b 3072 -N '' -f "$key"
+    /usr/bin/ssh-keygen -q -t ed25519 -N '' -f "$key"
 fi
-exec /usr/sbin/sshd -D -e -h "$key" -o ListenAddress=127.0.0.1
+# iOS lets the group admin write in /, and with StrictModes sshd ignores every key below that.
+exec /usr/sbin/sshd -D -e -h "$key" -o ListenAddress=127.0.0.1 -o AuthorizedKeysFile=/etc/ssh/authorized_keys \
+    -o StrictModes=no -o PasswordAuthentication=no -o ChallengeResponseAuthentication=no

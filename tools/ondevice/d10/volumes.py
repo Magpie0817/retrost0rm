@@ -63,7 +63,7 @@ def services(stage, archive):
     for path in present:
         if path.is_symlink() or hashlib.sha256(path.read_bytes()).hexdigest() not in KNOWN_JOBS:
             raise ValueError(f"Review custom SSH job before building: {path}")
-    for name in ("usr/sbin/sshd", "usr/bin/ssh-keygen", "private/etc/ssh/sshd_config", "bin/bash"):
+    for name in ("usr/sbin/sshd", "usr/bin/ssh-keygen", "private/etc/ssh/sshd_config", "private/etc/ssh/authorized_keys", "bin/bash"):
         if not (stage / name).is_file():
             raise ValueError(f"Incomplete OpenSSH stage: {name}")
     config = (stage / "private/etc/ssh/sshd_config").read_text()

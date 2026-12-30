@@ -48,9 +48,9 @@ def mounted(dmg, *, owners):
         if not mount.is_mount():
             mount.rmdir()
 
-def volumes(inputs, stock, donor, output, release, ipsw, cellular, chosen, packages):
+def volumes(inputs, stock, donor, output, release, ipsw, key, cellular, chosen, packages):
     with mounted(stock, owners=True) as original, mounted(donor, owners=False) as hardware:
-        board.configure(inputs, original, hardware, release, ipsw, cellular, chosen, packages)
+        board.configure(inputs, original, hardware, release, ipsw, key, cellular, chosen, packages)
         subprocess.run([
             sys.executable, "-B", TOOLS / "build_flash_image.py",
             "--stock-mount", original, "--staging", inputs / "stage_d10",
@@ -58,7 +58,7 @@ def volumes(inputs, stock, donor, output, release, ipsw, cellular, chosen, packa
             "--out", output,
         ], check=True)
 
-def build(cache, offline, output, cellular=False, chosen=frozenset(extras.KEYS), replace=False):
+def build(cache, offline, output, key, cellular=False, chosen=frozenset(extras.KEYS), replace=False):
     if sys.platform != "darwin" or sys.version_info < (3, 10):
         raise ValueError("macOS with Python 3.10+ required")
     for tool in ("xcrun", "codesign", "hdiutil"):
@@ -83,7 +83,7 @@ def build(cache, offline, output, cellular=False, chosen=frozenset(extras.KEYS),
                 raise ValueError("unexpected iOS 6 rootfs image")
         donor = work / "donor.dmg"
         sources.unpack(ipsw, member, donor)
-        volumes(work, stock, donor, work / "volumes", release, ipsw, cellular, chosen, packages)
+        volumes(work, stock, donor, work / "volumes", release, ipsw, key, cellular, chosen, packages)
         system = work / "system.dmg"
         image.build_os_dmg(work, system, work / "volumes")
         print("Patching D10 kernelcache...", flush=True)
@@ -216,7 +216,7 @@ def boot(cache, offline=False, log=print):
     sources.ensure_runtime(cache, offline)
     return device.boot(cache, log=log, offline=offline)
 
-def cellular(cache, offline=False, log=print):
+def cellular(cache, offline=False, log=print, key=None):
     # Everything that a start needs, before the phone is shut down for it.
     sources.ensure_runtime(cache, offline)
     turdus = device.prepare_turdus(cache, offline)
@@ -226,7 +226,7 @@ def cellular(cache, offline=False, log=print):
             return bool(device.find_boot_files(turdus, ecid))
         except ValueError:
             return False
-    if cellular_switch.switch(cache, ask, can_start, offline, log):
+    if cellular_switch.switch(cache, ask, can_start, offline, log, key):
         boot(cache, offline, log)
 
 def fetch(cache, offline=False, chosen=frozenset(extras.KEYS)):
@@ -282,7 +282,7 @@ def main(argv=None):
             parser.error("multiple IPSWs in out/; pass the archive path explicitly")
     archive = args.archive or args.out
     cache = (args.cache or args.inputs.resolve() / "ipsw").resolve()
-    saves = args.inputs.resolve() / "phone"
+    saves, key = args.inputs.resolve() / "phone", args.inputs.resolve() / "ssh/iphone"
     chosen = extras.parse("all") if args.extras is None else args.extras
     os.umask(0o077)
     if args.action == "help":
@@ -292,7 +292,7 @@ def main(argv=None):
     elif args.action == "fetch":
         fetch(cache, args.offline, chosen)
     elif args.action == "build":
-        build(cache, args.offline, args.out.absolute(), args.cellular, chosen, args.replace)
+        build(cache, args.offline, args.out.absolute(), key, args.cellular, chosen, args.replace)
     elif args.action == "install":
         install(cache, archive.absolute(), saves, args.offline)
     elif args.action == "fix-var":
@@ -300,7 +300,7 @@ def main(argv=None):
     elif args.action == "save":
         save(cache, saves, args.offline, args.without_key)
     elif args.action == "cellular":
-        cellular(cache, args.offline)
+        cellular(cache, args.offline, key=key)
     else:
         boot(cache, args.offline)
 

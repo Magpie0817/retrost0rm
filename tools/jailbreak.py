@@ -178,7 +178,7 @@ def wait_until_ready(kit, log, started=False, ticket=True):
             return facts
 
 @contextmanager
-def shell(kit, port=SHELL):
+def shell(kit, port=SHELL, key=None):
     """Gives a function that runs commands as root on the phone, if a root shell answers at this port there."""
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -187,7 +187,7 @@ def shell(kit, port=SHELL):
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def run(command, **options):
-        return ramdisk._ssh(kit / "bin/macos/sshpass", command, port=local, **options)
+        return ramdisk._ssh(kit / "bin/macos/sshpass", command, port=local, key=key, **options)
     try:
         for _ in range(50):
             with socket.socket() as probe:

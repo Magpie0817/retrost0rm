@@ -2,12 +2,10 @@
  * The plug-in (plugin.c) starts it with a socket as file 0 and the pictures' shared memory as file 1. When something goes wrong
  * it simply ends: the plug-in keeps the pictures that aren't done and starts it again. */
 #include <VideoToolbox/VideoToolbox.h>
-#include <dlfcn.h>
 #include <fcntl.h>
 #include <pthread.h>
-#include <string.h>
 #include <sys/mman.h>
-#include <unistd.h>
+#include "../ondevice/helper64.h"
 #include "protocol.h"
 
 static VTCompressionSessionRef session;
@@ -159,6 +157,7 @@ int main(void) {
     const uint8_t *pictures = MAP_FAILED;
     for (int file = 2, end = getdtablesize(); file < end; file++) close(file);      /* the parent's */
     if (open("/dev/null", O_RDWR) < 0) {}           /* file 2, for libraries that print */
+    prepare();
     /* Otherwise VideoToolbox looks for a 64-bit mediaserverd to do the work, and iOS 6 has none. */
     void (*be_the_server)(void) = (void (*)(void))dlsym(RTLD_DEFAULT, "FigServer_Initialize");
     if (be_the_server) be_the_server();

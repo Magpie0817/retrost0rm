@@ -43,12 +43,15 @@ KEY_SIZE = (0x11FAAA, "bef723f8", "b4f73cfb")
 OFF_AT_FIRST = (0x08C1B6, "0125", "0025")
 
 def protect(path, services=SERVICES, off_at_first=True, key_size=True):
-    data = bytearray(path.read_bytes())
     changes = [*STRANGERS, (0x14D398, "b80e0000", services.to_bytes(4, "little").hex())]
     if key_size:
         changes.append(KEY_SIZE)
     if off_at_first:
         changes.append(OFF_AT_FIRST)
+    change(path, changes)
+
+def change(path, changes):
+    data = bytearray(path.read_bytes())
     for offset, old, new in changes:
         end = offset + len(old) // 2
         if data[offset:end].hex() != old:

@@ -53,12 +53,13 @@ Tested on an iPhone 7 A1660 (`iPhone9,1`), unless it says otherwise. ✅ works, 
 | 🧪 iCloud | See [iCloud](#icloud). |
 | 🧪 After January 2027 | Apple is replacing the certificates that older iPhones need for signing in, push notifications, iMessage and FaceTime. This version already has the new ones. The servers of today all pass. The rest will show when Apple switches over. |
 | ✅ Long running times | Programs used to leave memory of the kernel behind, until iOS closed apps and services after some days of use. Fixed: 12,000 program starts in a row leave nothing behind. |
+| 🧪 Quick while busy | iOS 6 asks the kernel for help with work that can't wait and with work in the background. Until now, the kernel of iOS 10 took both for the same, so an app could stand still for seconds. Fixed, but only checked against Apple's code in an emulator so far. |
 | 🧪 Siri | Apple's own Siri signs in and answers, with your phone's activation certificate from step 1. It knows the time, dates and jokes, and looks up most other questions in Safari. Apple's server doesn't answer questions about stocks for iOS 6 anymore. The sound of the answers was distorted. Two causes are fixed and measured, but nobody has listened to the result yet. |
 | 🧪 Push notifications | With the device key from step 1, the phone connects to Apple's push service, over Wi-Fi and over mobile data. A bug in the kernel of iOS 10 was in the way. The script now repairs it at every start. That part has only been tested in an emulator so far, and the same repair by hand on a real phone. |
 | 🧪 Protection | A firewall, a stricter lock screen and more, see [Security](#security). Each part has been tested on its own on a real phone, except for the question before a new computer may connect: that has only been seen to refuse while the phone is locked. |
 | 🧪 Passcode | The parts it needs are built in and passed their tests, but nobody has unlocked a phone with it yet. Wait with it until this line has a ✅. |
 | 🧪 iMessage | Should work now that push notifications do, but **nobody has tried it yet.** Turning it on also sends a text message to Apple. |
-| ❌ Bluetooth headphones | [Reported](https://github.com/epf78tv/retrora1n/issues/9) to disconnect right after connecting. Bluetooth is off at first, you can turn it on in **Settings > Bluetooth**. |
+| ❌ Bluetooth headphones | [Reported](https://github.com/epf78tv/retrora1n/issues/9) to disconnect right after connecting. Two known faults with AirPods are repaired: they went silent after a pause, and calls lost them after ten seconds. That has only been tested in an emulator. Bluetooth is off at first, you can turn it on in **Settings > Bluetooth**. |
 
 ## What you need
 - **An iPhone 7**, not the Plus. Look at **Settings > General > About > Model Number** and tap it to see the number with the A. A1660, A1779 and A1780 are `iPhone9,1` (Qualcomm modem), A1778 is `iPhone9,3` (Intel modem).
@@ -322,6 +323,7 @@ Thanks to everyone who made this project possible!
 - LukeZGD (Legacy iOS Kit)
 - libimobiledevice (irecovery, ideviceinfo, idevicediagnostics, iproxy)
 - axi0mX (checkm8)
+- Dane Bentley (ios6-airpods-fix), who found the two faults with AirPods
 - [FFmpeg](https://ffmpeg.org) (the decoder for H.264 videos, licensed under LGPL 2.1 or later), in KiwiOnGit's frame for iOS 6
 - Jay “Saurik” Freeman (Cydia, and Substrate)
 

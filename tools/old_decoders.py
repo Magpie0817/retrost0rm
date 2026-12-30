@@ -75,13 +75,13 @@ OLD_WEBKIT = (
 
 CHANGES = PICTURES + GIF_SIZE + MARKUP + MAIL + XML + TEXT + SIGNED_DATA + SSL3 + PREVIEWS + OLD_WEBKIT
 
-def patch_cache(path):
+def patch_cache(path, changes=CHANGES):
     with path.open("r+b") as stream:
-        for offset, old, _ in CHANGES:
+        for offset, old, _ in changes:
             stream.seek(offset)
             if stream.read(len(old) // 2).hex() != old:
                 raise ValueError(f"unexpected bytes in {path} at {offset:#x}")
-        for offset, _, new in CHANGES:
+        for offset, _, new in changes:
             stream.seek(offset)
             stream.write(bytes.fromhex(new))
 

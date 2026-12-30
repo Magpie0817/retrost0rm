@@ -301,6 +301,17 @@ def lockdown_rights(stage):
     with tempfile.TemporaryDirectory() as scratch:
         sign(program, {**entitlements(stage / ".skeuse_backup/lockdownd.orig"), **entitlements(program)}, Path(scratch))
 
+def closed_ports(stage):
+    """Rules for the kernel's packet filter at each start, and lockdownd listens to the USB cable only."""
+    source = Path(__file__).with_name("firewall")
+    shutil.copyfile(source / "skeuse_firewall.conf", stage / "private/etc/skeuse_firewall.conf")
+    shutil.copyfile(source / "com.skeuse.firewall.plist", stage / JOBS / "com.skeuse.firewall.plist")
+    path = stage / JOBS / "com.apple.mobile.lockdown.plist"
+    job = plistlib.loads(path.read_bytes())
+    job["Sockets"]["MyIPv4Socket"]["SockNodeName"] = "127.0.0.1"
+    job["Sockets"]["MyIPv6Socket"]["SockNodeName"] = "::1"
+    path.write_bytes(plistlib.dumps(job, fmt=plistlib.FMT_BINARY))
+
 def no_updates(stage):
     """Apple's list of updates offers iOS 15 to the iPhone 7, whatever runs on it. iOS 6 would download those 4 GB
     by itself on Wi-Fi and ask to install them. So it gets the small list for the Apple TV, finds nothing for
@@ -452,6 +463,7 @@ def configure(inputs, stock, donor, release, ipsw, key, cellular=False, chosen=(
     patch_locationd(stage)
     wifid = stage / "usr/sbin/wifid"
     wifid.write_bytes(d10_fixes.patch_wifid(wifid.read_bytes()))
+    closed_ports(stage)
     close_bluetooth(stage)
     ssh_key.lock(stage, ssh_key.public(key))
     print(f"Adding {roots.add(stage)} current root certificates and dropping {len(roots.RETIRED)} old ones...", flush=True)

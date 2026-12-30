@@ -6,11 +6,16 @@ LAUNCHCTL_OFFSET = 0x5654
 LAUNCHCTL_STOCK = bytes.fromhex("f0b503afadf5826d44f6f040")
 LAUNCHCTL_PATCHED = bytes.fromhex("00207047")
 
-# wifid refuses networks that offer a login type it doesn't know, like WPA2/WPA3 mixed ones.
-# Keep only WPA2's own types (1 enterprise, 2 password) when it reads what a network offers.
-WIFID_OFFSET = 0x53E28
-WIFID_STOCK = bytes.fromhex("05eb86060132043be4787463bdf84c600136adf84c60")
-WIFID_PATCHED = bytes.fromhex("e4780132043b022c05d82e8e01362e8605eb86063463")
+WIFID_CHANGES = (
+    # wifid refuses networks that offer a login type it doesn't know, like WPA2/WPA3 mixed ones.
+    # Keep only WPA2's own types (1 enterprise, 2 password) when it reads what a network offers.
+    (0x53E28, "05eb86060132043be4787463bdf84c600136adf84c60", "e4780132043b022c05d82e8e01362e8605eb86063463"),
+    # No awdl0. Nothing in iOS 6 uses this direct link between devices, and its code in iOS 10 has known holes.
+    (0x0EA08, "00f01081", "00f010b9"),
+    # Networks without WPA, open or WEP, are only joined by hand: enabled and WPA/WPA2 or enterprise.
+    (0x01E90, "00" * 22, "10b504461ff0f4fe20b1a0681ff082fd00f0060010bd"),
+    (0x33C7C, "eef700f8", "cef708f9"),
+)
 
 NOP = bytes.fromhex("1f2003d5")
 ARM64_XPC_PATCHES = (
@@ -106,12 +111,13 @@ def patch_launchctl_file(path, backup=None):
 
 def patch_wifid(data):
     data = bytearray(data)
-    end = WIFID_OFFSET + len(WIFID_STOCK)
-    page = _hashed_page(data, WIFID_OFFSET)
-    if page is None or data[WIFID_OFFSET:end] != WIFID_STOCK:
-        raise ValueError("wifid is not the expected iOS 6.1.4 build")
-    data[WIFID_OFFSET:end] = WIFID_PATCHED
-    _update_page_hash(data, page)
+    for offset, old, new in WIFID_CHANGES:
+        old, new = bytes.fromhex(old), bytes.fromhex(new)
+        page = _hashed_page(data, offset)
+        if page is None or data[offset:offset + len(old)] != old:
+            raise ValueError("wifid is not the expected iOS 6.1.4 build")
+        data[offset:offset + len(new)] = new
+        _update_page_hash(data, page)
     return bytes(data)
 
 def _be32(data, offset):

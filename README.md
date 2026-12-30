@@ -30,7 +30,7 @@ Tested on an iPhone 7 A1660 (`iPhone9,1`), unless it says otherwise. ✅ works, 
 |---|---|
 | ✅ Wi-Fi | WPA, WPA2 and WPA2/WPA3 mixed. Networks that only allow WPA3 can't be joined. |
 | ✅ Home button click | Three strengths, like on iOS 10. |
-| 🧪 Haptics and vibration | Taps at the places where newer iPhones have them, for example switches, pickers, sliders, lists, menus, the keyboard, notifications and a wrong passcode. Apps and tweaks can ask for taps of their own, as on iOS 10 and later. This version of the taps hasn't been felt on a real phone yet. The phone vibrates again for calls and messages. |
+| 🧪 Haptics and vibration | Taps at the places where newer iPhones have them, for example switches, pickers, sliders, lists, menus, the keyboard, Notification Center and a wrong passcode. Apps and tweaks can ask for taps of their own, as on iOS 10 and later. This version of the taps hasn't been felt on a real phone yet. The phone vibrates again for calls and messages. |
 | 🧪 Microphone | Recordings, video, Siri and calls. In calls, the other side now hears you better, without the gaps from before. |
 | ✅ App Store | Works without extra tweaks. Most apps made for iOS 5 or later used to fail when they opened their database. That is fixed, tested with Core Data itself, but not with many apps yet. |
 | 🧪 Signal and carrier name | Works on `iPhone9,1`, it can take a few minutes after a start. Not tested on `iPhone9,3`. |

@@ -190,6 +190,19 @@ def device_identity(stage):
     program.chmod(0o755)
     shutil.copyfile(source / "com.skeuse.identity.plist", stage / JOBS / "com.skeuse.identity.plist")
 
+def power_off(stage):
+    """A program that writes everything down for good again and again, and that ends what keeps the iPhone from switching
+    off. The most stubborn of those are iOS 10's programs: the release's launcher leaves them behind, ours doesn't."""
+    source = Path(__file__).with_name("poweroff")
+    with tempfile.TemporaryDirectory() as work:
+        subprocess.run(["bash", str(source / "build.sh")], cwd=work, check=True)
+        for name in ("skeuse_poweroff", "skeuse_xpc6launch"):
+            target = stage / "usr/libexec" / name
+            shutil.copyfile(Path(work) / name, target)
+            target.chmod(0o755)
+    for job in source.glob("*.plist"):
+        shutil.copyfile(job, stage / JOBS / job.name)
+
 def entitlements(path):
     """The rights in a program's own signature. codesign shows none if another tool than Apple's has signed it."""
     data = path.read_bytes()
@@ -367,6 +380,7 @@ def configure(inputs, stock, donor, release, ipsw, cellular=False, chosen=(), pa
     print(" ", d10_fixes.patch_launchctl_file(launchctl, stage / "bin/launchctl.orig"))
     no_updates(stage)
     device_identity(stage)
+    power_off(stage)
     lockdown_rights(stage)
     patch_locationd(stage)
     wifid = stage / "usr/sbin/wifid"

@@ -194,6 +194,8 @@ static unsigned miss_count(const char *name) {
     }
     return 0;
 }
+static int is_cellular, is_commcenter;  /* started as skeuse_cc_launch */
+
 /* iOS 10 servers that run beside an iOS 6 one of the same name (different protocol): iOS 10 children
  * look up / check in the Skeuse name instead. */
 static const char *remap(const char *n) {
@@ -202,16 +204,15 @@ static const char *remap(const char *n) {
         { "com.apple.fairplayd", "com.skeuse.fairplayd10" },
         { "com.apple.fairplayd.versioned", "com.skeuse.fairplayd10.versioned" },
         { "com.apple.unfreed", "com.skeuse.fairplayd10.unfreed" },
+        /* The others only exist in a build with cellular. */
         { "com.apple.networkd_privileged", "com.skeuse.networkd_privileged10" },
         /* iOS 6's locationd gets refused there, and CommCenter crashes on that each time. */
         { "com.apple.commcenter.atcs.xpc", "com.skeuse.commcenter.atcs10" },
     };
-    for (unsigned i = 0; n && i < sizeof map / sizeof map[0]; i++)
+    for (unsigned i = 0; n && i < (is_cellular ? sizeof map / sizeof map[0] : 4); i++)
         if (!strcmp(n, map[i][0])) return map[i][1];
     return n;
 }
-
-static int is_commcenter;
 
 /* HideUntilCheckIn protects SpringBoard from synchronous calls to an
  * unready server. CommCenter also connects to itself during startup.
@@ -292,7 +293,13 @@ static void *proxy_thread(void *arg) {
 }
 
 static pid_t g_child;
-static void fwd(int sig) { if (g_child > 0) kill(g_child, sig); }  /* launchd stops the job: stop the child too */
+/* launchd stops the job: stop the child too. After 20 seconds launchd would only end this program, and the child would
+ * keep its service. When iOS is shut down, launchd waits for that for ever and the iPhone doesn't switch off. */
+static void fwd(int sig) {
+    if (g_child <= 0) return;
+    kill(g_child, sig == SIGALRM ? SIGKILL : sig);
+    if (sig == SIGTERM) alarm(is_commcenter ? 15 : 3);
+}
 
 int main(int argc, char **argv) {
     /* per-daemon containers of iOS 10 children (container10_shim, fairplay10_shim); children run as mobile/root */
@@ -300,8 +307,8 @@ int main(int argc, char **argv) {
     mkdir("/private/var/skeuse/containers", 0777);
     chmod("/private/var/skeuse/containers", 0777);
     if (argc < 2) return 64;
-    is_commcenter = !strcmp(argv[0], "/usr/libexec/skeuse_cc_launch") &&
-                    !strcmp(argv[1], "/usr/libexec/skeuse_commcenter10");
+    is_cellular = !strcmp(argv[0], "/usr/libexec/skeuse_cc_launch");
+    is_commcenter = is_cellular && !strcmp(argv[1], "/usr/libexec/skeuse_commcenter10");
     g_log = open("/private/var/tmp/xpc6launch.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
     g_trace = access("/private/var/tmp/xpc6_trace", F_OK) == 0;
     if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &g_proxy)) return 70;
@@ -315,6 +322,7 @@ int main(int argc, char **argv) {
     }
     g_child = pid;
     signal(SIGTERM, fwd);
+    signal(SIGALRM, fwd);
     signal(SIGINT, fwd);
     signal(SIGHUP, fwd);
     task_set_special_port(mach_task_self(), TASK_BOOTSTRAP_PORT, real);

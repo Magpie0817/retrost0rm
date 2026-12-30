@@ -78,6 +78,17 @@ def replace_board(path, offsets):
             stream.seek(offset)
             stream.write(b"D10\0")
 
+def facetime_certificate(path):
+    """FaceTime checks the other phone's certificate. The two that Apple issues those with ended in 2014 and 2022, so this
+    always fails in iOS 6. iOS 10 checks the same certificates without their dates, with a rule that iOS 6 has as well."""
+    slot, dated, undated = 0xA2E30E4, bytes.fromhex("855aea32"), bytes.fromhex("215eea32")
+    with path.open("r+b") as stream:
+        stream.seek(slot)
+        if stream.read(4) != dated:
+            raise ValueError(f"unexpected bytes in {path} at {slot:#x}")
+        stream.seek(slot)
+        stream.write(undated)
+
 def profiles(stage, donor, cellular):
     board = stage / "System/Library/CoreServices/SpringBoard.app"
     config = plistlib.loads((board / "N41AP.plist").read_bytes())
@@ -185,6 +196,7 @@ def profiles(stage, donor, cellular):
     shutil.copytree(donor / "Library/Audio/Tunings/D10/ButtonHaptics", tunings / "ButtonHaptics")
     (stage / "Library/Audio/Tunings/D101").symlink_to("D10")
     replace_board(stage / (CACHE + "armv7s"), (0x0165CC5E, 0x017770E1))
+    facetime_certificate(stage / (CACHE + "armv7s"))
 
 def device_identity(stage):
     """Moves the phone's own certificate and key, which only the installer has (phone_files.py), into iOS 6's keychain."""

@@ -11,6 +11,7 @@ import tempfile
 from zipfile import ZipFile
 
 import d10_fixes
+import old_decoders
 import roots
 
 CACHE = "System/Library/Caches/com.apple.dyld/dyld_shared_cache_"
@@ -302,9 +303,11 @@ def lockdown_rights(stage):
         sign(program, {**entitlements(stage / ".skeuse_backup/lockdownd.orig"), **entitlements(program)}, Path(scratch))
 
 def closed_ports(stage):
-    """Rules for the kernel's packet filter at each start, and lockdownd listens to the USB cable only."""
+    """Rules for the kernel's packet filter and switches for its network code at each start, and lockdownd listens to the
+    USB cable only."""
     source = Path(__file__).with_name("firewall")
-    shutil.copyfile(source / "skeuse_firewall.conf", stage / "private/etc/skeuse_firewall.conf")
+    for name in ("skeuse_firewall.conf", "sysctl.conf"):
+        shutil.copyfile(source / name, stage / "private/etc" / name)
     shutil.copyfile(source / "com.skeuse.firewall.plist", stage / JOBS / "com.skeuse.firewall.plist")
     path = stage / JOBS / "com.apple.mobile.lockdown.plist"
     job = plistlib.loads(path.read_bytes())
@@ -474,6 +477,9 @@ def configure(inputs, stock, donor, release, ipsw, key, cellular=False, chosen=(
         from cellular import add_cellular
         print("Adding cellular support...", flush=True)
         add_cellular(stage, donor)
+    print("Keeping messages, mail and web pages away from old decoders...", flush=True)
+    old_decoders.patch_cache(stage / (CACHE + "armv7s"))
+    old_decoders.convert_icons(stage)
     if "dark" in chosen:
         print("Adding dark mode...", flush=True)
         dark_mode(stage)

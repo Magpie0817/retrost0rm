@@ -19,13 +19,13 @@ SPEECH = TUNINGS + "bottom_mic_voice_recognition.austrip"
 SPEAKER = [TUNINGS + f"speaker_{use}.austrip" for use in ("general", "movie", "latenight_general", "latenight_movie")]
 MEDIA = "System/Library/LaunchDaemons/com.apple.mediaserverd.plist"
 ISP = "System/Library/PrivateFrameworks/H9ISPServices.framework"
-CELLULAR = "bef103728138b83734862f5a966a4d15d38d603e958d6a5eb3c0288f62dee2b0"
+CELLULAR = "8f66e1b8a8a0cca516d0885cbf947ac09d41f8e788def73ff41b1aa06c969e2f"
 CAMERA_CACHES = {
-    "83da646978dd5a84741dd76c5b0e9c7ea1b0c49f8721536b27c7be8d58d1d940":
-        "ac8f164e6415d1b23548f8075349e651ec825a439f3f866ec900154631317328",
+    "3e0b249496e6a8ccb2fd4dff3e72ac07ad768ace4c1ba69337cd9cfbf5c19d43":
+        "c33cd1644a4e54a6dede9a600d6a2838d3613fafffa8624ba5fcdfa5ceffe375",
     # build --cellular
     CELLULAR:
-        "d81011306e0a89141bdac4ce5efde569f67c80eb3da56a8c3d78e0669fbbc145",
+        "668951dda1efaf2fdfb1eee24e2ad4bfde4d9f7149b9a8df147d5810ca457950",
 }
 RESOURCES = {
     "Info.plist": "cf477adf6b6b6feac0c173bfb36fb85c83a55255aef3e03e3a50ab3ba9866c8b",

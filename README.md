@@ -206,11 +206,11 @@ To connect another iPhone or to remove it, double-click **reminders.command** ag
 - **Keep the project folder.** `inputs` holds the files that start *your* phone, and your activation files. Without it you have to install again.
 
 ### A newer version
-A newer version of this project only gets onto the phone when you install it, and that erases the phone.
+Whatever helps the phone to start works as soon as you start it from the new folder. Everything else only gets onto the phone when you install it, and that erases the phone.
 
 1. Move the folder `inputs` from the old project folder into the new one, before you open the new menu. If Finder says that there is one already, click **Replace**. Only if you have already saved files or installed iOS 6 with the new version, click **Stop** and keep the one that is there.
 2. Press **4** while iOS 6 is running. The script says whether all files of your phone are saved, and what to do if one is missing. An older version didn't save the device key for push notifications and iMessage yet.
-3. Press **1**, **2** and **3**. If you use cellular, [turn it on](#6-cellular-experimental) again after that.
+3. To install, press **1**, **2** and **3**. If you use cellular, [turn it on](#6-cellular-experimental) again after that.
 
 ## Problems
 - **It stops at "Booting...":** this used to happen in about half of the starts or more, before iOS 6 is even touched. This version contains a fix that still has to prove itself on more starts. If it hangs anyway, look at the thin line at the lower end of the screen, enter DFU mode again and keep trying. Nothing on the phone gets lost. The colour of the line says how far it came: none, grey, blue or orange = it hung before the kernel, green, yellow or red = the kernel was started, with a second line above it = the kernel ran into an error right away.

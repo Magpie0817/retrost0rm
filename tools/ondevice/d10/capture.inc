@@ -120,20 +120,49 @@ static void reap_child(int *child, int *socket_fd, unsigned polls) {
             usleep(20000);
     }
 }
+
+/* The light without pictures. Its helper takes new levels, and stays for a moment after the light went off: a flashlight that blinks
+ * switches it on again at once, but the camera needs a while to start. */
+enum { DARK_SECONDS = 3 };
 static void d10_stop_torch_child(H6Stream *st) {
     reap_child(&st->torch_child, &st->torch_fd, 10);
 }
+static void still_dark(void *stream) {
+    H6Stream *st = p_CMBaseObjectGetDerivedStorage(stream);
+    pthread_mutex_lock(&st->lock);
+    if (!--st->light_ends && !st->torch_milli)
+        d10_stop_torch_child(st);
+    pthread_mutex_unlock(&st->lock);
+    p_CFRelease(stream);
+}
+static int look_again_later(H6Stream *st) {
+    void (*after)(uint64_t, void *, void *, void (*)(void *)) = dlsym(RTLD_DEFAULT, "dispatch_after_f");
+    uint64_t (*in)(uint64_t, int64_t) = dlsym(RTLD_DEFAULT, "dispatch_time");
+    void *(*queue)(long, unsigned long) = dlsym(RTLD_DEFAULT, "dispatch_get_global_queue");
+    if (!after || !in || !queue)
+        return -1;
+    st->light_ends++;
+    after(in(0, DARK_SECONDS * 1000000000ll), queue(0, 0), (void *)p_CFRetain(st->self_ref), still_dark);
+    return 0;
+}
 static void d10_set_standalone_torch(H6Stream *st, unsigned milli) {
-    if (st->channel != 0)
+    uint32_t level = milli;
+    WaitFD w = {st->torch_fd, 4, 0};                         /* POLLOUT */
+    if (st->channel || st->gone)
+        return;
+    /* A helper that doesn't take it at once has ended or hangs. */
+    if (st->torch_child > 1 && poll(&w, 1, 0) == 1 && w.revents == 4 && !write_data(st->torch_fd, &level, sizeof level) &&
+        (milli || !look_again_later(st)))
         return;
     d10_stop_torch_child(st);
     if (st->child > 1)
         reap_child(&st->child, &st->fd, 0);
-    if (!milli || st->torch_child > 1 || st->child > 1)
+    H6Stream *front = p_CMBaseObjectGetDerivedStorage(st->dev->streams[1]);
+    if (!milli || st->torch_child > 1 || st->child > 1 || is_running(front))     /* only one camera at a time */
         return;
-    char level[16];
-    snprintf(level, sizeof level, "%u", milli > 1000 ? 1000 : milli);
-    char *arguments[] = {CAMERA_HELPER, "t", level, NULL};
+    char number[16];
+    snprintf(number, sizeof number, "%u", milli);
+    char *arguments[] = {CAMERA_HELPER, "t", number, NULL};
     spawn_h9(&st->torch_child, &st->torch_fd, arguments, -1);
 }
 
@@ -149,7 +178,7 @@ static void finish_focus(H6Stream *st) {
     void (*later)(void *, void *, void (*)(void *)) = dlsym(RTLD_DEFAULT, "dispatch_async_f");
     void *(*queue)(long, unsigned long) = dlsym(RTLD_DEFAULT, "dispatch_get_global_queue");
     st->af_running = 0;
-    if (!later || !queue || !p_kFigCaptureStreamNotification_AFOperationCompleted)
+    if (!later || !queue || !p_kFigCaptureStreamNotification_AFOperationCompleted || __atomic_load_n(&st->gone, __ATOMIC_ACQUIRE))
         return;
     later(queue(0, 0), (void *)p_CFRetain(st->self_ref), tell_focus_done);
 }
@@ -382,14 +411,20 @@ static void share_memory(H6Stream *st) {
     st->memory_bytes = bytes;
     st->memory_fd = fd;
 }
+static OSStatus h6_stream_stop(FigCaptureStreamRef);
 static OSStatus h6_stream_start(FigCaptureStreamRef ref) {
     H6Stream *st = p_CMBaseObjectGetDerivedStorage(ref);
     if (!st || st->channel > 1)
         return -1;
+    if (__atomic_load_n(&st->gone, __ATOMIC_ACQUIRE))
+        return kFigBaseObjectError_Invalidated;
+    /* Only one camera at a time. iOS 6 stops the other one itself, but not a light that is on without pictures. */
+    h6_stream_stop(st->dev->streams[!st->channel]);
     pthread_mutex_lock(&st->lock);
-    if (is_running(st)) {
+    if (st->gone || is_running(st)) {
+        int answer = st->gone ? kFigBaseObjectError_Invalidated : 0;
         pthread_mutex_unlock(&st->lock);
-        return 0;
+        return answer;
     }
     int i = st->format_index;
     if (i < 0 || i >= st->num_formats)
@@ -462,6 +497,7 @@ static OSStatus h6_stream_stop(FigCaptureStreamRef ref) {
     pthread_mutex_lock(&st->lock);
     if (!is_running(st)) {
         reap_child(&st->child, &st->fd, 0);
+        d10_stop_torch_child(st);
         pthread_mutex_unlock(&st->lock);
         return 0;
     }

@@ -1,7 +1,7 @@
 /* h9stream: runs one camera with iOS 10's camera library for HDISP.mediacapture (h6isp_mediacapture.c), which iOS 6 loads.
  * One process for each time the camera is on. When something goes wrong it ends, and the plug-in starts it again, more careful.
  *   h9stream CAMERA CARE WIDTH HEIGHT PHOTO_WIDTH PHOTO_HEIGHT SHARED    requests on file 0, SHARED bytes of memory as file 1
- *   h9stream t BRIGHTNESS                                                only the light, until file 0 is closed */
+ *   h9stream t BRIGHTNESS                                                only the light, new levels on file 0, until it is closed */
 #include <CoreMedia/CoreMedia.h>
 #include <CoreVideo/CoreVideo.h>
 #include <dlfcn.h>
@@ -274,10 +274,15 @@ static void serve(uint32_t width, uint32_t height, uint32_t photo_width, uint32_
 static void light_up(void) {
     struct pollfd p = {0, POLLIN, 0};
     CMSampleBufferRef picture;
-    char byte;
+    uint32_t level[16];
     set_torch(torch);
-    while (poll(&p, 1, 33) == 0 || read(0, &byte, 1) > 0)
+    for (;;) {
         while ((picture = waiting())) CFRelease(picture);
+        if (poll(&p, 1, 33) < 1) continue;
+        ssize_t bytes = read(0, level, sizeof level);
+        if (bytes < (ssize_t)sizeof *level) return;
+        set_torch(torch = fmin(level[bytes / sizeof *level - 1], 1000) * .001f);     /* of several the last one counts */
+    }
 }
 
 /* The camera library's list of formats belongs to the sensor. Rear: 0 = 4032x3024, 1 = 1440x1080, 3 = 1024x768, 8 = 1920x1080,

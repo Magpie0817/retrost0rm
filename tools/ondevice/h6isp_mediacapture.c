@@ -95,8 +95,8 @@ typedef struct {
     uint32_t version;
     size_t   derivedStorageSize;
     OSStatus (*init)(CMBaseObjectRef);
-    void     (*finalize)(CMBaseObjectRef);
-    OSStatus (*invalidate)(CMBaseObjectRef);
+    OSStatus (*invalidate)(CMBaseObjectRef);    /* when a device is given back or taken away */
+    void     (*finalize)(CMBaseObjectRef);      /* with the last release */
     CFStringRef (*copyFormattingDescription)(CMBaseObjectRef, CFDictionaryRef);
     OSStatus (*copyProperty)(CMBaseObjectRef, CFStringRef, CFAllocatorRef, void *);
     OSStatus (*setProperty)(CMBaseObjectRef, CFStringRef, CFTypeRef);
@@ -125,6 +125,7 @@ typedef struct {
 
 #define kFigBaseObjectError_PropertyNotFound  (-12784)
 #define kFigBaseObjectError_InvalidParameter  (-12780)
+#define kFigBaseObjectError_Invalidated       (-12785)
 #define kFigBaseObjectError_AllocationFailed  (-12786)
 
 #define H6_NUM_STREAMS  2
@@ -742,6 +743,8 @@ typedef struct H6Stream {
     int32_t              flash_mode;
     int                  torch_fd;
     int                  torch_child;
+    unsigned             light_ends;    /* how often its helper will still be looked at because the light went off */
+    bool                 gone;          /* given back or taken away: this stream never starts again */
 #endif
     bool                 focus_window_changed;
     unsigned             focus_frames;
@@ -2358,13 +2361,15 @@ static OSStatus h6_stream_set_property(CMBaseObjectRef obj, CFStringRef key, CFT
     return 0;
 }
 
-__attribute__((unused)) static OSStatus h6_stream_invalidate(CMBaseObjectRef obj) {
+static OSStatus h6_stream_invalidate(CMBaseObjectRef obj) {
     H6Stream *st = (H6Stream *)p_CMBaseObjectGetDerivedStorage(obj);
     if (!st) return 0;
     h6log("[h6isp] Stream[%u] Invalidate\n", st->channel);
 #ifdef SKEUSE_D10
-    if (st->running || st->child > 1) h6_stream_stop(obj);
-    d10_stop_torch_child(st);
+    pthread_mutex_lock(&st->lock);
+    __atomic_store_n(&st->gone, true, __ATOMIC_RELEASE);
+    pthread_mutex_unlock(&st->lock);
+    h6_stream_stop(obj);
 #else
     if (st->running) h6_stream_stop(obj);
 #endif
@@ -2375,12 +2380,7 @@ static void h6_stream_finalize(CMBaseObjectRef obj) {
     H6Stream *st = (H6Stream *)p_CMBaseObjectGetDerivedStorage(obj);
     if (!st) return;
     h6log("[h6isp] Stream[%u] Finalize\n", st->channel);
-#ifdef SKEUSE_D10
-    if (st->running || st->child > 1) h6_stream_stop(obj);
-    d10_stop_torch_child(st);
-#else
-    if (st->running) h6_stream_stop(obj);
-#endif
+    h6_stream_invalidate(obj);
     if (st->active_fmt_desc) { p_CFRelease(st->active_fmt_desc); st->active_fmt_desc = NULL; }
     if (st->preview_queue)   { p_CFRelease(st->preview_queue);   st->preview_queue = NULL; }
     if (st->still_queue)     { p_CFRelease(st->still_queue);     st->still_queue = NULL; }
@@ -2399,8 +2399,8 @@ static const CMBaseClass kH6StreamBaseClass = {
     1,
     sizeof(H6Stream),
     NULL,
+    h6_stream_invalidate,
     h6_stream_finalize,
-    NULL,
     NULL,
     h6_stream_copy_property,
     h6_stream_set_property,
@@ -2584,8 +2584,14 @@ static OSStatus h6_device_set_property(CMBaseObjectRef obj, CFStringRef key, CFT
 }
 
 #ifdef SKEUSE_D10
+/* The camera belongs to one device at a time. Apple's own plug-in opens the driver for itself alone and answers "no such device" to the
+   next one; iOS 6 then takes the camera away from the older session, tells it, and asks again. */
+static H6Device *the_owner;
+#define NO_SUCH_DEVICE ((OSStatus)0xe00002c0)
 
-static void h6_device_shutdown_isp(H6Device *dev) { (void)dev; }
+static void h6_device_shutdown_isp(H6Device *dev) {
+    __atomic_compare_exchange_n(&the_owner, &dev, NULL, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+}
 #else
 static void h6_device_shutdown_isp(H6Device *dev) {
     if (!dev) return;
@@ -2612,12 +2618,12 @@ static void h6_device_shutdown_isp(H6Device *dev) {
 }
 #endif
 
-__attribute__((unused)) static OSStatus h6_device_invalidate(CMBaseObjectRef obj) {
+static OSStatus h6_device_invalidate(CMBaseObjectRef obj) {
     H6Device *dev = (H6Device *)p_CMBaseObjectGetDerivedStorage(obj);
     if (!dev) return 0;
     h6log("[h6isp] Device Invalidate\n");
     for (int i = 0; i < H6_NUM_STREAMS; i++) {
-        if (dev->streams[i]) h6_stream_stop(dev->streams[i]);
+        if (dev->streams[i]) h6_stream_invalidate(dev->streams[i]);
     }
     h6_device_shutdown_isp(dev);
     return 0;
@@ -2627,10 +2633,7 @@ static void h6_device_finalize(CMBaseObjectRef obj) {
     H6Device *dev = (H6Device *)p_CMBaseObjectGetDerivedStorage(obj);
     if (!dev) return;
     h6log("[h6isp] Device Finalize\n");
-    for (int i = 0; i < H6_NUM_STREAMS; i++) {
-        if (dev->streams[i]) h6_stream_stop(dev->streams[i]);
-    }
-    h6_device_shutdown_isp(dev);
+    h6_device_invalidate(obj);
     if (dev->stream_array) { p_CFRelease(dev->stream_array); dev->stream_array = NULL; }
     for (int i = 0; i < H6_NUM_STREAMS; i++) {
         if (dev->streams[i]) { p_CFRelease(dev->streams[i]); dev->streams[i] = NULL; }
@@ -2642,8 +2645,8 @@ static const CMBaseClass kH6DeviceBaseClass = {
     1,
     sizeof(H6Device),
     NULL,
+    h6_device_invalidate,
     h6_device_finalize,
-    NULL,
     NULL,
     h6_device_copy_property,
     h6_device_set_property,
@@ -2673,6 +2676,10 @@ OSStatus H6ISPCaptureDeviceCreate(CFAllocatorRef allocator,
     if (resolve_all_symbols() != 0) {
         return -1;
     }
+#ifdef SKEUSE_D10
+    if (__atomic_load_n(&the_owner, __ATOMIC_ACQUIRE))
+        return NO_SUCH_DEVICE;
+#endif
 
     FigCaptureDeviceRef devRef = NULL;
     OSStatus err = p_CMDerivedObjectCreate(allocator, &kH6DeviceVTable,
@@ -2702,6 +2709,9 @@ OSStatus H6ISPCaptureDeviceCreate(CFAllocatorRef allocator,
         p_CFArrayAppendValue(arr, dev->streams[ch]);
     }
     dev->stream_array = arr;
+#ifdef SKEUSE_D10
+    __atomic_store_n(&the_owner, dev, __ATOMIC_RELEASE);
+#endif
 
     *outDevice = devRef;
     h6log("[h6isp] H6ISPCaptureDeviceCreate OK -> dev=%p (back=%p, front=%p)\n",

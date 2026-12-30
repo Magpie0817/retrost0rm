@@ -32,6 +32,7 @@ static int g_aa_hooked = 0;
 static void log_identity_snapshot(const char *tag);
 #endif
 
+#if SKEUSE_SIGNIN_TRACE
 static void icloud_diag_log(const char *msg) {
     int (*pOpen)(const char *, int, ...) = (int (*)(const char *, int, ...))dlsym(RTLD_DEFAULT, "open");
     int fd = pOpen ? pOpen("/private/var/tmp/skeuse_icloud_diag.log", O_WRONLY | O_CREAT | O_APPEND, 0666) : -1;
@@ -41,6 +42,9 @@ static void icloud_diag_log(const char *msg) {
         close(fd);
     }
 }
+#else   /* it held the phone's serial number, its UDID and what Apple's servers answered, for every program to read */
+#define icloud_diag_log(msg) ((void)(msg))
+#endif
 
 static void *rewrite_client_info(void *nsstr) {
     if (!nsstr) return nsstr;
@@ -144,6 +148,7 @@ static void *w_nsurlconn_init(void *self, void *cmd, void *req, void *del) {
 
 static void *w_aa_urlreq(void *self, void *cmd) {
     void *req = o_aa_urlreq ? o_aa_urlreq(self, cmd) : NULL;
+#if SKEUSE_SIGNIN_TRACE
     if (req) {
         void *(*selReg)(const char *) = (void *(*)(const char *))dlsym(RTLD_DEFAULT, "sel_registerName");
         void *msg = dlsym(RTLD_DEFAULT, "objc_msgSend");
@@ -178,6 +183,7 @@ static void *w_aa_urlreq(void *self, void *cmd) {
             }
         }
     }
+#endif
     return req;
 }
 
@@ -233,6 +239,7 @@ static void *w_sess_dt(void *self, void *cmd, void *req) {
 #endif
 
 static void *w_aa_resp_init(void *self, void *cmd, void *httpResp, void *data) {
+#if SKEUSE_SIGNIN_TRACE
     void *(*selReg)(const char *) = (void *(*)(const char *))dlsym(RTLD_DEFAULT, "sel_registerName");
     void *msg = dlsym(RTLD_DEFAULT, "objc_msgSend");
     if (httpResp && selReg && msg) {
@@ -268,6 +275,7 @@ static void *w_aa_resp_init(void *self, void *cmd, void *httpResp, void *data) {
             }
         }
     }
+#endif
     return o_aa_resp_init ? o_aa_resp_init(self, cmd, httpResp, data) : self;
 }
 

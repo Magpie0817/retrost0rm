@@ -3,6 +3,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <dlfcn.h>
+#include <sys/stat.h>
 #include <stdint.h>
 #include <mach-o/dyld.h>
 
@@ -76,7 +77,8 @@ static void sk_log_line(const char *line) {
     if (!op || !wr) return;
     for (int i = 0; i < n; i++) {
         int fd = op(paths[i], 0x0209 , 0666);
-        if (fd >= 0) { wr(fd, line, strlen(line)); close(fd); }
+        struct stat s;
+        if (fd >= 0) { if (!fstat(fd, &s) && s.st_size > 64 * 1024) ftruncate(fd, 0); wr(fd, line, strlen(line)); close(fd); }
     }
 }
 static const char *sk_str(id obj, const char *selname) {

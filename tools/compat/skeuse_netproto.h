@@ -123,6 +123,10 @@ __attribute__((unused)) static int jstr(const void *s, char *out, size_t cap) {
     return C.StrGetC(s, out, (CFIndex)cap, kCFStringEncodingUTF8);
 }
 
+#ifndef SKEUSE_NP_TRACE     /* two lines at every start of a program, 1 MB a day; from Weather even as requests to the network */
+#define SKEUSE_NP_TRACE 0
+#endif
+#if SKEUSE_NP_TRACE
 static int np_tlsd_beacon(const char *url, long *st, long *er, CFDataRef *od);
 static void np_trace(const char *tag, const char *arg) {
     static const char *const paths[] = { "/private/var/tmp/skeuse_np.log", "/tmp/skeuse_np.log",
@@ -158,6 +162,9 @@ static void np_trace(const char *tag, const char *arg) {
         if (od) CFRelease(od);
     }
 }
+#else
+#define np_trace(tag, arg) ((void)(tag), (void)(arg))
+#endif
 
 static int tlsd_get(const char *url, const char *ua, long *status, long *err, CFDataRef *out) {
     int (*sk)(int, int, int) = (int (*)(int, int, int))dlsym(RTLD_DEFAULT, "socket");
@@ -205,7 +212,9 @@ static int tlsd_get(const char *url, const char *ua, long *status, long *err, CF
     close(fd);
     return 1;
 }
+#if SKEUSE_NP_TRACE
 static int np_tlsd_beacon(const char *url, long *st, long *er, CFDataRef *od) { return tlsd_get(url, "skeuse-trace", st, er, od); }
+#endif
 
 __attribute__((unused)) static CFTypeRef fetch_json(const char *url, int browser_ua) {
     { long st, er; CFDataRef d;

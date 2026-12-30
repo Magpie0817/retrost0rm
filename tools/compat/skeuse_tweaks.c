@@ -19,7 +19,8 @@ static void tlog(const char *fmt, const char *a, const char *b) {
     n += snprintf(t + n, sizeof t - n, fmt, a ? a : "", b ? b : "");
     if (n < (int)sizeof t - 1) t[n++] = '\n';
     int fd = open("/private/var/tmp/skeuse_tweaks.log", O_WRONLY | O_CREAT | O_APPEND, 0666);
-    if (fd >= 0) { write(fd, t, n); close(fd); }
+    struct stat s;
+    if (fd >= 0) { if (!fstat(fd, &s) && s.st_size > 64 * 1024) ftruncate(fd, 0); write(fd, t, n); close(fd); }
 }
 
 static struct {

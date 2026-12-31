@@ -16,7 +16,7 @@ extern CGAffineTransform CGContextGetCTM(CGContextRef), CGContextGetTextMatrix(C
 @interface UILabel : UIView - (UIColor *)textColor; - (UIColor *)shadowColor; - (CGSize)shadowOffset; @end
 @interface UIBezierPath : NSObject - (CGRect)bounds; @end
 
-struct draw { UIView *view; CGContextRef ctx; char web, asked, dark, own, painted, paints, turned, paper, step; CGColorRef was, now, edge; };     // the view being drawn on this thread. paper: 1 = dk_paper's DK_DARK, 2 = DK_NONE
+struct draw { UIView *view; CGContextRef ctx; char web, asked, dark, own, painted, paints, turned, paper, step, press; CGColorRef was, now, edge; };     // the view being drawn on this thread. paper: 1 = dk_paper's DK_DARK, 2 = DK_NONE
 static pthread_key_t g_key;
 START { pthread_key_create(&g_key, 0); }
 
@@ -147,8 +147,12 @@ static CGColorRef plain(CGColorRef c) {                  // letters can have a t
     struct dk_look l = dk_look([[[objc_getClass("UIImage") alloc] initWithCGImage:i scale:1 orientation:0] autorelease]); int y = l.light * 255; return l.light < .5f && l.colour < .3f && l.alpha > .9f ? dk_rgb(y, y, y, 1) : c;
 }
 static BOOL g_edges; void dk_white_edges(BOOL on) { g_edges = on; }
+static struct text pressed_text(CGContextRef c) {        // a label's letters in the picture they get for letterpress (see below)
+    struct text t = {0, 0}; struct draw *d = pthread_getspecific(g_key); CGColorRef was = d && d->press ? CGContextGetFillColorAsColor(c) : 0, k = was ? plain(was) : 0, n = dk_ink_on(k, d && !d->painted ? d->dark : 1);
+    if (n != k) { t.was = CGColorRetain(was); CGContextSetFillColorWithColor(c, n); } return t;
+}
 static struct text start_text(CGContextRef c, BOOL moved, float x, float y) {      // where the first glyph goes: moved = x, y from the text matrix
-    struct text t = {0, 0}; struct draw *d = drawing(c); CGColorRef was = d ? CGContextGetFillColorAsColor(c) : 0, n; if (!was) return t; BOOL page = d->paper > 1, edge = page && d->step == 2; if (page && (edge || d->step == 3)) d->step++;
+    struct text t = {0, 0}; struct draw *d = drawing(c); if (!d) return pressed_text(c); CGColorRef was = CGContextGetFillColorAsColor(c), n; if (!was) return t; BOOL page = d->paper > 1, edge = page && d->step == 2; if (page && (edge || d->step == 3)) d->step++;
     void *style = CGContextGetStyle(c); CGColorRef e = CGStyleGetType(style) == 1 ? engraved(CGStyleGetColor(style)) : 0; float o[4], g[4], v[4];
     BOOL white = dk_parts(was, v) && fminf(v[0], fminf(v[1], v[2])) > .9f && (page ? edge : d->web || g_edges || (d->painted && d->was && dk_parts(d->was, o) && fminf(o[0], fminf(o[1], o[2])) > .8f && dk_parts(d->now, g)));     // white on what was light: only an edge drawn as a string of its own
     CGColorRef k = plain(was), l = white ? 0 : dk_ink_on(k, 2); n = white ? dk_rgb(0, 0, 0, v[3] * .8f) : l == k ? was : l; if ((n == was && !e) || (d->edge && CGColorEqualToColor(was, d->edge)) || !dark(d) || (edge && !white)) return t;
@@ -176,6 +180,16 @@ HOOK(void, oldlabel, "UILabel", "_legacy_drawTextInRect:baselineCalculationOnly:
 static CGColorRef turned(id v) { struct draw *d = pthread_getspecific(g_key); return d && d->view == v && d->turned ? d->edge : 0; }
 HOOK(UIColor *, edge, "UILabel", "shadowColor", "@@:") { CGColorRef e = turned(self); return e ? dk_ui(e) : old_edge(self, _cmd); }
 HOOK(CGSize, offset, "UILabel", "shadowOffset", "{CGSize}@:") { CGSize s = old_offset(self, _cmd); return turned(self) ? (CGSize){-s.width, -s.height} : s; }
+
+// ---- letterpress: some labels (Photos' shared albums, the names of lists in Reminders, the windows for a tweet) draw their letters into a picture of its own. UIKit then adds
+// a shadow inside of them, light edges all around and a white one below, which would shine on something dark. There only a dark edge above is left, as with everything engraved.
+@interface NSObject (DKPress) + (id)old2xLetterpressStyle; - (BOOL)drawsLetterpress; - (id)copy; - (UIColor *)embossHighlightColor; - (void)setEmbossHighlightColor:(id)c; - (UIColor *)outerShadowColor; - (void)setOuterShadowColor:(id)c; - (CGSize)outerShadowOffset; - (void)setOuterShadowOffset:(CGSize)z; - (void)setInnerShadowColor:(id)c; - (void)setInnerOpacity:(float)y; @end
+HOOK(id, press, "UILabel", "letterpressStyle", "@@:") {
+    id s = old_press(self, _cmd); struct draw *d = pthread_getspecific(g_key); if (!d || d->view != self || !(s || [self drawsLetterpress]) || !dark(d)) return s;
+    s = [[(s ? s : [objc_getClass("_UIGraphicsLetterpressStyle") old2xLetterpressStyle]) copy] autorelease]; CGColorRef e = engraved([[s outerShadowColor] CGColor]); CGSize z = [s outerShadowOffset]; d->press = 1;
+    if (e) { [s setOuterShadowColor:dk_ui(e)]; [s setOuterShadowOffset:(CGSize){-z.width, -z.height}]; } if (engraved([[s embossHighlightColor] CGColor])) [s setEmbossHighlightColor:0];
+    [s setInnerShadowColor:dk_ui(dk_rgb(0, 0, 0, .25f))]; [s setInnerOpacity:1]; return s;       // made for dark letters: light ones would get dim
+}
 
 // ---- apps that draw a view themselves (drawRect:): their light ground gets dark; what they draw dark on it gets light
 static BOOL g_sheet; void dk_sheet(BOOL on) { g_sheet = on; }

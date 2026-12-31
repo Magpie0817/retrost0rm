@@ -56,6 +56,7 @@ TONES(pending, {0, 0,0,0}, {200, 44,46,51}, {240, 70,72,79}, {255, 80,82,90})
 #define ATOM(n, by) ART_OF_BY("MessageUI", "address_atom" n, by)
 ATOM("", name) ATOM("_VIP", name) ATOM("_disclosure", name) ATOM("_secure", name) ATOM("_signed", name) ATOM("_signed_secure", name) ATOM("_sms", text) ATOM("_sms_disclosure", text)
 ATOM("_insecure", warn) ATOM("_unverified", warn) ATOM("_VIP_unverified", warn) ATOM("_pending", pending)
+SURFACE("MFAtomBackgroundView", DK_DARK)               // draws them itself, in the "To:" line of a new message: the name lies beside it, not in it
 
 // Attachments: a box with a thin outline, drawn by a plug-in of the page. The outlines are black with little strength, made for white.
 TONES(box_line, {0, 228,232,242}, {255, 228,232,242})

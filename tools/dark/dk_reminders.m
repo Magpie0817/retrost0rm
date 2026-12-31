@@ -18,14 +18,17 @@ static void lines(UIView *v) {       // the two pink lines of the paper
 }
 HOOK(void, list, "RemindersListController", "viewDidLoad", "v@:") { old_list(self, _cmd); lines([(UIViewController *)self view]); }
 
-// The frame and the dotted lines of the list, and the light edge below its name.
+// The frame and the dotted lines of the list, and its name.
 HOOK(id, outline, "RemindersColor", "+tableOutlineColor", "@@:") { return dk_ui(dk_rgb(84, 87, 94, 1)); }
-@interface NSObject (DKLetterpress) - (void)setOuterShadowColor:(id)c; @end
-HOOK(id, press, "RemindersListHeaderView", "cardTitleLetterpressStyle", "@@:") { id s = old_press(self, _cmd); [s setOuterShadowColor:dk_ui(dk_rgb(0, 0, 0, .8f))]; return s; }
 HOOK(id, title, "RemindersColor", "+titleRedColor", "@@:") { return dk_ui(dk_rgb(236, 84, 100, 1)); }
 HOOK(id, deep, "RemindersColor", "+deepRedColor", "@@:") { return dk_ui(dk_rgb(236, 84, 100, 1)); }
 extern CGContextRef UIGraphicsGetCurrentContext(void); extern void CGContextSetAlpha(CGContextRef, float);
 HOOK(void, box, "RemindersDetailCellBackgroundView", "drawRect:", "v@:{CGRect}", CGRect r) { CGContextSetAlpha(UIGraphicsGetCurrentContext(), .5f); old_box(self, _cmd, r); }      // its lines get as light as symbols
+HOOK(void, day, "RemindersSectionHeaderBackgroundView", "drawRect:", "v@:{CGRect}", CGRect r) { CGContextSetAlpha(UIGraphicsGetCurrentContext(), .4f); old_day(self, _cmd, r); }      // the light pink lines around a day
+
+// The details lie on lighter boxes: their letters, dark grey on paper, get nearly as white as those of the list. (Pure white in a text view counts as an engraved edge, dk_text.m.)
+HOOK(id, letters, "RemindersAppStyleProvider", "defaultTextColor", "@@:") { return dk_ui(dk_rgb(228, 229, 232, 1)); }
+HOOK(id, name, "RemindersAppStyleProvider", "editorTitleColor", "@@:") { return dk_ui(dk_rgb(228, 229, 232, 1)); }
 
 // "Delete" below the details: a light grey frame that the app fills in itself, and light pink inside while it is pressed.
 static void trash_px(uint32_t *p, int w, int h) { for (int i = 0; i < w * h; i++) if (p[i] >> 24 > 250) p[i] = (p[i] >> 16 & 255) > (p[i] >> 8 & 255) + 10 ? 0xff5e2630 : 0xff737377; }

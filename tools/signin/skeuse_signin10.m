@@ -187,16 +187,21 @@ static NSDictionary *texts_for(NSArray *fields, NSString *title, NSString *text)
             note([NSString stringWithFormat:@"it has: %@", [names componentsJoinedByString:@" "]]);
             if (alert)
                 notice = lines(title_of(alert), text_of(alert));
-            if (shown || (alert && !page)) {
+            if (shown || (alert && ![document first:@"page"])) {
                 document = next;
                 page = shown ?: alert;
                 base = response.URL;
-            } else if (!alert) {
-                if (!page) {
-                    tell(nil, UNKNOWN_PAGE);
-                    return done(nil, nil, failure(CANNOT_SHOW));
+            } else {
+                if (!alert) {
+                    if (!page) {
+                        tell(nil, UNKNOWN_PAGE);
+                        return done(nil, nil, failure(CANNOT_SHOW));
+                    }
+                    notice = @"Apple's server didn't accept that. Please try again.";
                 }
-                notice = @"Apple's server didn't accept that. Please try again.";
+                // A page that only has choices, like "No code?", isn't the place to go on. The one with the box for the code is.
+                if (![page first:@"pinView"] && !fields_of(page).count)
+                    page = [document first:@"page"] ?: page;
             }
         }
         Node *field = [page first:@"pinView"];

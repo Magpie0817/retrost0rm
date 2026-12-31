@@ -44,7 +44,7 @@ Tested on an iPhone 7 A1660 (`iPhone9,1`), unless it says otherwise. ✅ works, 
 | 🧪 Recents, call time and data usage | Calls show up in Recents, missed calls get their badge, and Settings > General > Usage counts call time and cellular data. Recents has only been tested with simulated calls so far. |
 | 🧪 Alarms | Ring on time with the screen off. The phone also wakes up by itself from deep sleep at a planned time. A real alarm after a night without the cable hasn't been tested yet. |
 | 🧪 Camera | Photos have 8 megapixels (front camera: 1.2). Panoramas work, also several in a row. Videos are recorded in Full HD (front camera: 720p), and the iPhone's video chip compresses them, so a minute takes around a hundred megabytes. The light works as a flash, while filming, and in flashlight apps, also when it blinks or gets brighter step by step. Tapping for the right exposure and holding it work, too. The camera is ready in less than a second and no longer refocuses all the time. There is no HDR. Only tested with the iPhone lying in the dark so far, and panoramas not yet on the Camera app's own screen. |
-| ✅ Videos | H.264 videos, the usual kind, show all their pictures in the right order. Before, many videos from the web had most pictures in the wrong order, and some apps took them for damaged. Rare kinds with 10-bit color or 4:2:2 don't play. |
+| ✅ Videos | H.264 videos, the usual kind, show all their pictures in the right order. Before, many videos from the web had most pictures in the wrong order, and some apps took them for damaged. After a jump within a video, the picture could stand still for up to ten seconds, depending on the video. That is fixed. Videos from old phones (H.263 and MPEG-4) play, too. Rare kinds with 10-bit color or 4:2:2 don't. |
 | ✅ Dark mode | In Apple's apps, on the pages of the App Store and the iTunes Store, in Cydia, on the search page of the Home Screen, on the keyboard, and from the first moment while an app opens. Each app can keep its light look. Apps with a theme of their own stay as they are: Camera, Weather, Calculator, Compass, Voice Memos, Stocks, Passbook and Game Center. In Maps, the bars get dark, the map doesn't. Other apps may have details that are still light. |
 | ✅ Swipe from the left edge to go back | Like in newer versions of iOS: the page follows your finger and glides on at its speed. |
 | ✅ Modern websites in Safari | WebKit6 replaces the engine under Apple's Safari. Tested with big sites such as Wikipedia, Reddit, Amazon, YouTube and OpenStreetMap. You can leave Safari while a page is still saving something. It carries on when you come back. This build repairs two faults of WebKit6 1.1.3: a known security hole (CVE-2026-111497), and a crash on this iPhone in the login window of public Wi-Fi networks and in other apps. |
@@ -246,7 +246,7 @@ iOS 6 is from 2013. This build closes many of its known holes, but it can't make
 
 **On the Internet**
 - **Websites:** the [Modern Safari](#extras) has a current engine. Mail and most other apps still use the old one. Turn off **Settings > Mail, Contacts, Calendars > Load Remote Images**.
-- **Pictures and videos:** videos go through a current decoder. TIFF, BMP, JPEG 2000 and raw pictures from cameras don't open anymore, because their old decoders are full of holes. Videos and passes that somebody sends you have no preview until you tap them.
+- **Pictures and videos:** videos go through a current decoder, those from old phones too. TIFF, BMP, JPEG 2000 and raw pictures from cameras don't open anymore, because their old decoders are full of holes. Videos and passes that somebody sends you have no preview until you tap them.
 - **Secure connections:** 51 old certificate authorities that Apple and Mozilla no longer trust are switched off.
 - **FaceTime:** only take calls from people you know.
 
@@ -331,7 +331,7 @@ Thanks to everyone who made this project possible!
 - libimobiledevice (irecovery, ideviceinfo, idevicediagnostics, iproxy)
 - axi0mX (checkm8)
 - Dane Bentley (ios6-airpods-fix), who found the two faults with AirPods
-- [FFmpeg](https://ffmpeg.org) (the decoder for H.264 videos, licensed under LGPL 2.1 or later), in KiwiOnGit's frame for iOS 6
+- [FFmpeg](https://ffmpeg.org) (the decoder for videos, licensed under LGPL 2.1 or later), in KiwiOnGit's frame for iOS 6
 - Jay “Saurik” Freeman (Cydia, and Substrate)
 
 ### Skeuse Extras

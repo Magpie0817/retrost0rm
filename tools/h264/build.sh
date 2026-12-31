@@ -1,5 +1,5 @@
 #!/bin/bash
-# build.sh FFMPEG.tar.xz : builds H264H2.videodecoder in the current folder. Most of FFmpeg stays out, only its H.264 decoder is used.
+# build.sh FFMPEG.tar.xz : builds H264H2.videodecoder in the current folder. Most of FFmpeg stays out, only its decoders for H.264, MPEG-4 and H.263 are used.
 set -euo pipefail
 src=$(cd "$(dirname "$0")" && pwd); out=$PWD
 cc="xcrun clang -target armv7s-apple-ios6.0 -marm -fno-stack-protector -D_FORTIFY_SOURCE=0 -Wno-incompatible-sysroot"
@@ -7,7 +7,7 @@ cp "$src/libSystem.tbd" .
 mkdir ffmpeg && tar xf "$1" -C ffmpeg --strip-components 1 && cd ffmpeg
 ./configure --enable-cross-compile --arch=arm --cpu=cortex-a9 --target-os=darwin --cc="$cc" --as="$cc" --enable-neon --enable-asm \
     --disable-everything --disable-autodetect --disable-programs --disable-doc --disable-avdevice --disable-avformat --disable-swscale \
-    --disable-swresample --disable-avfilter --disable-network --enable-pthreads --disable-debug --enable-small --enable-decoder=h264 \
+    --disable-swresample --disable-avfilter --disable-network --enable-pthreads --disable-debug --enable-small --enable-decoder=h264,mpeg4,h263 \
     --enable-parser=h264 --enable-static --disable-shared --enable-pic --extra-cflags="-O2 -fPIC" \
     --extra-ldflags="-nostdlib -Wl,-platform_version,ios,6.0,6.0 -Wl,-e,_main $out/libSystem.tbd" > configure.log
 # These are in the phone's libSystem, configure can't see that without an SDK for it.

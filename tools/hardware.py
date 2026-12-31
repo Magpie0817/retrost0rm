@@ -507,9 +507,12 @@ def close_bluetooth(stage):
         sign(program, entitlements(program), Path(work))
 
 def video_decoder(stage, ffmpeg):
-    """Every H.264 video goes through this one, received ones too. The release's is from 2023: it has a known hole, takes many
-    videos for damaged, and shows others with their pictures out of order."""
+    """Every video goes through this one, received ones too, and old phones' videos (H.263 and MPEG-4). The release's is from
+    2023: it has a known hole, takes many videos for damaged, and shows others with their pictures out of order. Apple's own for
+    H.263 is from 2013, and Slim is only for tests with Apple's cameras. iOS 6 does without a decoder that isn't there."""
     target = stage / "System/Library/VideoDecoders/H264H2.videodecoder"
+    for old in "VCH263", "Slim":
+        target.with_name(old + ".videodecoder").unlink()
     with tempfile.TemporaryDirectory() as work:
         subprocess.run(["bash", str(Path(__file__).with_name("h264") / "build.sh"), str(ffmpeg.resolve())], cwd=work, check=True)
         shutil.copyfile(Path(work) / target.name, target)

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 import argparse
 from contextlib import contextmanager
+import fcntl
 import hashlib
+import json
 import os
 from pathlib import Path
 import plistlib
@@ -36,7 +38,7 @@ import tweaks
 STOCK_HASH = "b1f0a0b7f96ec5639db532409bbd481a6afff32b23d6c2c9de818ced99debbb4"
 DEFAULT_OUTPUT = Path("out/D10-unsigned.ipsw")
 ENDINGS = (signal.SIGHUP, signal.SIGTERM)
-WORK = "building-"
+WORK, MARK = "building-", ".retrora1n-build"
 # These only deal with the phone. A build stays as it is when they change.
 NOT_IN_A_BUILD = {"cellular_switch.py", "device.py", "guide.py", "jailbreak.py", "mac_messages.py", "message_copy.py", "messages",
                   "phone_files.py", "ramdisk.py", "reminders"}
@@ -87,16 +89,28 @@ def check_drive(folder):
             raise ValueError("this drive can't hold the files of iOS, it's formatted as exFAT, for example. Move the\n"
                              "project folder to the Mac's own drive, or to one formatted as APFS") from None
 
+@contextmanager
+def workplace(folder):
+    """A folder for the files of one build. The mark beside it says that it's ours, and is locked as long as this build works."""
+    with tempfile.TemporaryDirectory(prefix=WORK, dir=folder) as name, (Path(name) / "new").open("w") as mark:
+        try:
+            fcntl.flock(mark, fcntl.LOCK_EX)
+            (Path(name) / "new").rename(Path(name) / MARK)
+        except OSError:
+            pass  # some network drives don't know locks. A cut off build stays there then
+        with tempfile.TemporaryDirectory(dir=name) as work:  # goes first, so whatever stays has the mark
+            yield Path(work)
+
 def clear_leftovers(folder):
     """A build that was cut off, by a power failure for example, leaves up to 16 GB."""
-    for old in folder.glob(f"{WORK}*"):
-        try:
-            os.kill(int(old.name[len(WORK):].partition("-")[0]), 0)
-        except ProcessLookupError:
-            pass
-        except (ValueError, OSError):
+    for mark in folder.glob(f"{WORK}*/{MARK}"):
+        old = mark.parent
+        if old.is_symlink():
             continue
-        else:
+        try:
+            with mark.open() as file:
+                fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
             continue  # it's still working, in another window
         print("Removing what a build left that was cut off...", flush=True)
         images = plistlib.loads(subprocess.run(["hdiutil", "info", "-plist"], capture_output=True, check=True).stdout)["images"]
@@ -106,7 +120,8 @@ def clear_leftovers(folder):
                     if "mount-point" in part:
                         subprocess.run(["hdiutil", "detach", "-force", part["mount-point"]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         subprocess.run(["/bin/chmod", "-R", "u+rwX", str(old)], stderr=subprocess.DEVNULL)
-        subprocess.run(["/bin/rm", "-rf", str(old)])
+        for path in [*(path for path in old.iterdir() if path != mark), old]:  # the mark goes last here, too
+            subprocess.run(["/bin/rm", "-rf", str(path)])
 
 def build(cache, offline, output, key, cellular=False, chosen=frozenset(extras.KEYS), replace=False):
     if sys.platform != "darwin" or sys.version_info < (3, 10):
@@ -128,8 +143,7 @@ def build(cache, offline, output, key, cellular=False, chosen=frozenset(extras.K
     packages = tweaks.fetch(cache, offline, extras.packages(chosen))
     ipsw, member = firmware.D10.obtain(cache, offline)
     ffmpeg, _ = sources.FFMPEG.obtain(cache, offline)
-    with tempfile.TemporaryDirectory(prefix=f"{WORK}{os.getpid()}-", dir=output.parent) as folder:
-        work = Path(folder)
+    with workplace(output.parent) as work:
         release, metadata = sources.prepare(cache, offline, work / "dependencies")
         stock = work / "stock.dmg"
         sources.stock_image(*firmware.IOS6.obtain(cache, offline), metadata, stock)
@@ -237,7 +251,21 @@ def file_chooser(archive, saves, log):
         if ecid not in chosen:
             raise ValueError("this is a different phone than before, nothing on it was changed")
         return chosen[ecid]
+    choose.phones = chosen
     return choose
+
+def installed(cache):
+    """Which build is on which iPhone, by its ECID: what build.py noted in its file."""
+    try:
+        notes = json.loads((cache / "installed.json").read_text())
+    except (OSError, ValueError):
+        return {}
+    return notes if isinstance(notes, dict) else {}
+
+def note_installed(cache, ecid, archive):
+    notes = {**installed(cache), f"{ecid:016X}": firmware.contents(archive)}
+    (cache / "installed.new").write_text(json.dumps(notes, indent=1))
+    os.replace(cache / "installed.new", cache / "installed.json")
 
 @device.finder_waits()
 def install(cache, archive, saves, offline=False, log=print, key=None):
@@ -260,11 +288,12 @@ def install(cache, archive, saves, offline=False, log=print, key=None):
     confirm_erase(archive)
     sources.ensure_runtime(cache, offline)
     kit = ramdisk.prepare_kit(cache, offline, log)
-    if not offline:
-        ramdisk.check_servers(kit)
+    ramdisk.check_parts(kit, offline)
     choose = file_chooser(archive, saves, log)
     files = device.restore(cache, archive, log=log, offline=offline, check=choose)
     try:
+        for ecid in choose.phones:
+            note_installed(cache, ecid, archive)
         ramdisk.rebuild_var(cache, archive, choose, offline=offline, log=log)
     except (Exception, KeyboardInterrupt):
         log("\niOS 6 is installed, but its storage isn't ready yet. Install again (option 2).\n"
@@ -279,7 +308,21 @@ def fix_var(cache, archive, saves, offline=False, log=print):
     if not archive.is_file():
         raise FileNotFoundError(f"IPSW not found: {archive}")
     confirm_erase(archive)
-    ramdisk.rebuild_var(cache, archive, file_chooser(archive, saves, log), offline=offline, log=log)
+    choose = file_chooser(archive, saves, log)
+
+    def fits(ecid):
+        """Some programs have one part in the system and another one in the storage."""
+        on_it = installed(cache).get(f"{ecid:016X}")
+        if on_it and on_it != firmware.contents(archive):
+            raise ValueError("this file isn't the build that is on this iPhone, so the storage wouldn't fit.\n"
+                             "Nothing on the phone was changed. Install again instead (option 2)")
+        if not on_it:
+            log("\nThis project folder doesn't know which build is on this iPhone. The storage only\n"
+                "fits if iOS 6 was installed with this same file.")
+            if ask("Was it? [y/N]: ").lower() not in ("y", "yes"):
+                raise ValueError("cancelled, nothing on the phone was changed. Install again instead (option 2)")
+        return choose(ecid)
+    ramdisk.rebuild_var(cache, archive, fits, offline=offline, log=log)
     log("Done. Enter DFU and run boot.")
 
 def boot(cache, offline=False, log=print):

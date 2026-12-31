@@ -166,11 +166,14 @@ def prepare_kit(cache, offline=False, log=None):
     _patch_kit(target)
     return target
 
-def check_servers(kit):
+def check_parts(kit, offline=False):
     """The kit fetches the parts of its helper system when it starts it for the first time. When installing, the phone is already
     erased by then, so this looks beforehand whether that will work."""
     if any(kit.glob(f"saved/iPhone9,*/ramdisk_{RD_BUILD}/*.trustcache")):  # the last part
         return
+    if offline:
+        raise ValueError("part 2 of installing needs files that it downloads the first time.\n"
+                         "Leave out --offline this once. Nothing on the iPhone was changed")
     for server in KIT_SERVERS:
         for _ in range(3):
             if not subprocess.run(["/usr/bin/curl", "-s", "-o", "/dev/null", "--max-time", "20", f"https://{server}/"]).returncode:

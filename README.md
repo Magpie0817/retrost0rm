@@ -61,7 +61,7 @@ Tested on an iPhone 7 A1660 (`iPhone9,1`), unless it says otherwise. ✅ works, 
 | ✅ Quick while busy | iOS 6 asks the kernel for help with work that can't wait and with work in the background. The kernel of iOS 10 takes both for the same, so an app could stand still while others were busy. Fixed: on a real phone, urgent work behind 96 other tasks used to wait 1.3 seconds and now starts right away. |
 | ✅ Smooth scrolling | The kernel of iOS 10 took everything on iOS 6's screen for a game. When something had been moving for more than five seconds, the processor stayed at a third of its speed, no matter how much there was to do. On a real phone, a test list with a lot to draw fell to about 42 pictures a second. Now it stays at 59. |
 | 🧪 Siri | Apple's own Siri signs in and answers, with your phone's activation certificate from step 1. It knows the time, dates and jokes, and looks up most other questions in Safari. Apple's server doesn't answer questions about stocks for iOS 6 anymore. The sound of the answers was distorted. Two causes are fixed and measured, but nobody has listened to the result yet. |
-| 🧪 Push notifications | With the device key from step 1, the phone connects to Apple's push service, over Wi-Fi and over mobile data. A bug in the kernel of iOS 10 was in the way. The script now repairs it at every start. That part has only been tested in an emulator so far, and the same repair by hand on a real phone. |
+| 🧪 Push notifications | With the device key from step 1, the phone connects to Apple's push service, over Wi-Fi and over mobile data. A bug in the kernel of iOS 10 was in the way. The script now repairs it at every start, which works on a real phone, too. |
 | 🧪 Protection | A firewall, a stricter lock screen and more, see [Security](#security). Each part has been tested on its own on a real phone, except for the question before a new computer may connect: that has only been seen to refuse while the phone is locked. |
 | ✅ Passcode | Opens the phone, which then stays open until you lock it or it locks itself. It doesn't encrypt your data, see [Security](#security). |
 | 🧪 iMessage and FaceTime | Both activate with your phone number, within a few seconds after you turn them on, and iMessage also with your Apple ID. The phone sends a text message to Apple for each of the two, and your carrier may charge for it. Nobody has written a message or made a FaceTime call with it yet. |
@@ -272,7 +272,7 @@ iOS 6 is from 2013. This build closes many of its known holes, but it can't make
 - Use an app-specific password where you can. Leave online banking and your most important passwords to another device.
 
 ## Problems
-- **It stops at "Booting...":** this used to happen in about half of the starts or more, before iOS 6 is even touched. This version contains a fix. With it, all starts so far worked at the first try, but that's only four, on one phone. If it hangs anyway, look at the thin line at the lower end of the screen, enter DFU mode again and keep trying. Nothing on the phone gets lost. After three hangs, the script tries it without the fix. Those tries have no line, and push notifications and iMessage don't work then until the next normal start. The colour of the line says how far it came: none, grey, blue or orange = it hung before the kernel, green, yellow or red = the kernel was started, with a second line above it = the kernel ran into an error right away.
+- **It stops at "Booting...":** this used to happen in about half of the starts or more, before iOS 6 is even touched. This version contains a fix. With it, all starts so far worked at the first try, but that's only five, on one phone. If it hangs anyway, look at the thin line at the lower end of the screen, enter DFU mode again and keep trying. Nothing on the phone gets lost. After three hangs, the script tries it without the fix. Those tries have no line, and push notifications and iMessage don't work then until the next normal start. The colour of the line says how far it came: none, grey, blue or orange = it hung before the kernel, green, yellow or red = the kernel was started, with a second line above it = the kernel ran into an error right away.
 - **The screen is black, but the script keeps waiting for DFU mode:** the Mac's USB connection can get stuck. Unplug the cable at the Mac and plug it back in. The phone stays in DFU mode, and the script finds it right away.
 - **The phone doesn't enter DFU mode:** use another cable or another port, and connect it directly instead of through a hub or display. Timing matters, so just try again.
 - **It hangs while installing or booting:** a part of the process fails often on this chip. The script notices it and asks for DFU mode again. Several tries are normal.
@@ -310,7 +310,7 @@ python3 build.py install   # step 3
 python3 build.py boot      # step 4
 python3 build.py cellular  # step 6
 python3 build.py messages  # optional: copy older messages from this Mac
-python3 build.py fix-var   # set up the phone's storage again, erases all data on it
+python3 build.py fix-var   # empty the phone's storage. Needs the file that iOS 6 was installed with
 ```
 
 `save --without-key` saves without the jailbreak, but then the device key is missing.

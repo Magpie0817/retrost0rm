@@ -104,15 +104,15 @@ def _valid_turdus(folder):
 
 def prepare_turdus(cache, offline=False):
     cache = Path(cache).resolve()
-    cache.mkdir(parents=True, exist_ok=True)
-    archive, _ = TURDUS.obtain(cache, offline)
-    if _sha384(archive) != TURDUS_SHA384:
-        raise ValueError("turdus archive SHA-384 mismatch")
     target = turdus_dir(cache)
     if _valid_turdus(target):
         for name in BINARIES:
             (target / "bin" / name).chmod(0o755)  # a cloud drive or a backup doesn't always keep that
         return target
+    cache.mkdir(parents=True, exist_ok=True)
+    archive, _ = TURDUS.obtain(cache, offline)
+    if _sha384(archive) != TURDUS_SHA384:
+        raise ValueError("turdus archive SHA-384 mismatch")
     staging = Path(tempfile.mkdtemp(prefix="turdus.tmp-", dir=cache))
     try:
         with tarfile.open(archive, "r:gz") as tar:
@@ -187,6 +187,24 @@ def _write_pongo(folder, turdusra1n):
         path.write_bytes(build_pongo(turdusra1n, guard))
     return lambda hung: files[hung >= GUARD_TRIES]
 
+# A program of its own, so that Finder goes on even if this one crashes or gets killed: its input ends with this one.
+# All windows of the script share one lock. The last one that lets go of it wakes Finder up.
+FINDER_WAITS = """
+import fcntl, subprocess, sys
+def tell(what):
+    subprocess.run(["/usr/bin/killall", what, *sys.argv[2:]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+with open(sys.argv[1], "w") as lock:
+    fcntl.flock(lock, fcntl.LOCK_SH)
+    tell("-STOP")
+    print(flush=True)
+    sys.stdin.read()
+    fcntl.flock(lock, fcntl.LOCK_UN)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        sys.exit()
+    tell("-CONT")
+"""
 _finder_waits = 0
 
 @contextmanager
@@ -194,17 +212,18 @@ def finder_waits():
     """Finder looks at every iPhone that appears, also at one in DFU mode while something else talks to it. It stands still
     until this is over, and always goes on then: without that, it sees no iPhone until its user logs out."""
     global _finder_waits
-
-    def tell(what):
-        subprocess.run(["/usr/bin/killall", what, *FINDER], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     _finder_waits += 1
+    helper = None
     try:
-        tell("-STOP")
+        if _finder_waits == 1:  # a step can be part of a longer one
+            helper = subprocess.Popen([sys.executable, "-I", "-c", FINDER_WAITS, Path(tempfile.gettempdir()) / "retrora1n-finder", *FINDER],
+                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
+            helper.stdout.readline()
         yield
     finally:
         _finder_waits -= 1
-        if not _finder_waits:  # a step can be part of a longer one
-            tell("-CONT")
+        if helper:
+            helper.communicate()
 
 def _usb_devices():
     if sys.platform != "darwin":

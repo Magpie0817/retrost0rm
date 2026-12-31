@@ -51,6 +51,8 @@ static void say(const char *who, const char *what) {
 static int rotation, ignored, pictures;
 static id focus;   // who has the keyboard
 static int alive;  // views
+static id watched;  // the one that nobody may want to arrange again, and how often somebody did
+static int marked;
 static double pretended;
 static BOOL by_itself;   // the page in front changes its bars while it's being moved
 static void (*later)(void);   // what an app does at the end of an animation. If somebody takes that away, it's a moment later
@@ -76,8 +78,9 @@ void CFRunLoopAddObserver(void *loop, void *observer, const void *mode) { CHECK(
 void CFRunLoopObserverInvalidate(void *observer) { CHECK(turn); turn = 0; }
 // Everything here is one program, so the test says who asks
 static BOOL uikit_asks;
+static const void *ordinary;   // UIKit's own answer to whether a page may go
 int dladdr(const void *address, Origin *o) {
-    o->start = uikit_asks || address == (const void *)original_top ? &uikit_asks : 0;
+    o->start = uikit_asks || address == (const void *)original_top || address == ordinary ? &uikit_asks : _dyld_get_image_header(0);
     return 1;
 }
 
@@ -188,7 +191,7 @@ CFDataRef CGDataProviderCopyData(void *p) {
         from->dirty = YES;
     }
 }
-- (void)setNeedsLayout { dirty = YES; }
+- (void)setNeedsLayout { dirty = YES; marked += self == watched; }
 - (void)layoutIfNeeded {
     if (dirty && [owner respondsToSelector:@selector(layOut)])
         [owner layOut];
@@ -220,7 +223,7 @@ CFDataRef CGDataProviderCopyData(void *p) {
 - (CGPoint)contentOffset { return offset; }
 - (CGSize)contentSize { return content; }
 - (UIEdgeInsets)contentInset { return inset; }
-- (void)setContentOffset:(CGPoint)o { offset = o; [self setNeedsLayout]; }
+- (void)setContentOffset:(CGPoint)o { offset = o; dirty = YES; }
 // Whenever it's taken out, it goes back into its limits, even if it's nowhere
 - (void)removeFromSuperview {
     float last = content.height + inset.bottom - [self bounds].size.height;
@@ -366,8 +369,15 @@ static int timeStyle;
     UIView *unloaded;
     id tools;
     UISearchDisplayController *search;
-    int found;
+    int found, begun;
+    BOOL final;
 }
+// Every page here counts like the ones in Music, and one can be from Settings
+- (BOOL)isKindOfClass:(Class)c {
+    return c == objc_getClass("IUiPodViewController") || (final && c == objc_getClass("APSettingsController")) || [super isKindOfClass:c];
+}
+- (BOOL)isTransitioning { return begun > 0; }
+- (void)endTransition { begun--; }
 // What the page finds when it arranges its things: whether there's a title bar (1) and a toolbar (2)
 - (void)layOut { found = bars_to_find(); }
 - (id)toolbarItems { return tools; }
@@ -396,6 +406,7 @@ static int timeStyle;
     }
     appears = a;
     state = a ? 1 : 3;
+    begun++;
     say(name, a ? "+" : "-");
     ask(self, a ? "+" : "-");
     if (will)
@@ -406,6 +417,7 @@ static int timeStyle;
     if (--level)
         return;
     state = appears ? 2 : 0;
+    begun--;
     say(name, appears ? "++" : "--");
     ask(self, appears ? "++" : "--");
 }
@@ -592,6 +604,9 @@ static int timeStyle;
     BOOL before = uikit_asks;
     uikit_asks = YES;
     UIViewController *from = [[[self topViewController] retain] autorelease];
+    // Several in one go: UIKit makes style 2 out of style 1 if the bar shines through. It looks the same.
+    if ([pages count] > count + 1 && SHINES(bar) && [bar barStyle] == 1)
+        [bar setBarStyle:2];
     while ([pages count] > count) {
         [pages removeLastObject];
         [bar disableAnimation];
@@ -699,6 +714,11 @@ static double calls_in;
 @end
 @interface UIPanGestureRecognizer : UIGestureRecognizer @end
 @implementation UIPanGestureRecognizer @end
+@interface IUiPodViewController : UIViewController @end
+@implementation IUiPodViewController @end
+@interface APSettingsController : UIViewController @end
+@implementation APSettingsController @end
+static BOOL asks_first(id nav, SEL cmd, id bar, id item) { return NO; }
 @interface Asks : UINavigationController @end
 @implementation Asks
 - (BOOL)navigationBar:(id)b shouldPopItem:(id)i { return NO; }
@@ -939,10 +959,10 @@ static void clean(void) {
     for (unsigned i = 0; i < [nav->pages count]; i++) {
         UIViewController *c = [nav->pages objectAtIndex:i];
         UIEdgeInsets inset = [[c view] contentInset], front = [nav _expectedContentInsetDeltaForViewController:c];
-        CHECK(c->level == 0 && c->state == (c == [nav topViewController] ? 2 : 0));
+        CHECK(c->level == 0 && !c->begun && c->state == (c == [nav topViewController] ? 2 : 0));
         CHECK(inset.top == (c == [nav topViewController] ? front.top : 0) && inset.bottom == (c == [nav topViewController] ? front.bottom : 0));
     }
-    CHECK(C->level == 0 && P->level == 0 && !S.told && !L.count);
+    CHECK(C->level == 0 && P->level == 0 && !C->begun && !P->begun && !S.told && !L.count);
     // The page in front, and its list, are where they were
     if ([nav topViewController] == C || !P->will)
         CHECK([[[nav topViewController] view] contentOffset].y == ([nav topViewController] == C ? placeC : placeP));
@@ -1046,6 +1066,7 @@ static void changes(BOOL a) {
 }
 static void black_bar(BOOL a) { if (a) [nav->bar setBarStyle:3]; }
 static void hide_bar_only(BOOL a) { if (a) [nav setNavigationBarHidden:YES animated:YES]; }
+static void hide_when_gone(BOOL a) { [nav setNavigationBarHidden:!a animated:YES]; }
 static void open_next(void) {
     if (does & NO_BAR)
         [nav setNavigationBarHidden:NO animated:NO];
@@ -1162,6 +1183,7 @@ enum { NOTHING_AT_ALL, CHANGES, CLEANS, NOTES, KEEPS, FADES, LATE, KINDS };
 typedef struct { int kind, knob, value, noted; BOOL keeps; } Habit;
 static Habit habits[3];
 static BOOL alone_below;   // this page hides the bar at the bottom while it's open
+static int apps;
 static int usually[KNOBS];
 static void faded_bar(void) { [nav setNavigationBarHidden:YES animated:NO]; [nav->bar setAlpha:1]; }
 static void faded_tools(void) { [nav setToolbarHidden:YES animated:NO]; [nav->tools setAlpha:1]; }
@@ -1226,14 +1248,17 @@ static View view_of(void) {
     w.v[n++] = [nav topViewController] == P;
     w.v[n++] = [nav topViewController] == A;
     for (int i = 0; i < KNOBS; i++)
-        w.v[n++] = knobs[i].get();
+        w.v[n++] = knobs[i].set != set_style ? knobs[i].get() : 0;
+    // The style is among the first ones. If the bar shines through, 1 looks like 2.
+    if (SHINES(nav->bar) && w.v[4] == 1)
+        w.v[4] = 2;
     return w;
 }
 static BOOL loud;
 static void go_away(void) {
     // Tabs don't count the calls, and don't care what this page knows already
     UIViewController *page = [nav topViewController];
-    page->state = 3, page->appears = NO;
+    page->state = 3, page->appears = NO;   // It's one beginning and one end, as well as in the next one
     by_itself = YES;
     if (page->will)
         page->will(NO);
@@ -1264,6 +1289,7 @@ static void one_app(const char *steps, const int *use, const Habit *use_habits, 
     settle();
     P->will = live_P, C->will = live_C;
     C->hidesTabs = alone_below;
+    C->final = !use_habits[0].kind && apps % 2;   // the ones in Settings do nothing to the bars
     UIViewController *D = [UIViewController new];
     D->name = "D", D->tools = @"d", D->will = live_D;
     CGPoint top = {0, 0};
@@ -1300,13 +1326,13 @@ static void one_app(const char *steps, const int *use, const Habit *use_habits, 
         nav->refuses = NO;
         settle();
         everything_ends();
-        CHECK(!S.phase && !S.told && !L.count && !timers && !rotation && !ignored);
+        CHECK(!S.phase && !S.told && !L.count && !timers && !rotation && !ignored && !A->begun && !P->begun && !C->begun && !D->begun);
         seen[n++] = view_of();
     }
     [D release];
     objc_autoreleasePoolPop(pool);
 }
-static int apps, wrong;
+static int wrong;
 // The app has opened a page or gone back by itself while the finger was there
 static BOOL step_of(const char *steps, unsigned k, const Habit *p) {
     for (; k; k--)
@@ -1352,10 +1378,12 @@ static void compare(const char *steps, const int *use, const Habit *use_habits) 
     for (unsigned k = 0; k <= strlen(steps); k++)
         for (unsigned i = 0; i < sizeof with->v / sizeof *with->v; i++)
             // In UIKit itself, a list at its end can slip if a bar begins to shine through while a page comes. With a finger, it needn't. But it
-            // can if this page changes the bars when somebody opens another tab, or if the one before did that without telling UIKit. And if it
-            // was there while the bar with the time was hidden, and has something at its bottom later, it was too high for its end.
+            // can if this page changes the bars when somebody opens another tab, or if the one before did that without telling UIKit. The same
+            // goes for a toolbar that UIKit took away for this page, if the app then opens another one. And if a list was there while the bar
+            // with the time was hidden, and has something at its bottom later, it was too high for its end.
             if (with[k].v[i] != without[k].v[i] && (i != 12 || !((tab && c->kind >= CLEANS) || (alone && step_of(steps, k, p)) ||
                                                                 ((set == set_no_time || knobs[use_habits[2].knob].set == set_no_time) && strchr(steps, 'd')) ||
+                                                                (alone_below && other_set == set_no_tools && strchr(steps, 'd')) ||
                                                                 (with[k].v[i] > without[k].v[i] && with[k].v[i] < 1000 + with[k].v[15] - with[k].v[11]) ||
                                                                 with[k].v[i] == 1000 + with[k].v[15] - with[k].v[11]))) {
                 failed++;
@@ -1374,6 +1402,20 @@ static void every_kind(int more) {
     static const char *const steps[] = {"e", "eb", "eeb", "es", "s", "sob", "sos", "eedxb", "dxb", "dxs", "er", "r", "i", "iob", "tb", "ts", "eteb", "fb", "fs"};
     enum { STEPS = sizeof steps / sizeof *steps };
     int use[KNOBS] = {0};
+    // Rare ones that have been wrong before: the knobs' numbers are their places in the list above
+    static const struct { const char *steps; BOOL below; int tools, style, shines; Habit h[3]; } rare[] = {
+        {"er", YES, 0, 0, 0, {{NOTES, 3, 1}, {CLEANS, 3, 0}}},     // this page notes that the toolbar is there, although it's one without
+        {"er", NO, 1, 0, 1, {{CLEANS, 5, 1}, {CLEANS, 5, 2}}},     // several pages go, and UIKit changes the style by itself
+        {"s", NO, 1, 1, 0, {{CLEANS, 6, 1}, {LATE, 5, 2}}},        // the page before does the same a moment later, and means it
+        {"s", NO, 1, 0, 1, {{CLEANS, 5, 2}, {LATE, 6, 0}}},        // it isn't to shine through anymore, and UIKit makes style 1 out of 2
+    };
+    for (unsigned i = 0; i < sizeof rare / sizeof *rare; i++) {
+        memset(use, 0, sizeof use);
+        use[3] = rare[i].tools, use[5] = rare[i].style, use[6] = rare[i].shines;
+        alone_below = rare[i].below;
+        compare(rare[i].steps, use, rare[i].h);
+    }
+    alone_below = NO;
     // One thing, and what both pages can do to it
     for (int knob = 0; knob < KNOBS; knob++)
         for (int usual = 0; usual < 2; usual++)
@@ -1402,6 +1444,35 @@ static void every_kind(int more) {
         compare(steps[roll(STEPS)], use, h);
     }
 }
+// Every pair of things that this page and the one before can do, in everything somebody can do with them. "./test_pages all" takes some
+// minutes, "./test_pages all 0 4" is the first quarter.
+static void every_pair(int part, int of) {
+    static const char *const steps[] = {"e", "eb", "es", "s", "sob", "dxb", "dxs", "tb", "er", "fb"};
+    static Habit all[KINDS * KNOBS * 3];
+    int count = 1, n = 0, use[KNOBS] = {0};   // the first one does nothing
+    for (int kind = 1; kind < KINDS; kind++)
+        for (int knob = 0; knob < (kind == FADES ? 1 : KNOBS); knob++)
+            for (int value = 0; value < (kind == FADES ? 2 : knobs[knob].values); value++) {
+                Habit one = {kind, knob, value};
+                all[count++] = one;
+            }
+    for (int c = 0; c < count; c++)
+        for (int p = 0; p < count; p++)
+            for (int usual = 0; usual < 4; usual++)
+                for (int below = 0; below < 2; below++)
+                    for (unsigned k = 0; k < sizeof steps / sizeof *steps; k++) {
+                        if (n++ % of != part)
+                            continue;
+                        int knob = roll(KNOBS);
+                        Habit h[3] = {all[c], all[p], {roll(KINDS), knob, roll(knobs[knob].values)}};
+                        memset(use, 0, sizeof use);
+                        use[3] = 1;   // usually there's no toolbar
+                        use[all[c].knob] = usual & 1;
+                        use[all[p].knob] = usual >> 1;
+                        alone_below = below;
+                        compare(steps[k], use, h);
+                    }
+}
 
 #define PLACE(view, a, b, c, d) do { CGRect r = [view frame]; CHECK(r.origin.x == (a) && r.origin.y == (b) && r.size.width == (c) && r.size.height == (d)); } while (0)
 #define BEHIND whole_pixels(-.3f * (375 - S.x))
@@ -1409,7 +1480,8 @@ static void every_kind(int more) {
 int main(int count, char **words) {
     void *whole = objc_autoreleasePoolPush();
     target = [[SkeuseSwipeBack alloc] init];
-    ordinary_should_pop = class_getMethodImplementation(objc_getClass("UINavigationController"), @selector(navigationBar:shouldPopItem:));
+    ordinary = (const void *)class_getMethodImplementation(objc_getClass("UINavigationController"), @selector(navigationBar:shouldPopItem:));
+    ordinary_should_pop = ordinary_answer();
     replace_all();
     other = [UINavigationController new];
     other->pages = [NSMutableArray new];
@@ -1811,6 +1883,8 @@ int main(int count, char **words) {
     if (count > 2)
         seed = atoi(words[2]);
     every_kind(loud ? atoi(words[1]) : 1);
+    if (loud && !strcmp(words[1], "all"))
+        every_pair(count > 3 ? atoi(words[2]) : 0, count > 3 ? atoi(words[3]) : 1);
     printf("%d apps with pages of every kind\n", apps);
 
     // The page before is only loaded by the swipe, and chooses how the bar looks. That stays, but not above the look of this page.
@@ -2036,6 +2110,76 @@ int main(int count, char **words) {
     rest();
     clean();
 
+    // A page that goes isn't arranged for the bars of the next one. An app may keep it, and in the end it would still look like that.
+    for (int itself = 0; itself < 2; itself++) {
+        app("The page that goes isn't arranged again", "UINavigationController");
+        CGPoint middle = {0, 200};
+        [P->view setContentOffset:middle];
+        remember();
+        C->will = hide_when_gone;
+        drag(200);
+        [window layoutIfNeeded];
+        CHECK(![nav isNavigationBarHidden]);
+        watched = C->view, marked = 0;
+        if (itself) {
+            D = [UIViewController new];
+            D->name = "D";
+            [nav push:D];
+            settle();
+            [nav->view layoutIfNeeded];
+            placeP = [[D view] contentOffset].y;   // of the page in front
+        }
+        up(NO);
+        rest();
+        CHECK(!S.phase && [nav topViewController] == (itself ? D : P) && [nav isNavigationBarHidden] && !marked);
+        watched = nil;
+        end_app();
+    }
+
+    // A page for which it's the end when it hears that it goes. It only hears that when it's sure.
+    app("Lets go of a page in Settings", "UINavigationController");
+    C->final = YES;
+    for (int i = 0; i < 2; i++) {
+        drag(100);
+        CHECK(S.phase == FINGER);
+        up(YES);
+        rest();
+        CALLS("P+ P- P-- ");
+        CHECK([nav topViewController] == C);
+        calls[0] = 0;
+    }
+    clean();
+    app("A page in Settings goes", "UINavigationController");
+    C->final = YES;
+    drag(200);
+    answered[0] = 0;
+    up(NO);
+    rest();
+    CALLS("P+ C- C-- P++ N! ");
+    ANSWERS("C- 10 2 PP 2C\nC-- 10 2 PP 2C\nP++ 00 2+ PP 2C\n");
+    CHECK([nav topViewController] == P && ![C->view window]);
+    clean();
+    for (int away = 0; away < 2; away++) {
+        app(away ? "Another tab over a page in Settings" : "The app opens a page over one in Settings", "UINavigationController");
+        C->final = YES;
+        drag(200);
+        D = [UIViewController new];
+        D->name = "D";
+        if (away) {
+            [nav->view removeFromSuperview];
+            go_away();
+            [target tick:nil];
+            [window addSubview:nav->view];
+            come_back();
+        } else
+            [nav push:D];
+        up(NO);
+        rest();
+        CALLS(away ? "P+ P- P-- " : "P+ P- P-- C- D+ C-- D++ ");
+        CHECK(!S.phase && [nav topViewController] == (away ? C : D) && !C->begun && !P->begun && !D->begun && !C->level && !P->level);
+        end_app();
+    }
+
     // When it hears that it goes, or that it comes again, the app may change the list itself, and then it knows best
     for (int kind = 0; kind < 4; kind++) {
         app("The app changes the list while the finger is there", "UINavigationController");
@@ -2255,6 +2399,17 @@ int main(int count, char **words) {
     drag(300);
     CHECK(!S.phase && !calls[0]);
     objc_autoreleasePoolPop(pool);
+    // The same in a category, so it's in every navigation controller of the app
+    Method answer = class_getInstanceMethod(objc_getClass("UINavigationController"), @selector(navigationBar:shouldPopItem:));
+    IMP uikits = method_setImplementation(answer, (IMP)asks_first);
+    ordinary_should_pop = ordinary_answer();
+    app("Asks first, in a category", "UINavigationController");
+    drag(300);
+    CHECK(!S.phase && !calls[0] && !ordinary_should_pop);
+    clean();
+    method_setImplementation(answer, uikits);
+    ordinary_should_pop = ordinary_answer();
+    CHECK(ordinary_should_pop == uikits);
     app("An own button next to the back button", "UINavigationController");
     [C->item->left addObject:C];
     C->item->supplements = YES;

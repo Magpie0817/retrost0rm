@@ -42,6 +42,7 @@ extern void *memset(void *, int, unsigned long);
 extern int open(const char *, int, ...), close(int);
 extern long read(int, void *, unsigned long);
 extern const char *_dyld_get_image_name(unsigned);
+extern const void *_dyld_get_image_header(unsigned);
 typedef struct { const char *file; const void *start; const char *name; const void *address; } Origin;
 extern int dladdr(const void *, Origin *);
 extern unsigned notify_register_check(const char *, int *), notify_check(int, int *);
@@ -226,6 +227,8 @@ __attribute__((objc_root_class)) @interface NSObject {
 - (id)toolbarItems;
 - (void)beginAppearanceTransition:(BOOL)appears animated:(BOOL)animated;
 - (void)endAppearanceTransition;
+- (BOOL)isTransitioning;   // this and the next one are only in Music's
+- (void)endTransition;
 @end
 @interface UISearchDisplayController : NSObject
 - (BOOL)hidNavigationBar;
@@ -397,8 +400,9 @@ static struct {
     double ends;
     void *turns;
     BOOL handing, handedCurrent, handedPrevious, ignoring;
-    BOOL loads, comes, gone;   // the page before wasn't loaded yet; it knows that it comes; UIKit itself has begun to take this page away
+    BOOL loads, comes, gone;   // the page before wasn't loaded yet; it knows that it comes; UIKit takes this page away now
     BOOL waits;   // this page doesn't want the toolbar, so UIKit brings it back together with the page before
+    BOOL final;   // to this page, it's the end when it hears that it goes, so that's only said when it's sure
     Part parts[34];
     int count;
 } S;
@@ -1032,6 +1036,13 @@ static BOOL comes(id page, SEL cmd) {
     return (S.told == COMES_AGAIN && page == S.current) || original_comes(page, cmd);
 }
 
+// The pages in Music count when they begin and end to come or go, and what waits until that's even, like Cover Flow, waits forever if one has
+// heard of two beginnings and one end. So when it isn't on its way anymore, it gets the rest.
+static void even_out(UIViewController *page) {
+    if (is(page, "IUiPodViewController") && [page _appearState] % 2 == 0)
+        while ([page isTransitioning])
+            [page endTransition];
+}
 // Takes away everything that was added. The pages and the controllers are already as they should be.
 static void clear(void) {
     [S.timer invalidate];
@@ -1059,12 +1070,15 @@ static void clear(void) {
     id all[] = {S.front, S.shield, S.box, S.dim, S.shadow, S.tabs, S.toolsNow, S.toolsThen, S.tools, S.under, S.page, S.stage,
                 S.bar, S.scroll, S.keys, S.timer, S.focus, S.buttons, S.window, S.previous, S.current, S.nav};
     const Bars noted[] = {S.before, S.left, S.then, S.held};
+    UIViewController *current = S.current, *previous = S.previous;
     memset(&S, 0, sizeof S);
     for (unsigned i = 0; i < sizeof all / sizeof *all; i++)
         [all[i] autorelease];
     for (unsigned i = 0; i < sizeof noted / sizeof *noted; i++)
         for (int k = 0; k < THINGS; k++)
             [noted[i].dress.things[k] autorelease];
+    even_out(current);
+    even_out(previous);
 }
 
 // ---- The bars belong to the page in front
@@ -1145,7 +1159,7 @@ static void change_dress(const Dress *from, const Dress *to) {
     if (!from->toolsShine && to->toolsShine)
         [tools setTranslucent:YES];
 }
-// Only changes what's different, and then this page may have to arrange its things in another way
+// Only changes what's different, and then this page may have to arrange its things in another way, unless it goes
 static void change_bars(const Bars *to) {
     const Bars from = bars();
     UIApplication *app = [objc_getClass("UIApplication") sharedApplication];
@@ -1173,7 +1187,7 @@ static void change_bars(const Bars *to) {
     if (!from.noStatus && to->noStatus)
         [app setStatusBarHidden:YES withAnimation:0];
     if ((has_bar(&from) != has_bar(to) || shines(&from.dress) != shines(&to->dress) || from.noTools != to->noTools ||
-         tools_shine(&from.dress) != tools_shine(&to->dress) || from.noStatus != to->noStatus) && [S.current isViewLoaded])
+         tools_shine(&from.dress) != tools_shine(&to->dress) || from.noStatus != to->noStatus) && !S.gone && [S.current isViewLoaded])
         [[S.current view] setNeedsLayout];
 }
 // How the bars were at another time, but with everything that somebody has changed since they're held back
@@ -1181,6 +1195,15 @@ static BOOL changed;
 static Bars since(const Bars *then) {
     Bars now = bars(), to = *then;
     changed = NO;
+    // If a title bar shines through, style 1 looks like 2, and UIKit makes 2 out of it when it takes away several pages in one step.
+    if (S.gone && S.held.dress.shines && now.dress.shines && S.held.dress.style == 1 && now.dress.style == 2)
+        now.dress.style = 1;
+    // And when it isn't to shine through anymore, UIKit makes style 1 out of 2. Here, that was the style of this page.
+    if (S.held.dress.shines && !now.dress.shines && S.held.dress.style == 2 && now.dress.style == 1) {
+        now.dress.style = 2;
+        if (to.dress.style == 2)
+            to.dress.style = 1;
+    }
 #define SINCE(what) if (now.what != S.held.what) to.what = now.what, changed = YES
     SINCE(hidden);
     SINCE(off);
@@ -1291,7 +1314,8 @@ static void end_previous(void) {
 static void cancel(void) {
     BOOL here = [S.stage window] == S.window;
     S.phase = CLOSING;
-    S.left.noTools |= S.waits && S.before.noTools;   // UIKit takes it away again when this page comes
+    if (!here)
+        S.left.noTools |= S.waits && S.before.noTools;   // UIKit only brings it back if it's this page's turn to go
     place(0);
     put_previous_away();
     // If something was late, it's undone before the lists are noted, because they move along with the bars
@@ -1302,8 +1326,10 @@ static void cancel(void) {
     previous_goes(&S.then, &S.left, STAYS_AWAY);
     if (here) {
         S.told = COMES_AGAIN;
-        [S.current beginAppearanceTransition:YES animated:YES];
-        [S.current endAppearanceTransition];
+        if (!S.final) {
+            [S.current beginAppearanceTransition:YES animated:YES];
+            [S.current endAppearanceTransition];
+        }
         S.told = NOTHING;
         note_buttons();
         if (S.loads) {
@@ -1314,7 +1340,7 @@ static void cancel(void) {
             keep(&S.before, before);
         }
         bars_as_before();
-    } else if ([S.current _appearState] == 3) {
+    } else if (!S.final && [S.current _appearState] == 3) {
         // Another tab was opened, for example. This page hears that it comes when it really does, and then the bars are as it left them.
         [S.current endAppearanceTransition];
     }
@@ -1335,6 +1361,7 @@ static void finish(void) {
     Bars then = S.then;
     if (S.waits)
         then.noTools = [S.nav isToolbarHidden];
+    S.gone = YES;
     change_bars(&then);
     // Both already know that they come and go, so the calls to say so are left out in begin() below. UIKit's calls at
     // the end then come from UIKit itself, in its order.
@@ -1346,6 +1373,7 @@ static void finish(void) {
     id pages = [S.nav viewControllers];
     for (unsigned i = 0; i < [pages count]; i++)
         if ([pages objectAtIndex:i] == S.current) {
+            S.gone = NO;
             bars_as_before();
             add_insets(1);
             put_lists_back();
@@ -1356,7 +1384,7 @@ static void finish(void) {
     if ([S.current isViewLoaded] && ![[S.current view] superview])
         [[S.current view] setFrame:S.viewFrame];
     put_lists_back();
-    if (!S.handedCurrent)
+    if (!S.handedCurrent && !S.final)
         [S.current endAppearanceTransition];
     if (!S.handedPrevious)
         end_previous();
@@ -1403,7 +1431,7 @@ static void give_up(void) {
     if (top == S.current)
         place(0);
     put_previous_away();
-    if ([S.current _appearState] == 3)
+    if (!S.final && [S.current _appearState] == 3)
         [S.current endAppearanceTransition];
     if (S.comes)
         end_previous();
@@ -1459,7 +1487,10 @@ static void start(UINavigationController *nav) {
         S.loads = YES;
         [S.previous view];
     }
-    [S.current beginAppearanceTransition:NO animated:YES];
+    // Two pages in Settings: the one of a Wi-Fi network throws away an address that isn't complete yet, and the one for updates stops looking
+    S.final = is(S.current, "APSettingsController") || is(S.current, "SoftwareUpdatePrefController");
+    if (!S.final)
+        [S.current beginAppearanceTransition:NO animated:YES];
     S.told = NOTHING;
     keep(&S.left, bars());
     if (still_there()) {
@@ -1637,7 +1668,7 @@ static void load(UINavigationController *nav, SEL cmd) {
 }
 static void (*original_begin)(id, SEL, BOOL, BOOL);
 static void begin(id controller, SEL cmd, BOOL appears, BOOL animated) {
-    if (S.handing && controller == S.current && !appears)
+    if (S.handing && controller == S.current && !appears && !S.final)
         S.handedCurrent = YES;
     else if (S.handing && controller == S.previous && appears) {
         S.handedPrevious = YES;
@@ -1682,6 +1713,12 @@ static void replace_all(void) {
     if (dladdr((const void *)original_top, &top_page))
         uikit = top_page.start;
 }
+// UIKit's answer to whether a page may go. If an app has its own in a category, it asks something there, and only the button does that.
+static IMP ordinary_answer(void) {
+    IMP answer = class_getMethodImplementation(objc_getClass("UINavigationController"), @selector(navigationBar:shouldPopItem:));
+    Origin from;
+    return dladdr((const void *)answer, &from) && from.start == _dyld_get_image_header(0) ? 0 : answer;
+}
 __attribute__((constructor)) static void setup(void) {
     if (!wanted())
         return;
@@ -1695,7 +1732,7 @@ __attribute__((constructor)) static void setup(void) {
     Class wrapper = objc_getClass("UIViewControllerWrapperView");
     if (!wrapper || !class_getClassMethod(wrapper, @selector(wrapperViewForView:frame:)))
         return;
-    ordinary_should_pop = class_getMethodImplementation(objc_getClass("UINavigationController"), @selector(navigationBar:shouldPopItem:));
+    ordinary_should_pop = ordinary_answer();
     target = [[SkeuseSwipeBack alloc] init];
     id center = [objc_getClass("NSNotificationCenter") defaultCenter];
     [center addObserver:target selector:@selector(stop:) name:@"UIApplicationWillResignActiveNotification" object:nil];

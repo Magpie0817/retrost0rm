@@ -147,6 +147,7 @@ __attribute__((objc_root_class)) @interface NSObject {
 - (void)insertSubview:(UIView *)view belowSubview:(UIView *)other;
 - (void)insertSubview:(UIView *)view aboveSubview:(UIView *)other;
 - (void)removeFromSuperview;
+- (void)setNeedsLayout;
 - (void)layoutIfNeeded;
 - (void)addGestureRecognizer:(id)recognizer;
 - (CGPoint)convertPoint:(CGPoint)point toView:(UIView *)view;
@@ -173,7 +174,14 @@ __attribute__((objc_root_class)) @interface NSObject {
 @interface UINavigationBar : UIView
 - (UINavigationItem *)topItem;
 - (id)items;
+- (int)barStyle;
 - (BOOL)isTranslucent;
+- (id)tintColor;
+- (id)backgroundImageForBarMetrics:(int)metrics;
+- (void)setBarStyle:(int)style;
+- (void)setTranslucent:(BOOL)translucent;
+- (void)setTintColor:(id)color;
+- (void)setBackgroundImage:(id)image forBarMetrics:(int)metrics;
 - (UIView *)_backgroundView;
 - (UIView *)currentBackButton;
 - (void)disableAnimation;
@@ -196,10 +204,14 @@ __attribute__((objc_root_class)) @interface NSObject {
 - (id)presentedViewController;
 - (id)tabBarController;
 - (id)contentScrollView;
+- (id)searchDisplayController;
 - (BOOL)hidesBottomBarWhenPushed;
 - (id)toolbarItems;
 - (void)beginAppearanceTransition:(BOOL)appears animated:(BOOL)animated;
 - (void)endAppearanceTransition;
+@end
+@interface UISearchDisplayController : NSObject
+- (BOOL)hidNavigationBar;
 @end
 @interface UITabBarController : UIViewController
 - (UIView *)tabBar;
@@ -213,8 +225,10 @@ __attribute__((objc_root_class)) @interface NSObject {
 - (UINavigationBar *)navigationBar;
 - (UIView *)navigationTransitionView;
 - (BOOL)isNavigationBarHidden;
+- (void)setNavigationBarHidden:(BOOL)hidden animated:(BOOL)animated;
 - (UIToolbar *)_existingToolbar;
 - (BOOL)isToolbarHidden;
+- (void)setToolbarHidden:(BOOL)hidden animated:(BOOL)animated;
 - (BOOL)needsDeferredTransition;
 - (BOOL)_isTransitioning;
 - (BOOL)_shouldPopFromLandscapeToPortraitOrientation;
@@ -286,6 +300,7 @@ static const struct { const char *class, *method, *types; } needed[] = {
     {"UIToolbar", "items", "@8@0:4"},
     {"UIToolbar", "setItems:animated:", "v16@0:4@8c12"},
     {"UIToolbar", "isTranslucent", "c8@0:4"},
+    {"UISearchDisplayController", "hidNavigationBar", "c8@0:4"},
     {"UITabBarController", "_isBarHidden", "c8@0:4"},
     {"UITabBarController", "_selectedViewControllerInTabBar", "@8@0:4"},
     {"UINavigationBar", "_backgroundView", "@8@0:4"},
@@ -335,6 +350,7 @@ static SkeuseSwipeBack *target;
 
 // The swipe that's going on. There's only one at a time.
 typedef struct { UIView *view; float y, from, to, first, last; } Part;
+typedef struct { BOOL hidden, off, shines, noTools; int style; float alpha; id color, pictures[2]; } Bars;
 static struct {
     int phase, told;
     UINavigationController *nav;
@@ -345,7 +361,8 @@ static struct {
     UIToolbar *tools;
     UIView *toolsNow, *toolsThen;
     BOOL barLeaves, toolsStay;
-    float barAlpha, toolsAlpha;
+    Bars before, then;
+    float toolsAlpha;
     CGRect pageFrame, underFrame, tabsFrame, barFrame, toolsNowFrame, toolsThenFrame;
     float width, x;
     UIEdgeInsets insets;
@@ -926,6 +943,11 @@ static void put_lists_back(void) {
     }
 }
 
+static void forget_lists(void) {
+    while (L.count)
+        [L.lists[--L.count].list release];
+}
+
 // ---- What an app may ask when a page comes or goes
 // The navigation controller doesn't know about the swipe, so it would answer that nothing happens. But Mail scrolls a list to
 // the top if it doesn't come back from another page, and many apps save something only if their page is left for good. So
@@ -977,8 +999,6 @@ static void clear(void) {
     stay(S.under);
     stay(S.keys);
     [S.front removeFromSuperview];
-    if (S.bar && S.front)
-        [S.bar setAlpha:S.barAlpha];
     if (S.tools)
         [S.tools setAlpha:S.toolsAlpha];
     [S.toolsNow removeFromSuperview];
@@ -994,10 +1014,64 @@ static void clear(void) {
     if (S.ignoring)
         [[objc_getClass("UIApplication") sharedApplication] endIgnoringInteractionEvents];
     id all[] = {S.front, S.shield, S.box, S.dim, S.shadow, S.tabs, S.toolsNow, S.toolsThen, S.tools, S.under, S.page, S.stage,
+                S.before.color, S.before.pictures[0], S.before.pictures[1], S.then.color, S.then.pictures[0], S.then.pictures[1],
                 S.bar, S.scroll, S.keys, S.timer, S.focus, S.window, S.previous, S.current, S.nav};
     memset(&S, 0, sizeof S);
     for (unsigned i = 0; i < sizeof all / sizeof *all; i++)
         [all[i] autorelease];
+}
+// Some pages change the bars when they come, and only change them back when they open another page. So whatever the page before does
+// to them is taken back at once, and done again when it's really there. Until then, everybody finds the bars of this page.
+#define FAINT .001f
+static Bars bars(void) {
+    Bars b = {[S.nav isNavigationBarHidden], [S.bar isHidden], [S.bar isTranslucent], [S.nav isToolbarHidden], [S.bar barStyle],
+              [S.bar alpha], [S.bar tintColor], {[S.bar backgroundImageForBarMetrics:0], [S.bar backgroundImageForBarMetrics:1]}};
+    return b;
+}
+static void note_bars(Bars *b) {
+    *b = bars();
+    [b->color retain];
+    [b->pictures[0] retain];
+    [b->pictures[1] retain];
+}
+// There are three ways to do without a title bar
+static BOOL has_bar(const Bars *b) {
+    return !b->hidden && !b->off && b->alpha > 0;
+}
+// Only changes what's different in these two, and then the page in front may have to arrange its things in another way
+static void change_bars(const Bars *from, const Bars *to, UIViewController *page) {
+    if (from->style != to->style)
+        [S.bar setBarStyle:to->style];
+    if (from->color != to->color)
+        [S.bar setTintColor:to->color];
+    // One style shines through by itself, but not with a color, so this may be right by now
+    if (from->shines != to->shines && [S.bar isTranslucent] != to->shines)
+        [S.bar setTranslucent:to->shines];
+    for (int i = 0; i < 2; i++)
+        if (from->pictures[i] != to->pictures[i])
+            [S.bar setBackgroundImage:to->pictures[i] forBarMetrics:i];
+    if (from->hidden != to->hidden)
+        [S.nav setNavigationBarHidden:to->hidden animated:NO];
+    if (from->off != to->off)
+        [S.bar setHidden:to->off];
+    if (from->alpha != to->alpha || S.front)
+        [S.bar setAlpha:to->alpha];
+    // If this page doesn't want the toolbar, UIKit brings it back together with the page before. If it was there already, there would be
+    // nothing left to do for UIKit, and it would never take back its note that the toolbar isn't wanted.
+    if (from->noTools != to->noTools && !toolbar_waits())
+        [S.nav setToolbarHidden:to->noTools animated:NO];
+    if (has_bar(from) != has_bar(to) || from->shines != to->shines || from->noTools != to->noTools)
+        [[page view] setNeedsLayout];
+}
+// With other bars, the page and its list get another place, and UIKit only looks after that in the next layout
+static void bars_as_before(void) {
+    Bars now = bars();
+    change_bars(&now, &S.before, S.current);
+    if (S.front)
+        [[S.bar layer] removeAllAnimations];
+    [[S.tools layer] removeAllAnimations];
+    [[S.nav view] setNeedsLayout];
+    [[S.nav view] layoutIfNeeded];
 }
 static void put_previous_away(void) {
     add_insets(-1);
@@ -1009,19 +1083,23 @@ static void cancel(void) {
     S.phase = CLOSING;
     place(0);
     put_previous_away();
+    // If something was late, it's undone before the lists are noted, because they move along with the bars
+    bars_as_before();
     note_lists(S.page, 6);
     S.told = STAYS_AWAY;
     [S.previous beginAppearanceTransition:NO animated:YES];
     [S.previous endAppearanceTransition];
-    S.told = COMES_AGAIN;
-    [S.current beginAppearanceTransition:YES animated:YES];
-    [S.current endAppearanceTransition];
     S.told = NOTHING;
-    if (S.front)
-        [[S.bar layer] removeAllAnimations];
-    [[S.tools layer] removeAllAnimations];
-    if ([S.nav isNavigationBarHidden] && [S.page superview] == S.stage)
-        [S.page setFrame:[S.nav _frameForViewController:S.current]];
+    if ([S.stage window] == S.window) {
+        S.told = COMES_AGAIN;
+        [S.current beginAppearanceTransition:YES animated:YES];
+        [S.current endAppearanceTransition];
+        S.told = NOTHING;
+    } else if ([S.current _appearState] == 3) {
+        // Another tab was opened, for example. This page hears that it comes when it really does.
+        [S.current endAppearanceTransition];
+    }
+    bars_as_before();
     put_lists_back();
     // An app may put the keyboard away as soon as a page is about to leave, but this one stays
     if (S.focus && [S.window firstResponder] != S.focus)
@@ -1033,6 +1111,8 @@ static void finish(void) {
     place(S.width);
     add_insets(-1);
     S.insets.top = S.insets.bottom = 0;
+    note_lists(S.page, 6);
+    change_bars(&S.before, &S.then, S.previous);
     // Both already know that they come and go, so the calls to say so are left out in begin() below. UIKit's calls at
     // the end then come from UIKit itself, in its order.
     S.handing = YES;
@@ -1045,6 +1125,7 @@ static void finish(void) {
             cancel();
             return;
         }
+    forget_lists();
     if (!S.handedCurrent)
         [S.current endAppearanceTransition];
     if (!S.handedPrevious)
@@ -1069,6 +1150,10 @@ static void give_up(void) {
     if (top != S.previous)
         [S.previous beginAppearanceTransition:NO animated:NO];
     [S.previous endAppearanceTransition];
+    if (S.box && top == S.previous)
+        change_bars(&S.before, &S.then, S.previous);
+    else if (S.front && [S.bar alpha] == FAINT)
+        [S.bar setAlpha:S.before.alpha];
     S.x = 0;
     clear();
 }
@@ -1090,7 +1175,7 @@ static void start(UINavigationController *nav) {
     S.bar = [[nav navigationBar] retain];
     S.barFrame = [S.bar frame];
     S.barFrame.size.height += BAR_SHADOW;
-    S.barAlpha = [S.bar alpha];
+    note_bars(&S.before);
     [S.window beginDisablingInterfaceAutorotation];
     // No other finger may press anything now, so there's a clear sheet above the page and the bar. Switching them off would do
     // that, too, but iOS 6 then takes the keyboard away from the page, and with it a text field like the one in Messages.
@@ -1100,7 +1185,7 @@ static void start(UINavigationController *nav) {
     static Look now, then;
     [[S.previous navigationItem] _setBackButtonPressed:NO];
     look_at(S.bar, &now);
-    UIToolbar *tools = [nav isToolbarHidden] ? nil : [nav _existingToolbar];
+    UIToolbar *tools = S.before.noTools ? nil : [nav _existingToolbar];
     id toolsNow = tools ? picture_of(tools, BAR_SHADOW, 0) : nil;
     CGRect toolsPlace = [tools frame];
 
@@ -1111,18 +1196,24 @@ static void start(UINavigationController *nav) {
     [S.current beginAppearanceTransition:NO animated:YES];
     [S.previous beginAppearanceTransition:YES animated:YES];
     S.told = NOTHING;
+    note_bars(&S.then);
     if (!still_there()) {
         put_lists_back();
         give_up();
         return;
     }
-    // Bars that have just come are above the clear sheet
-    [[nav view] addSubview:S.shield];
-    // If the bar went away just now, this page would move up with it
-    [[S.page layer] removeAllAnimations];
-    [S.page setFrame:S.pageFrame];
 
+    // A search that goes on in the page before takes the title bar away, too, but only when the page is really back
+    BOOL noBar = !has_bar(&S.then);
     S.underFrame = [nav _frameForViewController:S.previous];
+    if ([[S.previous searchDisplayController] hidNavigationBar]) {
+        float height = [S.bar frame].size.height;
+        if (S.underFrame.origin.y >= height) {
+            S.underFrame.origin.y -= height;
+            S.underFrame.size.height += height;
+        }
+        noBar = YES;
+    }
     add_tabs();
     add_tools(toolsNow, toolsPlace);
     S.under = [[objc_getClass("UIViewControllerWrapperView") wrapperViewForView:[S.previous view] frame:S.underFrame] retain];
@@ -1149,17 +1240,24 @@ static void start(UINavigationController *nav) {
     [S.stage insertSubview:S.box belowSubview:S.page];
 
     if (now.complete) {
-        if ([nav isNavigationBarHidden])
+        if (noBar)
             build_bar(&now, 0);
         else if (can_look_back() && look_back(&then))
             build_bar(&now, &then);
     }
+    // It arranges its things while its own bars are there
+    [S.under layoutIfNeeded];
+    change_bars(&S.then, &S.before, S.current);
+    // Bars that have just come are above the clear sheet
+    [[nav view] addSubview:S.shield];
     if (S.front) {
-        // If the page before has no bar, UIKit has already taken the real one away
         [[nav view] insertSubview:S.front belowSubview:S.shield];
         // Nobody can see this. With 0, UIKit would count the bar as hidden and make the page taller, and a list would slip.
-        [S.bar setAlpha:.001f];
+        [S.bar setAlpha:FAINT];
     }
+    // This page moves when its bars go, and they shouldn't be seen going, either
+    [[S.page layer] removeAllAnimations];
+    [[S.bar layer] removeAllAnimations];
     UIPeripheralHost *host = [objc_getClass("UIPeripheralHost") sharedInstance];
     if ([host isOnScreen] && [[[host view] layer] respondsToSelector:@selector(setSublayerTransform:)])
         S.keys = [[host view] retain];
@@ -1194,8 +1292,14 @@ static void let_go(BOOL goes, float speed) {
 @implementation SkeuseSwipeBack
 - (void)pan:(SkeuseEdgePan *)pan {
     int state = [pan state];
-    if (state == BEGAN)
+    if (state == BEGAN) {
         start([[pan view] nextResponder]);
+        // The app can let time pass while its pages hear about it, and then the finger may be gone by now
+        if (S.phase == FINGER && [pan state] != BEGAN && [pan state] != CHANGED) {
+            give_up();
+            return;
+        }
+    }
     if (S.phase != FINGER || [S.nav view] != [pan view])
         return;
     if (!still_there()) {

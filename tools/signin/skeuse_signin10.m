@@ -156,8 +156,8 @@ static NSDictionary *texts_for(NSArray *fields, NSString *title, NSString *text)
 - (void)pagesFrom:(NSURLRequest *)first signer:(AKAppleIDServerResourceLoadDelegate *)signer
              done:(void (^)(NSHTTPURLResponse *, NSDictionary *, NSError *))done {
     NSMutableURLRequest *request = [first mutableCopy];
-    Node *document = nil, *page = nil;
-    NSURL *base = nil;
+    Node *document = nil, *page = nil, *box = nil, *boxDocument = nil;   // the box for a code that "Cancel" led away from
+    NSURL *base = nil, *boxBase = nil;
     NSString *notice = nil;
     BOOL leaving = NO;
     // Each round loads a page or asks something, and a second "Cancel" for a code without a choice in between is the end.
@@ -199,9 +199,14 @@ static NSDictionary *texts_for(NSArray *fields, NSString *title, NSString *text)
                     }
                     notice = @"Apple's server didn't accept that. Please try again.";
                 }
-                // A page that only has choices, like "No code?", isn't the place to go on. The one with the box for the code is.
-                if (![page first:@"pinView"] && !fields_of(page).count)
-                    page = [document first:@"page"] ?: page;
+                // A page that only has choices, like "No code?", isn't the place to go on. The one with the box for the code is,
+                // even if the choices came as a document of their own.
+                if (![page first:@"pinView"] && !fields_of(page).count) {
+                    if (box)
+                        page = box, document = boxDocument, base = boxBase;
+                    else
+                        page = [document first:@"page"] ?: page;
+                }
             }
         }
         Node *field = [page first:@"pinView"];
@@ -217,6 +222,7 @@ static NSDictionary *texts_for(NSArray *fields, NSString *title, NSString *text)
             NSString *code = string_in(ask(@{@"ask": @"code", @"title": title ?: @"", @"text": text, @"digits": @(digits > 0 && digits < 13 ? digits : 6)}), @"code");
             if (code) {
                 note(@"a code was entered");
+                box = nil;
                 request = request_for(field.attributes[@"url"], field.attributes[@"httpMethod"] ?: @"POST", base,
                                       answer_for(document, @{field.attributes[@"id"] ?: @"": code}));
                 if (!request)
@@ -228,6 +234,7 @@ static NSDictionary *texts_for(NSArray *fields, NSString *title, NSString *text)
             if (!links.count || leaving)
                 return done(nil, nil, cancelled());
             leaving = YES;
+            box = page, boxDocument = document, boxBase = base;
             if (links.count == 1 && [links[0][@"link"] hasPrefix:@"#"])
                 chosen = links[0];
         }

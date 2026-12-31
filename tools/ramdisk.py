@@ -166,10 +166,10 @@ def prepare_kit(cache, offline=False, log=None):
     _patch_kit(target)
     return target
 
-def check_parts(kit, offline=False):
+def check_parts(kit, offline=False, product="iPhone9,*"):
     """The kit fetches the parts of its helper system when it starts it for the first time. When installing, the phone is already
     erased by then, so this looks beforehand whether that will work."""
-    if any(kit.glob(f"saved/iPhone9,*/ramdisk_{RD_BUILD}/*.trustcache")):  # the last part
+    if any(kit.glob(f"saved/{product}/ramdisk_{RD_BUILD}/*.trustcache")):  # the last part
         return
     if offline:
         raise ValueError("part 2 of installing needs files that it downloads the first time.\n"

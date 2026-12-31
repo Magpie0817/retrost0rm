@@ -187,17 +187,24 @@ def _write_pongo(folder, turdusra1n):
         path.write_bytes(build_pongo(turdusra1n, guard))
     return lambda hung: files[hung >= GUARD_TRIES]
 
-# A program of its own, so that Finder goes on even if this one crashes or gets killed: its input ends with this one.
+# A program of its own, so that Finder goes on even if this one crashes or gets killed: its input ends with this one, and nothing
+# else ends it, not even "killall Python". macOS starts Finder's helpers whenever something asks for them, so it looks again and again.
 # All windows of the script share one lock. The last one that lets go of it wakes Finder up.
 FINDER_WAITS = """
-import fcntl, subprocess, sys
+import fcntl, select, signal, subprocess, sys
+for number in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+    signal.signal(number, signal.SIG_IGN)
 def tell(what):
     subprocess.run(["/usr/bin/killall", what, *sys.argv[2:]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 with open(sys.argv[1], "w") as lock:
     fcntl.flock(lock, fcntl.LOCK_SH)
     tell("-STOP")
-    print(flush=True)
-    sys.stdin.read()
+    try:
+        print(flush=True)
+    except OSError:
+        pass  # the script is gone already
+    while not select.select([sys.stdin], [], [], 2)[0]:
+        tell("-STOP")
     fcntl.flock(lock, fcntl.LOCK_UN)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -454,7 +461,8 @@ def _tee_log(cache, prefix, log):
 
 @finder_waits()
 def restore(cache, archive, log=None, offline=False, attempts=4, check=None):
-    """check gets the phone's ECID before anything is erased, it can stop the restore with an error."""
+    """Before each try, check gets what's known about the phone. It can stop the restore with an error, the first time before anything
+    is erased."""
     log = log or (lambda line: None)
     cache = Path(cache).resolve()
     turdus = prepare_turdus(cache, offline)
@@ -468,7 +476,7 @@ def restore(cache, archive, log=None, offline=False, attempts=4, check=None):
         for attempt in range(1, attempts + 1):
             info = wait_for_dfu(log)
             if check:
-                check(info["ecid"])
+                check(info)
             if not info["pwned"]:
                 log("Entering pwned DFU...")
                 try:

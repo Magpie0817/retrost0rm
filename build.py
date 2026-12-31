@@ -92,14 +92,22 @@ def check_drive(folder):
 @contextmanager
 def workplace(folder):
     """A folder for the files of one build. The mark beside it says that it's ours, and is locked as long as this build works."""
-    with tempfile.TemporaryDirectory(prefix=WORK, dir=folder) as name, (Path(name) / "new").open("w") as mark:
-        try:
-            fcntl.flock(mark, fcntl.LOCK_EX)
-            (Path(name) / "new").rename(Path(name) / MARK)
-        except OSError:
-            pass  # some network drives don't know locks. A cut off build stays there then
-        with tempfile.TemporaryDirectory(dir=name) as work:  # goes first, so whatever stays has the mark
-            yield Path(work)
+    name, work = Path(tempfile.mkdtemp(prefix=WORK, dir=folder)), None
+    try:
+        with (name / "new").open("w") as mark:
+            try:
+                fcntl.flock(mark, fcntl.LOCK_EX)
+                (name / "new").rename(name / MARK)
+            except OSError:
+                pass  # some network drives don't know locks. A cut off build stays there then
+            with tempfile.TemporaryDirectory(dir=name) as work:
+                yield Path(work)
+    finally:
+        # Someone who presses Ctrl-C again and again cuts this off, too. Whatever stays has to keep the mark, so it goes last.
+        if work:
+            shutil.rmtree(work, ignore_errors=True)
+        if not work or not os.path.exists(work):
+            shutil.rmtree(name, ignore_errors=True)
 
 def clear_leftovers(folder):
     """A build that was cut off, by a power failure for example, leaves up to 16 GB."""
@@ -290,7 +298,12 @@ def install(cache, archive, saves, offline=False, log=print, key=None):
     kit = ramdisk.prepare_kit(cache, offline, log)
     ramdisk.check_parts(kit, offline)
     choose = file_chooser(archive, saves, log)
-    files = device.restore(cache, archive, log=log, offline=offline, check=choose)
+
+    def check(info):
+        if not choose.phones:  # only before the first try, the later ones find an erased phone
+            ramdisk.check_parts(kit, offline, info["product"])  # each model has its own
+        choose(info["ecid"])
+    files = device.restore(cache, archive, log=log, offline=offline, check=check)
     try:
         for ecid in choose.phones:
             note_installed(cache, ecid, archive)

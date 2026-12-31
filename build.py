@@ -45,8 +45,9 @@ NOT_IN_A_BUILD = {"cellular_switch.py", "device.py", "guide.py", "jailbreak.py",
 
 @contextmanager
 def undisturbed():
-    """Ctrl-C waits until hdiutil is done. If it cut that off, the image would stay attached and keep its space, even without its file."""
-    before = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})
+    """Ctrl-C and a closed window wait until hdiutil is done. If they cut that off, the image would stay attached and keep its space, even
+    without its file."""
+    before = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT, *ENDINGS})
     try:
         yield
     finally:

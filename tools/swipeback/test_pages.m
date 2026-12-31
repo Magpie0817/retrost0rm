@@ -124,12 +124,13 @@ CFDataRef CGDataProviderCopyData(void *p) {
 @interface UIWindow : UIView @end
 @interface UIImageView : UIView @end
 @interface UISlider : UIView @end
+@interface UITextField : UIView @end
 @interface UIViewControllerWrapperView : UIView @end
 @implementation UIView {
 @public
     CGRect frame;
     float alpha;
-    BOOL hidden, locked, dirty, clips, stiff;
+    BOOL hidden, locked, dirty, clips, stiff, waits;   // the last one for the keyboard, as long as it isn't on the screen
     UIView *super_;
     NSMutableArray *subs, *pans;
     StandInLayer *layer;
@@ -171,20 +172,37 @@ CFDataRef CGDataProviderCopyData(void *p) {
 - (void)setAutoresizesSubviews:(BOOL)r { stiff = !r; }
 // iOS 6 takes the keyboard away from a view that's switched off, and from everything inside
 - (void)setUserInteractionEnabled:(BOOL)e { locked = !e; if (locked && [focus isDescendantOfView:self]) focus = nil; }
+static int held_back;
++ (void)_beginDisablingPromoteDescendantToFirstResponder { held_back++; }
++ (void)_endDisablingPromoteDescendantToFirstResponder { held_back--; }
+- (UIView *)_findFirstSubviewWantingToBecomeFirstResponder {
+    UIView *found = nil;
+    for (unsigned i = 0; i < [subs count] && !found; i++) {
+        UIView *view = [subs objectAtIndex:i];
+        found = view->waits ? view : [view _findFirstSubviewWantingToBecomeFirstResponder];
+    }
+    return found;
+}
+- (BOOL)_becomeFirstResponderWhenPossible { waits = YES; return NO; }
 - (void)insert:(UIView *)view at:(unsigned long)index {
     [view retain];
+    UIView *field = [view _findFirstSubviewWantingToBecomeFirstResponder];
     if (view->super_)
         [view removeFromSuperview];
     [subs insertObject:view atIndex:index > [subs count] ? [subs count] : index];
     view->super_ = self;
     dirty = YES;
+    if (field && [self window])   // It's only forgotten if it leaves the screen
+        field->waits = held_back != 0, focus = held_back ? focus : field;
     [view release];
 }
 - (void)addSubview:(UIView *)view { [self insert:view at:1000]; }
 - (void)insertSubview:(UIView *)v belowSubview:(UIView *)o { CHECK(o->super_ == self); [[v retain] removeFromSuperview]; [self insert:v at:[subs indexOfObjectIdenticalTo:o]]; [v release]; }
 - (void)insertSubview:(UIView *)v aboveSubview:(UIView *)o { CHECK(o->super_ == self); [[v retain] removeFromSuperview]; [self insert:v at:[subs indexOfObjectIdenticalTo:o] + 1]; [v release]; }
 - (void)removeFromSuperview {
-    UIView *from = super_;
+    UIView *from = super_, *field = [self window] ? [self _findFirstSubviewWantingToBecomeFirstResponder] : nil;
+    if (field)
+        field->waits = NO;
     super_ = nil;
     if (from) {
         [from->subs removeObjectIdenticalTo:self];
@@ -247,6 +265,9 @@ CFDataRef CGDataProviderCopyData(void *p) {
 @implementation UIWindow @end
 @implementation UIImageView @end
 @implementation UISlider @end
+@implementation UITextField
+- (void)insertText:(id)text {}
+@end
 @implementation UIViewControllerWrapperView
 // A list at its end slips when its page gets taller, and stays there
 - (void)setFrame:(CGRect)f {
@@ -370,12 +391,20 @@ static int timeStyle;
     id tools;
     UISearchDisplayController *search;
     int found, begun;
-    BOOL final;
+    const char *final;
+    BOOL mailboxes, bookmark, recording, slideshow;
+    int _editingField;
+    unsigned _outToLabels;
+    id _transitionsController, _airPlayRoutesController;
 }
-// Every page here counts like the ones in Music, and one can be from Settings
+// Every page here counts like the ones in Music, and one can be from another app
 - (BOOL)isKindOfClass:(Class)c {
-    return c == objc_getClass("IUiPodViewController") || (final && c == objc_getClass("APSettingsController")) || [super isKindOfClass:c];
+    return c == objc_getClass("IUiPodViewController") || (final && c == objc_getClass(final)) ||
+           (mailboxes && c == objc_getClass("MailboxPickerController")) || (bookmark && c == objc_getClass("BookmarkInfoViewController")) ||
+           (recording && c == objc_getClass("RCRecordingDetailViewController")) ||
+           (slideshow && c == objc_getClass("PLSlideshowSettingsViewController")) || [super isKindOfClass:c];
 }
+- (int)selectedSourceType { return 3; }
 - (BOOL)isTransitioning { return begun > 0; }
 - (void)endTransition { begun--; }
 // What the page finds when it arranges its things: whether there's a title bar (1) and a toolbar (2)
@@ -654,8 +683,13 @@ static void ask(UIViewController *page, const char *what) {
 }
 
 // The rest
+static id accounts;   // what's open in Mail
+static int source;
 @implementation UIApplication
 + (UIApplication *)sharedApplication { static id a; return a ? a : (a = [self new]); }
+- (id)selectedAccounts { return accounts; }
+- (void)setSelectedAccounts:(id)a { [a retain]; [accounts release]; accounts = a; }
+- (void)setSelectedSourceType:(int)t { source = t; }
 - (void)beginIgnoringInteractionEvents { ignored++; }
 - (void)endIgnoringInteractionEvents { ignored--; }
 - (BOOL)isStatusBarHidden { return noTime; }
@@ -718,6 +752,20 @@ static double calls_in;
 @implementation IUiPodViewController @end
 @interface APSettingsController : UIViewController @end
 @implementation APSettingsController @end
+@interface SoftwareUpdatePrefController : UIViewController @end
+@implementation SoftwareUpdatePrefController @end
+@interface PHSettingsNumberEditingController : UIViewController @end
+@implementation PHSettingsNumberEditingController @end
+@interface EKEditItemViewController : UIViewController @end
+@implementation EKEditItemViewController @end
+@interface MailboxPickerController : UIViewController @end
+@implementation MailboxPickerController @end
+@interface BookmarkInfoViewController : UIViewController @end
+@implementation BookmarkInfoViewController @end
+@interface RCRecordingDetailViewController : UIViewController @end
+@implementation RCRecordingDetailViewController @end
+@interface PLSlideshowSettingsViewController : UIViewController @end
+@implementation PLSlideshowSettingsViewController @end
 static BOOL asks_first(id nav, SEL cmd, id bar, id item) { return NO; }
 @interface Asks : UINavigationController @end
 @implementation Asks
@@ -841,7 +889,7 @@ static void glides(BOOL rested) {
         CGSize s = [view bounds].size;
         if (view == S.keys) {
             StandInMotion *way = way_of(layer, GLIDE_POSITION, "sublayerTransform.translation.x");
-            CHECK(way && near([way->from floatValue], was[i].moved) && layer->moved == S.to);
+            CHECK(way && near([way->from floatValue], was[i].moved) && layer->moved == S.to - 375 * S.keysCome);
             continue;
         }
         StandInMotion *place = way_of(layer, GLIDE_POSITION, "position"), *size = way_of(layer, GLIDE_BOUNDS, "bounds"), *alpha = way_of(layer, GLIDE_OPACITY, "opacity");
@@ -996,6 +1044,34 @@ static void lift(BOOL a) {
 }
 static void put_away(BOOL a) { if (!a) focus = nil; }
 static void type_elsewhere(BOOL a) { if (a) focus = P->view; }
+static void brings_keyboard(BOOL a) { typing = a; }
+static void open_account(id account) { [[UIApplication sharedApplication] setSelectedAccounts:account]; source = account ? 3 : 0; }
+static void no_account(BOOL a) { if (a) open_account(nil); }
+static id found_account;
+static void finds_account(BOOL a) { if (a) found_account = accounts; }
+static const char *typed, *title_line, *address_line;
+static void hand_over(BOOL a) {
+    if (a)
+        return;
+    if (P->_editingField == 0)
+        title_line = typed;
+    if (P->_editingField == 1)
+        address_line = typed;
+    P->_editingField = -1;
+}
+static void hand_over_and_leave(BOOL a) { hand_over(a); pop_now(a); }
+// In Voice Memos and in Photos, the page before does that itself when it comes
+static const char *taken;
+static int noted(void) { return P->_outToLabels || P->_transitionsController || P->_airPlayRoutesController; }
+static void take_over(BOOL a) {
+    if (!a || !noted())
+        return;
+    taken = typed;
+    P->_outToLabels = 0;
+    id *page = P->_transitionsController ? &P->_transitionsController : &P->_airPlayRoutesController;
+    [*page release];
+    *page = nil;
+}
 
 // Both lists at their ends, on pages that are this high
 static void heights(float c, float p) {
@@ -1289,7 +1365,7 @@ static void one_app(const char *steps, const int *use, const Habit *use_habits, 
     settle();
     P->will = live_P, C->will = live_C;
     C->hidesTabs = alone_below;
-    C->final = !use_habits[0].kind && apps % 2;   // the ones in Settings do nothing to the bars
+    C->final = !use_habits[0].kind && apps % 2 ? "APSettingsController" : 0;   // the ones in Settings do nothing to the bars
     UIViewController *D = [UIViewController new];
     D->name = "D", D->tools = @"d", D->will = live_D;
     CGPoint top = {0, 0};
@@ -1618,6 +1694,56 @@ int main(int count, char **words) {
         clean();
         CHECK([field retainCount] == 2);
     }
+
+    // Somebody was typing on the page before when this one was opened, or on both
+    for (int both = 0; both < 2; both++) {
+        app(both ? "The page before had the keyboard, and this one has it now" : "The page before had the keyboard", "UINavigationController");
+        UIView *before = [UITextField new], *here = both ? [UITextField new] : nil;
+        [P->view addSubview:before];
+        before->waits = YES;
+        if (both)
+            [C->view addSubview:here];
+        focus = here, typing = both;
+        for (int i = 0; i < 2; i++) {
+            drag(200);
+            CHECK(S.phase == FINGER && focus == here && before->waits && !held_back);
+            up(YES);
+            rest();
+            CHECK([nav topViewController] == C && focus == here && before->waits);
+        }
+        drag(200);
+        up(NO);
+        rest();
+        CHECK([nav topViewController] == P && focus == before && !before->waits && !held_back);
+        CHECK(((StandInLayer *)[[[UIPeripheralHost sharedInstance] view] layer])->moved == 0);
+        clean();
+        CHECK([before retainCount] == 2 && (!here || [here retainCount] == 2));
+    }
+
+    // The page before brings the keyboard along, like a search in Contacts. It comes from the left, and leaves there if the finger lets go early.
+    app("The page before brings the keyboard", "UINavigationController");
+    UIView *search_field = [UITextField new];
+    [P->view addSubview:search_field];
+    search_field->waits = YES;
+    P->will = brings_keyboard;
+    StandInLayer *board = [[[UIPeripheralHost sharedInstance] view] layer];
+    for (int i = 0; i < 2; i++) {
+        calls_later = 0;
+        drag(100);
+        CHECK(S.phase == FINGER && S.keys && S.x > 0 && board->moved == S.x - 375);
+        up(YES);
+        rest();
+        CHECK(!typing && board->moved == -375 && calls_later == @selector(keyboard:));
+        [target keyboard:nil];
+        CHECK(board->moved == 0);
+    }
+    calls_later = 0;
+    drag(200);
+    CHECK(board->moved == S.x - 375);
+    up(NO);
+    rest();
+    CHECK([nav topViewController] == P && focus == search_field && board->moved == 0 && !calls_later);
+    clean();
 
     app("All the way back while typing", "UINavigationController");
     UIView *field = [UIView new];
@@ -2137,20 +2263,24 @@ int main(int count, char **words) {
     }
 
     // A page for which it's the end when it hears that it goes. It only hears that when it's sure.
-    app("Lets go of a page in Settings", "UINavigationController");
-    C->final = YES;
-    for (int i = 0; i < 2; i++) {
-        drag(100);
-        CHECK(S.phase == FINGER);
-        up(YES);
-        rest();
-        CALLS("P+ P- P-- ");
-        CHECK([nav topViewController] == C);
-        calls[0] = 0;
+    static const char *const for_good[] = {"APSettingsController", "SoftwareUpdatePrefController", "PHSettingsNumberEditingController",
+                                           "EKEditItemViewController"};
+    for (int which = 0; which < 4; which++) {
+        app(for_good[which], "UINavigationController");
+        C->final = for_good[which];
+        for (int i = 0; i < 2; i++) {
+            drag(100);
+            CHECK(S.phase == FINGER);
+            up(YES);
+            rest();
+            CALLS("P+ P- P-- ");
+            CHECK([nav topViewController] == C);
+            calls[0] = 0;
+        }
+        clean();
     }
-    clean();
     app("A page in Settings goes", "UINavigationController");
-    C->final = YES;
+    C->final = "APSettingsController";
     drag(200);
     answered[0] = 0;
     up(NO);
@@ -2161,7 +2291,7 @@ int main(int count, char **words) {
     clean();
     for (int away = 0; away < 2; away++) {
         app(away ? "Another tab over a page in Settings" : "The app opens a page over one in Settings", "UINavigationController");
-        C->final = YES;
+        C->final = "APSettingsController";
         drag(200);
         D = [UIViewController new];
         D->name = "D";
@@ -2179,6 +2309,136 @@ int main(int count, char **words) {
         CHECK(!S.phase && [nav topViewController] == (away ? C : D) && !C->begun && !P->begun && !D->begun && !C->level && !P->level);
         end_app();
     }
+
+    // The list of mailboxes in Mail forgets which account is open as soon as it comes. If it goes again, that's back before anybody asks.
+    id one = [UIView new], two = [UIView new];
+    for (int what = 0; what < 6; what++) {
+        static const char *const names[] = {"Lets go of an account in Mail", "Back to the mailboxes", "Mail opens a page over an account",
+                                            "Mail opens a page of another account", "Mail goes away with an account", "No account in Mail"};
+        app(names[what], "UINavigationController");
+        P->mailboxes = YES, P->will = no_account, C->will = finds_account;
+        id before = what == 5 ? nil : one, after = what == 1 ? nil : what == 3 ? two : before;
+        for (int i = 0; i < (what ? 1 : 2); i++) {
+            open_account(before);
+            source = 3, found_account = nil;
+            drag(200);
+            CHECK(S.phase == FINGER && !accounts && !source);
+            if (what == 2 || what == 3) {
+                D = [UIViewController new];
+                D->name = "D", D->will = finds_account;
+                if (what == 3)
+                    open_account(two);
+                [nav push:D];
+            } else if (what == 4) {
+                [nav->view removeFromSuperview];
+                go_away();
+                [target tick:nil];
+                CHECK(accounts == one && source == 3);
+                [window addSubview:nav->view];
+                come_back();
+            }
+            up(what != 1);
+            rest();
+            CHECK(!S.phase && [nav topViewController] == (what == 1 ? P : what == 2 || what == 3 ? D : C));
+            CHECK(accounts == after && found_account == after && source == (what == 1 ? 0 : 3));
+        }
+        open_account(nil);
+        end_app();
+    }
+    CHECK([one retainCount] == 1 && [two retainCount] == 1);
+
+    // In Safari, the page of a bookmark takes the text of one line, once
+    for (int which = 0; which < 2; which++)
+        for (int what = 0; what < 6; what++) {
+            static const char *const names[] = {"Lets go of a bookmark's line in Safari", "Another tab over it", "A page over it",
+                                                "It goes at once", "It isn't the page of a bookmark", "The app notes the other line"};
+            app(names[what], "UINavigationController");
+            P->bookmark = what != 4, P->_editingField = which, C->will = what == 3 ? hand_over_and_leave : hand_over;
+            title_line = address_line = "old", typed = "first";
+            drag(200);
+            CHECK(P->_editingField == -1 && !strcmp(which ? address_line : title_line, "first") && (S.phase == FINGER || what == 3));
+            if (what == 1) {
+                [nav->view removeFromSuperview];
+                go_away();
+                [target tick:nil];
+                CHECK(P->_editingField == which);
+                [window addSubview:nav->view];
+                come_back();
+                P->_editingField = which;   // that was this test's other tab, which isn't a swipe
+            } else if (what == 2) {
+                D = [UIViewController new];
+                D->name = "D";
+                [nav push:D];
+                CHECK(P->_editingField == which);
+                P->_editingField = which;
+                [nav popViewControllerAnimated:NO];
+                [nav->view layoutIfNeeded];
+            } else if (what == 5) {
+                P->_editingField = !which;
+            }
+            up(YES);
+            rest();
+            CHECK(!S.phase && [nav topViewController] == (what == 3 ? P : C));
+            CHECK(P->_editingField == (what == 5 ? !which : what >= 3 ? -1 : which));
+            typed = "second";
+            if (what < 3) {
+                drag(200);
+                up(NO);
+                rest();
+                CHECK([nav topViewController] == P && P->_editingField == -1);
+                CHECK(!strcmp(which ? address_line : title_line, "second") && !strcmp(which ? title_line : address_line, "old"));
+            }
+            end_app();
+        }
+
+    // The label of a recording in Voice Memos and the two pages for a slideshow in Photos are taken over once, too
+    for (int which = 0; which < 3; which++)
+        for (int what = 0; what < 5; what++) {
+            static const char *const names[] = {"Lets go of a page that's noted", "Another tab over it", "A page over it", "It isn't noted",
+                                                "Another page is noted"};
+            app(names[what], "UINavigationController");
+            P->recording = !which, P->slideshow = which > 0, P->will = take_over;
+            id other = what == 4 && which ? [UIView new] : nil;
+            int count = [C retainCount], mine = which && what < 3;
+            if (!which)
+                P->_outToLabels = what != 3;
+            else if (what != 3)
+                *(which == 1 ? &P->_transitionsController : &P->_airPlayRoutesController) = [other ? other : (id)C retain];
+            taken = "old", typed = "first";
+            void *inner = objc_autoreleasePoolPush();
+            drag(200);
+            CHECK(S.phase == FINGER && !strcmp(taken, what == 3 ? "old" : "first") && !noted());
+            if (what == 1) {
+                [nav->view removeFromSuperview];
+                go_away();
+                [target tick:nil];
+                CHECK(noted());
+                [window addSubview:nav->view];
+                come_back();
+            } else if (what == 2) {
+                D = [UIViewController new];
+                D->name = "D";
+                [nav push:D];
+                CHECK(noted());
+                [nav popViewControllerAnimated:NO];
+                [nav->view layoutIfNeeded];
+            }
+            up(YES);
+            rest();
+            CHECK(!S.phase && [nav topViewController] == C && noted() == (what < 3 || (what == 4 && !which)));
+            CHECK(P->_transitionsController == (which == 1 && mine ? C : nil) && P->_airPlayRoutesController == (which == 2 && mine ? C : nil));
+            objc_autoreleasePoolPop(inner);
+            CHECK([C retainCount] == count + mine && (!other || [other retainCount] == 1));
+            typed = "second";
+            inner = objc_autoreleasePoolPush();
+            drag(200);
+            up(NO);
+            rest();
+            objc_autoreleasePoolPop(inner);
+            CHECK([nav topViewController] == P && !noted() && !strcmp(taken, what == 3 ? "old" : other ? "first" : "second"));
+            CHECK([C retainCount] == count - 1);
+            end_app();
+        }
 
     // When it hears that it goes, or that it comes again, the app may change the list itself, and then it knows best
     for (int kind = 0; kind < 4; kind++) {

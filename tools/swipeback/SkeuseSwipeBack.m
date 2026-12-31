@@ -35,6 +35,7 @@ extern IMP method_getImplementation(Method), method_setImplementation(Method, IM
 extern const char *method_getTypeEncoding(Method);
 extern Ivar class_getInstanceVariable(Class, const char *);
 extern long ivar_getOffset(Ivar);
+extern const char *ivar_getTypeEncoding(Ivar);
 extern int strcmp(const char *, const char *), strncmp(const char *, const char *, unsigned long);
 extern char *strstr(const char *, const char *);
 extern unsigned long strlen(const char *);
@@ -160,6 +161,10 @@ __attribute__((objc_root_class)) @interface NSObject {
 - (void)beginDisablingInterfaceAutorotation;
 - (void)endDisablingInterfaceAutorotation;
 + (id)wrapperViewForView:(UIView *)view frame:(CGRect)frame;
+- (UIView *)_findFirstSubviewWantingToBecomeFirstResponder;
+- (BOOL)_becomeFirstResponderWhenPossible;
++ (void)_beginDisablingPromoteDescendantToFirstResponder;
++ (void)_endDisablingPromoteDescendantToFirstResponder;
 @end
 @interface UIScrollView : UIView
 - (CGPoint)contentOffset;
@@ -266,6 +271,12 @@ __attribute__((objc_root_class)) @interface NSObject {
 - (int)statusBarStyle;
 - (void)setStatusBarStyle:(int)style animated:(BOOL)animated;
 @end
+@interface NSObject (Mail)
+- (id)selectedAccounts;
+- (void)setSelectedAccounts:(id)accounts;
+- (int)selectedSourceType;
+- (void)setSelectedSourceType:(int)type;
+@end
 @interface UIPeripheralHost : NSObject
 + (UIPeripheralHost *)sharedInstance;
 - (BOOL)isOnScreen;
@@ -340,6 +351,8 @@ static const struct { const char *class, *method, *types; } needed[] = {
     {"UINavigationItem", "_titleView", "@8@0:4"},
     {"UINavigationItem", "_updateViewsForBarSizeChangeAndApply:", "v12@0:4c8"},
     {"UINavigationItem", "_setBackButtonPressed:", "v12@0:4c8"},
+    {"UIView", "_findFirstSubviewWantingToBecomeFirstResponder", "@8@0:4"},
+    {"UIView", "_becomeFirstResponderWhenPossible", "c8@0:4"},
     {"UIPeripheralHost", "isOnScreen", "c8@0:4"},
     {"UIPeripheralHost", "view", "@8@0:4"},
     {"UIWindow", "beginDisablingInterfaceAutorotation", "v8@0:4"},
@@ -396,6 +409,8 @@ static struct {
     float width, height, x;
     UIEdgeInsets insets;
     id scroll, keys, timer, focus;
+    id accounts;    // what's open in Mail
+    int notes[8];   // and what other pages have noted
     float to;
     double ends;
     void *turns;
@@ -403,6 +418,7 @@ static struct {
     BOOL loads, comes, gone;   // the page before wasn't loaded yet; it knows that it comes; UIKit takes this page away now
     BOOL waits;   // this page doesn't want the toolbar, so UIKit brings it back together with the page before
     BOOL final;   // to this page, it's the end when it hears that it goes, so that's only said when it's sure
+    BOOL keysCome;   // the keyboard isn't the one of this page. The page before has just brought it.
     Part parts[34];
     int count;
 } S;
@@ -755,6 +771,10 @@ static void move_keyboard(id view, float x) {
     CATransform3D t = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, 0, 1};
     [[view layer] setSublayerTransform:t];
 }
+// The keyboard leaves together with its page, or it comes from the left, right behind this page
+static float keys_at(float x) {
+    return S.keysCome ? x - S.width : x;
+}
 static void place(float x) {
     x = whole_pixels(x);
     float part = x / S.width, behind = whole_pixels(.3f * (S.width - x));
@@ -788,7 +808,7 @@ static void place(float x) {
         [p->view setAlpha:p->first + (p->last - p->first) * part];
     }
     if (S.keys)
-        move_keyboard(S.keys, x);
+        move_keyboard(S.keys, keys_at(x));
 }
 // Everything is where it belongs at once, and Core Animation shows the way there. It does that outside of the app.
 #define GLIDE_POSITION @"skeuseGlidePosition"
@@ -832,7 +852,8 @@ static void glide(float x, double time) {
             show_way(old->layer, @"opacity", GLIDE_OPACITY, [number numberWithFloat:old->opacity], time, timing, nil);
     }
     if (S.keys)
-        show_way([S.keys layer], @"sublayerTransform.translation.x", GLIDE_POSITION, [number numberWithFloat:before], time, timing, nil);
+        show_way([S.keys layer], @"sublayerTransform.translation.x", GLIDE_POSITION, [number numberWithFloat:keys_at(before)], time, timing,
+                 nil);
 }
 static void stay(UIView *view) {
     [[view layer] removeAnimationForKey:GLIDE_POSITION];
@@ -1059,8 +1080,8 @@ static void clear(void) {
     [S.toolsThen removeFromSuperview];
     [S.shield removeFromSuperview];
     [S.box removeFromSuperview];
-    if (S.keys && S.x > 0)
-        // It stays outside until it's gone, unless the next page wants it before that
+    if (S.keys && (S.x > 0) != S.keysCome && ![[S.window firstResponder] respondsToSelector:sel_registerName("insertText:")])
+        // It stays outside until it's gone, unless the page before wants it now or a bit later
         [target performSelector:@selector(keyboard:) withObject:S.keys afterDelay:.4];
     else if (S.keys)
         move_keyboard(S.keys, 0);
@@ -1068,7 +1089,7 @@ static void clear(void) {
     if (S.ignoring)
         [[objc_getClass("UIApplication") sharedApplication] endIgnoringInteractionEvents];
     id all[] = {S.front, S.shield, S.box, S.dim, S.shadow, S.tabs, S.toolsNow, S.toolsThen, S.tools, S.under, S.page, S.stage,
-                S.bar, S.scroll, S.keys, S.timer, S.focus, S.buttons, S.window, S.previous, S.current, S.nav};
+                S.bar, S.scroll, S.keys, S.timer, S.focus, S.accounts, S.buttons, S.window, S.previous, S.current, S.nav};
     const Bars noted[] = {S.before, S.left, S.then, S.held};
     UIViewController *current = S.current, *previous = S.previous;
     memset(&S, 0, sizeof S);
@@ -1283,13 +1304,65 @@ static void hold_late(void) {
 static void put_previous_away(void) {
     // First the page goes and then its insets, like in UIKit, or a list at its end would get another place
     if (S.box && [S.under superview] == S.box) {
+        // A field that waits for the keyboard forgets that when its page leaves the screen. UIKit reminds it in the same way.
+        UIView *field = [S.under _findFirstSubviewWantingToBecomeFirstResponder];
         [S.under removeFromSuperview];
         [[S.previous view] removeFromSuperview];
+        [field _becomeFirstResponderWhenPossible];
         // It has arranged its things for this swipe, and it does that again when it really comes
         [[S.previous view] setNeedsLayout];
     }
     add_insets(-1);
     S.insets.top = S.insets.bottom = 0;
+}
+// Some of Apple's pages keep in mind what's open, and forget it as soon as a swipe begins. If this page stays, they get it back.
+// In Mail, the list of mailboxes tells the app that no account is open anymore. New mails would get another sender then.
+static id mail(void) {
+    id app = [objc_getClass("UIApplication") sharedApplication];
+    return is(S.previous, "MailboxPickerController") && [app respondsToSelector:@selector(setSelectedAccounts:)] ? app : nil;
+}
+// Others note which page they've opened, or what somebody changes there. They take over what's chosen when this page goes or when they come
+// again, and that's the end for the note. Whatever is chosen after that would be lost.
+static const struct { const char *page, *note; char type; int none; } notes[] = {
+    {"BookmarkInfoViewController", "_editingField", 'i', -1},   // Safari: the title or the address of a bookmark
+    {"RCRecordingDetailViewController", "_outToLabels", 'I', 0},   // Voice Memos: the label
+    {"PLSlideshowSettingsViewController", "_transitionsController", '@', 0},   // Photos: how one picture turns into the next
+    {"PLSlideshowSettingsViewController", "_airPlayRoutesController", '@', 0},   // and where a slideshow plays
+};
+enum { NOTED = sizeof notes / sizeof *notes };
+static void *note(int i) {
+    Ivar where = is(S.previous, notes[i].page) ? class_getInstanceVariable(object_getClass(S.previous), notes[i].note) : 0;
+    return where && *ivar_getTypeEncoding(where) == notes[i].type ? (char *)S.previous + ivar_getOffset(where) : 0;
+}
+static void keep_in_mind(void) {
+    S.accounts = [[mail() selectedAccounts] retain];
+    for (int i = 0; i < NOTED; i++) {
+        const void *now = note(i);
+        if (now)
+            S.notes[i] = notes[i].type == '@' ? *(const id *)now == S.current : *(const int *)now;
+    }
+}
+static void remind(void) {
+    id app = mail();
+    if (app && ![app selectedAccounts]) {
+        [app setSelectedAccounts:S.accounts];
+        [app setSelectedSourceType:[(id)S.previous selectedSourceType]];
+    }
+    for (int i = 0; i < NOTED; i++) {
+        void *now = note(i);
+        if (now && notes[i].type == '@') {
+            if (!*(id *)now && S.notes[i])
+                *(id *)now = [S.current retain];   // It releases the page when it takes over what's chosen
+        } else if (now && *(const int *)now == notes[i].none) {
+            *(int *)now = S.notes[i];
+        }
+    }
+}
+// These do something for good when they hear that they go: the page of a Wi-Fi network throws away an address that isn't complete yet, the one
+// for updates stops looking, the one for call forwarding sends the number to the network, and the ones of an event in Calendar save it.
+static BOOL leaves_for_good(id page) {
+    return is(page, "APSettingsController") || is(page, "SoftwareUpdatePrefController") || is(page, "PHSettingsNumberEditingController") ||
+           is(page, "EKEditItemViewController");
 }
 // The page before hears that it goes again, while the bars are as it left them. After that, they're as this page left them.
 static void previous_goes(const Bars *then, const Bars *left, int told) {
@@ -1301,6 +1374,7 @@ static void previous_goes(const Bars *then, const Bars *left, int told) {
         S.told = NOTHING;
         S.comes = NO;
     }
+    remind();
     change_bars(left);
     stop_bars();
 }
@@ -1445,6 +1519,8 @@ static void turn_ends(void *observer, unsigned long activity, void *info) {
 static void start(UINavigationController *nav) {
     if (!can_go_back(nav))
         return;
+    UIPeripheralHost *host = [objc_getClass("UIPeripheralHost") sharedInstance];
+    BOOL typing = [host isOnScreen];
     memset(&S, 0, sizeof S);
     S.phase = CLOSING;
     S.nav = [nav retain];
@@ -1482,13 +1558,13 @@ static void start(UINavigationController *nav) {
     S.waits = toolbar_waits();
     if (S.waits)
         [nav setToolbarHidden:NO animated:NO];
+    keep_in_mind();
     S.told = GOES_BACK;
     if (![S.previous isViewLoaded]) {
         S.loads = YES;
         [S.previous view];
     }
-    // Two pages in Settings: the one of a Wi-Fi network throws away an address that isn't complete yet, and the one for updates stops looking
-    S.final = is(S.current, "APSettingsController") || is(S.current, "SoftwareUpdatePrefController");
+    S.final = leaves_for_good(S.current);
     if (!S.final)
         [S.current beginAppearanceTransition:NO animated:YES];
     S.told = NOTHING;
@@ -1541,7 +1617,12 @@ static void start(UINavigationController *nav) {
         [S.box addSubview:S.toolsThen];
     [S.box addSubview:S.dim];
     [S.box addSubview:S.shadow];
+    // If somebody was typing on the page before, like in a search in Contacts, UIKit gives it the keyboard as soon as it's on the screen.
+    // That has to wait until it's really back.
+    Class views = objc_getClass("UIView");
+    [views _beginDisablingPromoteDescendantToFirstResponder];
     [S.stage insertSubview:S.box belowSubview:S.page];
+    [views _endDisablingPromoteDescendantToFirstResponder];
 
     if (now.complete) {
         if (noBar)
@@ -1552,9 +1633,10 @@ static void start(UINavigationController *nav) {
     // It arranges its things while its own bars are there
     [S.under layoutIfNeeded];
     hold_bars_back();
-    UIPeripheralHost *host = [objc_getClass("UIPeripheralHost") sharedInstance];
-    if ([host isOnScreen] && [[[host view] layer] respondsToSelector:@selector(setSublayerTransform:)])
+    if ([host isOnScreen] && [[[host view] layer] respondsToSelector:@selector(setSublayerTransform:)]) {
         S.keys = [[host view] retain];
+        S.keysCome = !typing;   // The list in Contacts does that, if somebody was searching
+    }
     S.timer = [[objc_getClass("NSTimer") timerWithTimeInterval:.05 target:target selector:@selector(tick:) userInfo:nil repeats:YES] retain];
     [[objc_getClass("NSRunLoop") mainRunLoop] addTimer:S.timer forMode:@"kCFRunLoopCommonModes"];
     // Core Animation shows everything when the run loop has nothing left to do, as number 2000000. This comes right before it.
@@ -1730,7 +1812,9 @@ __attribute__((constructor)) static void setup(void) {
             return;
     }
     Class wrapper = objc_getClass("UIViewControllerWrapperView");
-    if (!wrapper || !class_getClassMethod(wrapper, @selector(wrapperViewForView:frame:)))
+    if (!wrapper || !class_getClassMethod(wrapper, @selector(wrapperViewForView:frame:)) ||
+        !class_getClassMethod(wrapper, @selector(_beginDisablingPromoteDescendantToFirstResponder)) ||
+        !class_getClassMethod(wrapper, @selector(_endDisablingPromoteDescendantToFirstResponder)))
         return;
     ordinary_should_pop = ordinary_answer();
     target = [[SkeuseSwipeBack alloc] init];

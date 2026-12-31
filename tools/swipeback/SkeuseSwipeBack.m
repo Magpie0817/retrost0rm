@@ -17,6 +17,7 @@ typedef struct { float x, y; } CGPoint;
 typedef struct { float width, height; } CGSize;
 typedef struct { CGPoint origin; CGSize size; } CGRect;
 typedef struct { float top, left, bottom, right; } UIEdgeInsets;
+typedef struct { unsigned long location, length; } NSRange;
 typedef struct { float m11, m12, m13, m14, m21, m22, m23, m24, m31, m32, m33, m34, m41, m42, m43, m44; } CATransform3D;
 typedef struct objc_method *Method;
 typedef void (*IMP)(void);
@@ -37,6 +38,8 @@ extern void *memset(void *, int, unsigned long);
 extern int open(const char *, int, ...), close(int);
 extern long read(int, void *, unsigned long);
 extern const char *_dyld_get_image_name(unsigned);
+typedef struct { const char *file; const void *start; const char *name; const void *address; } Origin;
+extern int dladdr(const void *, Origin *);
 extern unsigned notify_register_check(const char *, int *), notify_check(int, int *);
 extern double CACurrentMediaTime(void);
 
@@ -73,6 +76,8 @@ __attribute__((objc_root_class)) @interface NSObject {
 @interface NSObject (Lists)
 - (unsigned)count;
 - (id)objectAtIndex:(unsigned)index;
+- (id)lastObject;
+- (id)subarrayWithRange:(NSRange)range;
 - (id)anyObject;
 - (id)allObjects;
 - (unsigned)length;
@@ -125,6 +130,7 @@ __attribute__((objc_root_class)) @interface NSObject {
 - (id)nextResponder;
 - (id)gestureRecognizers;
 - (id)firstResponder;
+- (BOOL)becomeFirstResponder;
 - (BOOL)isDescendantOfView:(UIView *)view;
 - (void)setFrame:(CGRect)frame;
 - (void)setAlpha:(float)alpha;
@@ -142,6 +148,11 @@ __attribute__((objc_root_class)) @interface NSObject {
 - (void)beginDisablingInterfaceAutorotation;
 - (void)endDisablingInterfaceAutorotation;
 + (id)wrapperViewForView:(UIView *)view frame:(CGRect)frame;
+@end
+@interface UIScrollView : UIView
+- (CGPoint)contentOffset;
+- (CGSize)contentSize;
+- (void)setContentOffset:(CGPoint)offset;
 @end
 @interface UINavigationItem : NSObject
 - (BOOL)hidesBackButton;
@@ -239,6 +250,13 @@ static const struct { const char *class, *method, *types; } needed[] = {
     {"UIViewController", "endAppearanceTransition", "v8@0:4"},
     {"UIViewController", "_appearState", "i8@0:4"},
     {"UIViewController", "contentScrollView", "@8@0:4"},
+    {"UIViewController", "isMovingFromParentViewController", "c8@0:4"},
+    {"UIViewController", "isMovingToParentViewController", "c8@0:4"},
+    {"UINavigationController", "viewControllers", "@8@0:4"},
+    {"UINavigationController", "topViewController", "@8@0:4"},
+    {"UINavigationController", "visibleViewController", "@8@0:4"},
+    {"UINavigationController", "lastOperation", "i8@0:4"},
+    {"UINavigationController", "wasLastOperationAnimated", "c8@0:4"},
     {"UINavigationController", "popViewControllerAnimated:", "@12@0:4c8"},
     {"UINavigationController", "navigationBar:shouldPopItem:", "c16@0:4@8@12"},
     {"UINavigationController", "disappearingViewController", "@8@0:4"},
@@ -278,6 +296,7 @@ static const struct { const char *class, *method, *types; } needed[] = {
 
 enum { POSSIBLE, BEGAN, CHANGED, ENDED, CANCELLED, FAILED };
 enum { NONE, FINGER, REST, CLOSING };
+enum { NOTHING, GOES_BACK, STAYS_AWAY, COMES_AGAIN };
 
 @interface SkeuseEdgePan : UIGestureRecognizer {
 @public
@@ -298,10 +317,10 @@ static SkeuseSwipeBack *target;
 // The swipe that's going on. There's only one at a time.
 typedef struct { UIView *view; float y, from, to, first, last; } Part;
 static struct {
-    int phase;
+    int phase, told;
     UINavigationController *nav;
     UIViewController *current, *previous;
-    UIView *window, *stage, *page, *under, *box, *dim, *shadow, *tabs;
+    UIView *window, *stage, *page, *under, *box, *dim, *shadow, *tabs, *shield;
     UINavigationBar *bar;
     UIView *front;
     BOOL barLeaves;
@@ -309,7 +328,7 @@ static struct {
     CGRect pageFrame, underFrame, tabsFrame, barFrame;
     float width, x;
     UIEdgeInsets insets;
-    id scroll, keys, timer;
+    id scroll, keys, timer, focus;
     float to;
     double ends;
     BOOL handing, handedCurrent, handedPrevious, ignoring;
@@ -786,6 +805,80 @@ static void add_insets(float sign) {
         [S.nav _applyScrollContentInsetDelta:i toScrollView:S.scroll];
 }
 
+// ---- Lists keep their place
+// If the page before has no bar, the bar goes away as soon as that page hears that it comes. UIKit makes this page taller
+// then, and a list at its end moves. The page gets its size back before anyone can see it, but the list would stay there.
+typedef struct { UIScrollView *list; CGPoint place; CGSize size, content; } List;
+static struct { List lists[8]; int count; } L;
+static void note_lists(UIView *view, int depth) {
+    if (is(view, "UIScrollView")) {
+        UIScrollView *list = (id)view;
+        List now = {[list retain], [list contentOffset], [list bounds].size, [list contentSize]};
+        L.lists[L.count++] = now;
+        return;
+    }
+    id all = [view subviews];
+    for (unsigned i = 0; depth && i < [all count] && L.count < 8; i++)
+        note_lists([all objectAtIndex:i], depth - 1);
+}
+static BOOL same_size(CGSize a, CGSize b) {
+    return a.width == b.width && a.height == b.height;
+}
+static void put_lists_back(void) {
+    while (L.count) {
+        List *old = &L.lists[--L.count];
+        CGPoint place = [old->list contentOffset];
+        // With another size or other content, the app has changed something, and it knows best
+        if (place.y != old->place.y && same_size([old->list bounds].size, old->size) && same_size([old->list contentSize], old->content))
+            [old->list setContentOffset:old->place];
+        [old->list release];
+    }
+}
+
+// ---- What an app may ask when a page comes or goes
+// The navigation controller doesn't know about the swipe, so it would answer that nothing happens. But Mail scrolls a list to
+// the top if it doesn't come back from another page, and many apps save something only if their page is left for good. So
+// while the pages hear about it, the answers are the ones after the back button. If the finger lets go early, they're the
+// ones of iOS 7 and later: this page comes in again. Only UIKit still gets to hear how it really is.
+static const void *uikit;
+static BOOL answers(id nav, const void *asked_from) {
+    Origin from;
+    return S.told && nav == S.nav && dladdr(asked_from, &from) && from.start != uikit;
+}
+#define ASKED answers(nav, __builtin_return_address(0))
+static id (*original_pages)(id, SEL), (*original_top)(id, SEL), (*original_visible)(id, SEL), (*original_leaving)(id, SEL);
+static int (*original_operation)(id, SEL);
+static BOOL (*original_animated)(id, SEL), (*original_leaves)(id, SEL), (*original_comes)(id, SEL);
+static id pages(id nav, SEL cmd) {
+    id all = original_pages(nav, cmd);
+    NSRange others = {0, [all count] - 1};
+    return S.told == GOES_BACK && [all lastObject] == S.current && ASKED ? [all subarrayWithRange:others] : all;
+}
+static id top(id nav, SEL cmd) {
+    id page = original_top(nav, cmd);
+    return S.told == GOES_BACK && page == S.current && ASKED ? S.previous : page;
+}
+static id visible(id nav, SEL cmd) {
+    id page = original_visible(nav, cmd);
+    return S.told == GOES_BACK && page == S.current && ASKED ? S.previous : page;
+}
+static id leaving(id nav, SEL cmd) {
+    return !ASKED ? original_leaving(nav, cmd) : S.told == GOES_BACK ? S.current : S.told == STAYS_AWAY ? S.previous : nil;
+}
+// 1 is a push and 2 is a pop. A page that comes again counts as one that comes back, or its list would lose its place.
+static int operation(id nav, SEL cmd) {
+    return !ASKED ? original_operation(nav, cmd) : S.told == STAYS_AWAY ? 1 : 2;
+}
+static BOOL animated(id nav, SEL cmd) {
+    return ASKED || original_animated(nav, cmd);
+}
+static BOOL leaves(id page, SEL cmd) {
+    return (S.told == GOES_BACK && page == S.current) || original_leaves(page, cmd);
+}
+static BOOL comes(id page, SEL cmd) {
+    return (S.told == COMES_AGAIN && page == S.current) || original_comes(page, cmd);
+}
+
 // Takes away everything that was added. The pages and the controllers are already as they should be.
 static void clear(void) {
     [S.timer invalidate];
@@ -795,8 +888,7 @@ static void clear(void) {
     [S.front removeFromSuperview];
     if (S.bar && S.front)
         [S.bar setAlpha:S.barAlpha];
-    [S.bar setUserInteractionEnabled:YES];
-    [S.page setUserInteractionEnabled:YES];
+    [S.shield removeFromSuperview];
     [S.box removeFromSuperview];
     if (S.keys && S.x > 0)
         // It stays outside until it's gone, unless the next page wants it before that
@@ -806,8 +898,8 @@ static void clear(void) {
     [S.window endDisablingInterfaceAutorotation];
     if (S.ignoring)
         [[objc_getClass("UIApplication") sharedApplication] endIgnoringInteractionEvents];
-    id all[] = {S.front, S.box, S.dim, S.shadow, S.tabs, S.under, S.page, S.stage, S.bar, S.scroll, S.keys, S.timer,
-                S.window, S.previous, S.current, S.nav};
+    id all[] = {S.front, S.shield, S.box, S.dim, S.shadow, S.tabs, S.under, S.page, S.stage, S.bar, S.scroll, S.keys, S.timer,
+                S.focus, S.window, S.previous, S.current, S.nav};
     memset(&S, 0, sizeof S);
     for (unsigned i = 0; i < sizeof all / sizeof *all; i++)
         [all[i] autorelease];
@@ -822,14 +914,20 @@ static void cancel(void) {
     S.phase = CLOSING;
     place(0);
     put_previous_away();
+    S.told = STAYS_AWAY;
     [S.previous beginAppearanceTransition:NO animated:YES];
     [S.previous endAppearanceTransition];
+    S.told = COMES_AGAIN;
     [S.current beginAppearanceTransition:YES animated:YES];
     [S.current endAppearanceTransition];
+    S.told = NOTHING;
     if (S.front)
         [[S.bar layer] removeAllAnimations];
     if ([S.nav isNavigationBarHidden] && [S.page superview] == S.stage)
         [S.page setFrame:[S.nav _frameForViewController:S.current]];
+    // An app may put the keyboard away as soon as a page is about to leave, but this one stays
+    if (S.focus && [S.window firstResponder] != S.focus)
+        [S.focus becomeFirstResponder];
     clear();
 }
 static void finish(void) {
@@ -886,6 +984,7 @@ static void start(UINavigationController *nav) {
     S.current = [[nav topViewController] retain];
     S.previous = [page_before(nav) retain];
     S.window = [[[nav view] window] retain];
+    S.focus = [[S.window firstResponder] retain];
     S.stage = [[nav navigationTransitionView] retain];
     S.page = [[[S.current view] superview] retain];
     S.pageFrame = [S.page frame];
@@ -895,18 +994,24 @@ static void start(UINavigationController *nav) {
     S.barFrame.size.height += BAR_SHADOW;
     S.barAlpha = [S.bar alpha];
     [S.window beginDisablingInterfaceAutorotation];
-    [S.bar setUserInteractionEnabled:NO];
-    [S.page setUserInteractionEnabled:NO];
+    // No other finger may press anything now, so there's a clear sheet above the page and the bar. Switching them off would do
+    // that, too, but iOS 6 then takes the keyboard away from the page, and with it a text field like the one in Messages.
+    S.shield = [[UIView alloc] initWithFrame:[[nav view] bounds]];
+    [[nav view] addSubview:S.shield];
 
     static Look now, then;
     [[S.previous navigationItem] _setBackButtonPressed:NO];
     look_at(S.bar, &now);
 
     // Loads the page if it isn't there anymore, then says what happens. The app may do anything in there.
+    note_lists(S.page, 6);
+    S.told = GOES_BACK;
     [S.previous view];
     [S.current beginAppearanceTransition:NO animated:YES];
     [S.previous beginAppearanceTransition:YES animated:YES];
+    S.told = NOTHING;
     if (!still_there()) {
+        put_lists_back();
         give_up();
         return;
     }
@@ -945,13 +1050,18 @@ static void start(UINavigationController *nav) {
     }
     if (S.front) {
         [[S.bar superview] insertSubview:S.front aboveSubview:S.bar];
-        [S.bar setAlpha:0];
+        // Nobody can see this. With 0, UIKit would count the bar as hidden and make the page taller, and a list would slip.
+        [S.bar setAlpha:.001f];
     }
     UIPeripheralHost *host = [objc_getClass("UIPeripheralHost") sharedInstance];
     if ([host isOnScreen] && [[[host view] layer] respondsToSelector:@selector(setSublayerTransform:)])
         S.keys = [[host view] retain];
     S.timer = [[objc_getClass("NSTimer") timerWithTimeInterval:.05 target:target selector:@selector(tick:) userInfo:nil repeats:YES] retain];
     [[objc_getClass("NSRunLoop") mainRunLoop] addTimer:S.timer forMode:@"kCFRunLoopCommonModes"];
+    // There are new views now, so UIKit looks after the page once more. It does that before the page moves.
+    [[nav view] layoutIfNeeded];
+    [S.page setFrame:S.pageFrame];
+    put_lists_back();
     S.phase = FINGER;
 }
 
@@ -1058,6 +1168,20 @@ static BOOL wanted(void) {
 static IMP replace(const char *class, const char *method, IMP new) {
     return method_setImplementation(class_getInstanceMethod(objc_getClass(class), sel_registerName(method)), new);
 }
+static void replace_all(void) {
+    Origin top_page;
+    original_begin = (void *)replace("UIViewController", "beginAppearanceTransition:animated:", (IMP)begin);
+    original_leaves = (void *)replace("UIViewController", "isMovingFromParentViewController", (IMP)leaves);
+    original_comes = (void *)replace("UIViewController", "isMovingToParentViewController", (IMP)comes);
+    original_pages = (void *)replace("UINavigationController", "viewControllers", (IMP)pages);
+    original_top = (void *)replace("UINavigationController", "topViewController", (IMP)top);
+    original_visible = (void *)replace("UINavigationController", "visibleViewController", (IMP)visible);
+    original_leaving = (void *)replace("UINavigationController", "disappearingViewController", (IMP)leaving);
+    original_operation = (void *)replace("UINavigationController", "lastOperation", (IMP)operation);
+    original_animated = (void *)replace("UINavigationController", "wasLastOperationAnimated", (IMP)animated);
+    if (dladdr((const void *)original_top, &top_page))
+        uikit = top_page.start;
+}
 __attribute__((constructor)) static void setup(void) {
     if (!wanted())
         return;
@@ -1077,6 +1201,6 @@ __attribute__((constructor)) static void setup(void) {
     [center addObserver:target selector:@selector(stop:) name:@"UIApplicationWillResignActiveNotification" object:nil];
     [center addObserver:target selector:@selector(stop:) name:@"UIApplicationWillChangeStatusBarFrameNotification" object:nil];
     [center addObserver:target selector:@selector(keyboard:) name:@"UIKeyboardWillShowNotification" object:nil];
-    original_begin = (void *)replace("UIViewController", "beginAppearanceTransition:animated:", (IMP)begin);
+    replace_all();
     original_load = (void *)replace("UINavigationController", "loadView", (IMP)load);
 }

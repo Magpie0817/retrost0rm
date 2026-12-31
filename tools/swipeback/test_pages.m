@@ -27,6 +27,8 @@ extern void objc_autoreleasePoolPop(void *);
 
 static int failed;
 static const char *title;
+@class UIViewController;
+static UIViewController *A, *P, *C;
 // It must never come back: on an iPhone 7, iOS 6 apps wait for it forever
 #define CHECK_NAME(name) if (!strcmp(name, "CADisplayLink")) { failed++; printf("%s: waits for a CADisplayLink\n", title); }
 // A Mac has these classes itself
@@ -40,13 +42,21 @@ Class stand_in(const char *name) {
 }
 
 #define CHECK(what) do { if (!(what)) { failed++; printf("%s, line %d: %s\n", title, __LINE__, #what); } } while (0)
-static char calls[1000];
+static char calls[1000], answered[4000];
 static void say(const char *who, const char *what) {
     strcat(strcat(strcat(calls, who), what), " ");
 }
 static int rotation, ignored, pictures;
+static id focus;   // who has the keyboard
+static int alive;  // views
 static double pretended;
 double CACurrentMediaTime(void) { return pretended; }
+// Everything here is one program, so the test says who asks
+static BOOL uikit_asks;
+int dladdr(const void *address, Origin *o) {
+    o->start = uikit_asks || address == (const void *)original_top ? &uikit_asks : 0;
+    return 1;
+}
 
 // Drawing
 @implementation NSObject (Stand)
@@ -86,7 +96,7 @@ CFDataRef CGDataProviderCopyData(void *p) {
 @public
     CGRect frame;
     float alpha;
-    BOOL hidden, locked;
+    BOOL hidden, locked, dirty;
     UIView *super_;
     NSMutableArray *subs, *pans;
     StandInLayer *layer;
@@ -100,10 +110,11 @@ CFDataRef CGDataProviderCopyData(void *p) {
     pans = [NSMutableArray new];
     layer = [StandInLayer new];
     layer->view = self;
+    alive++;
     return self;
 }
 - (id)initWithImage:(id)image { CGRect r = {{0, 0}, {50, 30}}; CHECK(image); return [self initWithFrame:r]; }
-- (void)dealloc { [subs release]; [pans release]; [layer release]; [super dealloc]; }
+- (void)dealloc { alive--; [subs release]; [pans release]; [layer release]; [super dealloc]; }
 - (CGRect)frame { return frame; }
 - (CGRect)bounds { CGRect r = {{0, 0}, frame.size}; return r; }
 - (float)alpha { return alpha; }
@@ -115,19 +126,22 @@ CFDataRef CGDataProviderCopyData(void *p) {
 - (id)layer { return layer; }
 - (id)nextResponder { return owner ? owner : super_; }
 - (id)gestureRecognizers { return pans; }
-- (id)firstResponder { return nil; }
+- (id)firstResponder { return focus; }
+- (BOOL)becomeFirstResponder { CHECK(!S.told); focus = self; return YES; }
 - (BOOL)isDescendantOfView:(UIView *)view { return self == view || [super_ isDescendantOfView:view]; }
 - (void)setFrame:(CGRect)f { frame = f; }
 - (void)setAlpha:(float)a { alpha = a; }
 - (void)setBackgroundColor:(id)c {}
 - (void)setClipsToBounds:(BOOL)c {}
 - (void)setAutoresizesSubviews:(BOOL)r {}
-- (void)setUserInteractionEnabled:(BOOL)e { locked = !e; }
+// iOS 6 takes the keyboard away from a view that's switched off, and from everything inside
+- (void)setUserInteractionEnabled:(BOOL)e { locked = !e; if (locked && [focus isDescendantOfView:self]) focus = nil; }
 - (void)insert:(UIView *)view at:(unsigned long)index {
     [view retain];
     [view removeFromSuperview];
     [subs insertObject:view atIndex:index > [subs count] ? [subs count] : index];
     view->super_ = self;
+    dirty = YES;
     [view release];
 }
 - (void)addSubview:(UIView *)view { [self insert:view at:1000]; }
@@ -136,10 +150,16 @@ CFDataRef CGDataProviderCopyData(void *p) {
 - (void)removeFromSuperview {
     UIView *from = super_;
     super_ = nil;
-    if (from)
+    if (from) {
         [from->subs removeObjectIdenticalTo:self];
+        from->dirty = YES;
+    }
 }
-- (void)layoutIfNeeded {}
+- (void)layoutIfNeeded {
+    if (dirty && [owner respondsToSelector:@selector(layOut)])
+        [owner layOut];
+    dirty = NO;
+}
 - (void)addGestureRecognizer:(id)r { [pans addObject:r]; }
 - (CGPoint)convertPoint:(CGPoint)p toView:(UIView *)v {
     for (UIView *u = self; u; u = u->super_)
@@ -158,10 +178,25 @@ CFDataRef CGDataProviderCopyData(void *p) {
     return wrapper;
 }
 @end
+// A list that's 1000 points long and was scrolled to its end. If it gets taller, it moves, but not back again
+@implementation UIScrollView { @public CGPoint offset; CGSize content; }
+- (id)initWithFrame:(CGRect)f { self = [super initWithFrame:f]; content.width = f.size.width; content.height = 1000; offset.y = 1000 - f.size.height; return self; }
+- (CGPoint)contentOffset { return offset; }
+- (CGSize)contentSize { return content; }
+- (void)setContentOffset:(CGPoint)o { offset = o; }
+- (void)setFrame:(CGRect)f { [super setFrame:f]; if (offset.y > content.height - f.size.height) offset.y = content.height - f.size.height; }
+@end
 @implementation UIWindow @end
 @implementation UIImageView @end
 @implementation UISlider @end
-@implementation UIViewControllerWrapperView @end
+@implementation UIViewControllerWrapperView
+// A list at its end slips when its page gets taller, and stays there
+- (void)setFrame:(CGRect)f {
+    CHECK(self != S.page || S.phase == CLOSING || f.size.height == [self frame].size.height);
+    [super setFrame:f];
+    [[[self subviews] lastObject] setFrame:[self bounds]];
+}
+@end
 @implementation StandInLayer
 - (void)setHidden:(BOOL)h { view->hidden = h; }
 - (void)renderInContext:(void *)c {}
@@ -214,6 +249,8 @@ CFDataRef CGDataProviderCopyData(void *p) {
 - (void)updatePrompt {}
 @end
 
+static void ask(UIViewController *page, const char *what);
+
 // Controllers. The calls work like in 6.1.4: they count, the same direction again is quiet, the other one turns it around.
 // In the list of calls, C- means C will disappear, C-- it did, P+ and P++ the same for appear, N! that the delegate heard of it.
 @implementation UIViewController {
@@ -222,12 +259,12 @@ CFDataRef CGDataProviderCopyData(void *p) {
     UIView *view;
     UINavigationItem *item;
     int level, state;
-    BOOL appears, hidesTabs;
+    BOOL appears, hidesTabs, moves;
     UIViewController *presented;
     UITabBarController *tabs;
     void (*will)(BOOL);
 }
-- (id)init { CGRect r = {{0, 0}, {375, 603}}; view = [[UIView alloc] initWithFrame:r]; item = [UINavigationItem new]; return self; }
+- (id)init { CGRect r = {{0, 0}, {375, 603}}; view = [[UIScrollView alloc] initWithFrame:r]; item = [UINavigationItem new]; return self; }
 - (UIView *)view { return view; }
 - (BOOL)isViewLoaded { return view != nil; }
 - (int)_appearState { return state; }
@@ -236,6 +273,8 @@ CFDataRef CGDataProviderCopyData(void *p) {
 - (id)tabBarController { return tabs; }
 - (id)contentScrollView { return view; }
 - (BOOL)hidesBottomBarWhenPushed { return hidesTabs; }
+- (BOOL)isMovingFromParentViewController { return moves && !appears; }
+- (BOOL)isMovingToParentViewController { return moves && appears; }
 - (void)beginAppearanceTransition:(BOOL)a animated:(BOOL)n {
     level++;
     if (level >= 2) {
@@ -246,6 +285,7 @@ CFDataRef CGDataProviderCopyData(void *p) {
     appears = a;
     state = a ? 1 : 3;
     say(name, a ? "+" : "-");
+    ask(self, a ? "+" : "-");
     if (will)
         will(a);
 }
@@ -255,6 +295,7 @@ CFDataRef CGDataProviderCopyData(void *p) {
         return;
     state = appears ? 2 : 0;
     say(name, appears ? "++" : "--");
+    ask(self, appears ? "++" : "--");
 }
 @end
 @implementation UITabBarController { @public UIView *bar; BOOL away; id selected; }
@@ -268,9 +309,13 @@ CFDataRef CGDataProviderCopyData(void *p) {
     UINavigationBar *bar;
     UIView *stage;
     UIViewController *leaving;
-    BOOL barHidden, refuses;
+    BOOL barHidden, refuses, operationAnimated;
+    int operation;
     float inset;
 }
+- (UIViewController *)visibleViewController { return [pages lastObject]; }
+- (int)lastOperation { return operation; }
+- (BOOL)wasLastOperationAnimated { return operationAnimated; }
 - (id)viewControllers { return [[pages copy] autorelease]; }
 - (UIViewController *)topViewController { return [pages lastObject]; }
 - (UIViewController *)disappearingViewController { return leaving; }
@@ -281,7 +326,10 @@ CFDataRef CGDataProviderCopyData(void *p) {
 - (BOOL)_isTransitioning { return NO; }
 - (BOOL)_shouldPopFromLandscapeToPortraitOrientation { return NO; }
 - (BOOL)navigationBar:(id)b shouldPopItem:(id)i { return YES; }
-- (CGRect)_frameForViewController:(UIViewController *)c { CGRect r = {{0, barHidden ? 0 : 44}, {375, barHidden ? 647 : 603}}; return r; }
+// A bar that nobody can see doesn't take any room
+- (BOOL)seesBar { return !barHidden && [bar alpha] > 0; }
+- (CGRect)_frameForViewController:(UIViewController *)c { BOOL b = [self seesBar]; CGRect r = {{0, b ? 44 : 0}, {375, b ? 603 : 647}}; return r; }
+- (void)layOut { UIViewController *page = [pages lastObject]; [[[page view] superview] setFrame:[self _frameForViewController:page]]; }
 - (UIEdgeInsets)_expectedContentInsetDeltaForViewController:(UIViewController *)c { UIEdgeInsets i = {44, 0, 0, 0}; return i; }
 - (void)_applyScrollContentInsetDelta:(UIEdgeInsets)d toScrollView:(id)v { inset += d.top; }
 - (void)show:(UIViewController *)to from:(UIViewController *)from {
@@ -296,24 +344,63 @@ CFDataRef CGDataProviderCopyData(void *p) {
     [to endAppearanceTransition];
 }
 - (void)push:(UIViewController *)c {
+    BOOL before = uikit_asks;
+    uikit_asks = YES;
     UIViewController *from = [self topViewController];
     [pages addObject:c];
     [bar _pushNavigationItem:[c navigationItem] transition:0];
+    operation = 1, leaving = from, c->moves = YES;
     [self show:c from:from];
+    operation = 0, leaving = nil, c->moves = NO;
+    uikit_asks = before;
 }
 - (id)popViewControllerAnimated:(BOOL)animated {
     if (refuses)
         return nil;
+    BOOL before = uikit_asks;
+    uikit_asks = YES;
     UIViewController *from = [[[self topViewController] retain] autorelease];
     [pages removeLastObject];
     [bar disableAnimation];
     [bar popNavigationItem];
     [bar enableAnimation];
+    operation = 2, operationAnimated = animated, leaving = from, from->moves = YES;
     [self show:[self topViewController] from:from];
+    operation = 0, operationAnimated = NO, leaving = nil, from->moves = NO;
     say(name, "!");
+    uikit_asks = before;
     return from;
 }
 @end
+
+// Every page asks everything whenever it hears something: is it left for good, is it new, how many pages are there, is it one
+// of them, which one is on top and to be seen, what was the last step (1 push, 2 pop, * animated), and which page leaves.
+static UINavigationController *nav, *other;
+static const char *name_of(UIViewController *page) { return page ? page->name : "-"; }
+static void ask(UIViewController *page, const char *what) {
+    BOOL before = uikit_asks;
+    for (int by_uikit = 0; nav && by_uikit < 2; by_uikit++) {
+        char line[200];
+        uikit_asks = by_uikit;
+        id all = [nav viewControllers];
+        snprintf(line, sizeof line, "%s%s %d%d %u%s %s%s %d%s%s", page->name, what, [page isMovingFromParentViewController],
+                 [page isMovingToParentViewController], [all count], [all indexOfObjectIdenticalTo:page] == 0x7fffffffffffffff ? "" : "+",
+                 name_of([nav topViewController]), name_of([nav visibleViewController]), [nav lastOperation],
+                 [nav wasLastOperationAnimated] ? "*" : "", name_of([nav disappearingViewController]));
+        if (!by_uikit)
+            strcat(strcat(answered, line), "\n");
+        else
+            // UIKit itself always gets to hear how it is
+            CHECK([all count] == [nav->pages count] && [all lastObject] == [nav->pages lastObject] &&
+                  [nav topViewController] == [all lastObject] && [nav visibleViewController] == [all lastObject] &&
+                  [nav lastOperation] == nav->operation && [nav wasLastOperationAnimated] == nav->operationAnimated &&
+                  [nav disappearingViewController] == nav->leaving);
+    }
+    uikit_asks = before;
+    // One in another tab, for example, has nothing to do with it
+    CHECK([[other viewControllers] count] == 1 && [other topViewController] && ![other lastOperation] && ![other wasLastOperationAnimated] &&
+          ![other disappearingViewController]);
+}
 
 // The rest
 @implementation UIApplication
@@ -374,17 +461,17 @@ static BOOL timeless;
 
 // One app with three pages: A, then P, then C on top
 static UIWindow *window;
-static UINavigationController *nav;
-static UIViewController *A, *P, *C;
 static SkeuseEdgePan *pan;
 static UITouch *touch;
 static void *pool;
-static unsigned long countP, countC;
+static unsigned long countP, countC, countList;
+static int countViews;
 static void app(const char *name, const char *class) {
     title = name;
     pool = objc_autoreleasePoolPush();
     CGRect screen = {{0, 0}, {375, 667}}, inside = {{0, 20}, {375, 647}}, bar = {{0, 0}, {375, 44}};
     window = [[UIWindow alloc] initWithFrame:screen];
+    nav = nil;
     nav = [objc_getClass(class) new];
     nav->pages = [NSMutableArray new];
     [nav->view setFrame:inside];
@@ -398,6 +485,7 @@ static void app(const char *name, const char *class) {
     nav->state = 2;
     A = [UIViewController new], P = [UIViewController new], C = [UIViewController new];
     A->name = "A", P->name = "P", C->name = "C", nav->name = "N";
+    void *inner = objc_autoreleasePoolPush();
     [nav push:A];
     [nav push:P];
     [nav push:C];
@@ -406,19 +494,30 @@ static void app(const char *name, const char *class) {
     touch = [UITouch new];
     touch->view = C->view;
     typing = NO;
+    focus = nil;
     same_background = 1;
-    calls[0] = 0;
-    void *inner = objc_autoreleasePoolPush();
+    calls[0] = answered[0] = 0;
     objc_autoreleasePoolPop(inner);
-    countP = [P retainCount], countC = [C retainCount];
+    countP = [P retainCount], countC = [C retainCount], countList = [[C view] retainCount], countViews = alive;
 }
 static void act(void) {
     static int last;
+    [nav->view layoutIfNeeded];
     if ([pan state] >= BEGAN && [pan state] <= CANCELLED)
         [target pan:pan];
     last = [pan state];
     if (last >= ENDED)
         [pan reset];
+    // UIKit does this after every event
+    [nav->view layoutIfNeeded];
+    if (S.phase == FINGER) {
+        CHECK([S.page frame].origin.x == S.x && [S.page frame].origin.y == S.pageFrame.origin.y);
+        // Another finger can't reach anything
+        CGRect all = [[[nav->view subviews] lastObject] frame];
+        CHECK([[nav->view subviews] lastObject] == S.shield && all.origin.x == 0 && all.origin.y == 0);
+        CHECK(all.size.width == 375 && all.size.height == 647 && [S.shield isUserInteractionEnabled]);
+        CHECK([[C view] contentOffset].y == 1000 - 603);
+    }
 }
 static void down(float x, float y) {
     touch->p.x = x, touch->p.y = y;
@@ -450,6 +549,7 @@ static void rest(void) {
         [target tick:nil];
     }
 }
+static void hide_bar(BOOL a) { nav->barHidden = a; [nav layOut]; }
 // Whatever happened: nothing is left over, and nothing of the app is still changed
 static void clean(void) {
     CHECK(S.phase == NONE && !S.nav && !S.box && !S.front);
@@ -469,23 +569,31 @@ static void clean(void) {
         UIViewController *c = [nav->pages objectAtIndex:i];
         CHECK(c->level == 0 && c->state == (c == [nav topViewController] ? 2 : 0));
     }
-    CHECK(C->level == 0 && P->level == 0);
+    CHECK(C->level == 0 && P->level == 0 && !S.told && !L.count);
+    // The page in front, and its list, are where they were
+    if ([nav topViewController] == C || P->will != hide_bar)
+        CHECK([[[nav topViewController] view] contentOffset].y == 1000 - 603);
     objc_autoreleasePoolPop(pool);
 }
 #define CALLS(what) CHECK(!strcmp(calls, what)); if (strcmp(calls, what)) printf("   %s\n", calls)
+#define ANSWERS(what) CHECK(!strcmp(answered, what)); if (strcmp(answered, what)) printf("%s", answered)
 
 static void pop_now(BOOL a) { if (!a) { C->will = 0; [nav popViewControllerAnimated:YES]; } }
-static void hide_bar(BOOL a) { nav->barHidden = a; }
+static void put_away(BOOL a) { if (!a) focus = nil; }
+static void type_elsewhere(BOOL a) { if (a) focus = P->view; }
 
 int main(void) {
     void *whole = objc_autoreleasePoolPush();
     target = [[SkeuseSwipeBack alloc] init];
     ordinary_should_pop = class_getMethodImplementation(objc_getClass("UINavigationController"), @selector(navigationBar:shouldPopItem:));
-    original_begin = (void *)replace("UIViewController", "beginAppearanceTransition:animated:", (IMP)begin);
+    replace_all();
+    other = [UINavigationController new];
+    other->pages = [NSMutableArray new];
+    [other->pages addObject:[UIViewController new]];
 
     app("Past the middle", "UINavigationController");
     drag(60);
-    CHECK(S.phase == FINGER && [S.bar alpha] == 0 && timers == 1);
+    CHECK(S.phase == FINGER && [S.bar alpha] < .01f && timers == 1);
     CHECK([S.page frame].origin.x == 42);
     CHECK([S.box frame].size.width == 42 && [S.under frame].origin.x == whole_pixels(-.3f * (375 - 42)));
     CHECK([[nav->stage subviews] lastObject] == S.page && [P->view window] == window);
@@ -499,7 +607,7 @@ int main(void) {
     CALLS("C- P+ C-- P++ N! ");
     CHECK([nav topViewController] == P && ![C->view window]);
     clean();
-    CHECK([P retainCount] == countP && [C retainCount] == countC - 1);
+    CHECK([P retainCount] == countP && [C retainCount] == countC - 1 && alive == countViews);
 
     app("The page is at its end at once, and Core Animation shows the way", "UINavigationController");
     drag(200);
@@ -533,14 +641,67 @@ int main(void) {
     CHECK(!S.phase);
     clean();
 
+    app("The back button", "UINavigationController");
+    [nav popViewControllerAnimated:YES];
+    ANSWERS("C- 10 2 PP 2*C\nP+ 00 2+ PP 2*C\nC-- 10 2 PP 2*C\nP++ 00 2+ PP 2*C\n");
+    clean();
+
+    app("The same answers with the finger", "UINavigationController");
+    drag(200);
+    ANSWERS("C- 10 2 PP 2*C\nP+ 00 2+ PP 2*C\n");
+    answered[0] = 0;
+    up(NO);
+    rest();
+    ANSWERS("C-- 10 2 PP 2C\nP++ 00 2+ PP 2C\n");
+    clean();
+
     app("Let go early", "UINavigationController");
     drag(100);
+    CHECK([[nav viewControllers] count] == 3 && [nav topViewController] == C && ![nav lastOperation] && ![nav disappearingViewController]);
+    CHECK(![C isMovingFromParentViewController]);
+    answered[0] = 0;
     up(YES);
     rest();
+    ANSWERS("P- 00 3+ CC 1*P\nP-- 00 3+ CC 1*P\nC+ 01 3+ CC 2*-\nC++ 01 3+ CC 2*-\n");
     CALLS("C- P+ P- P-- C+ C++ ");
     CHECK([nav topViewController] == C && ![P->view superview]);
     clean();
-    CHECK([P retainCount] == countP && [C retainCount] == countC);
+    CHECK([P retainCount] == countP && [C retainCount] == countC && [[C view] retainCount] == countList && alive == countViews);
+
+    for (int kind = 0; kind < 3; kind++) {
+        app(kind ? kind == 1 ? "Let go early, and the app has put the keyboard away" : "Let go early, and another page wanted the keyboard" :
+            "Let go early while typing", "UINavigationController");
+        UIView *field = [UIView new];
+        [C->view addSubview:field];
+        focus = field;
+        typing = YES;
+        if (kind == 1)
+            C->will = put_away;
+        else if (kind)
+            P->will = type_elsewhere;
+        for (int i = 0; i < 2; i++) {
+            drag(100);
+            CHECK(kind || focus == field);
+            up(YES);
+            rest();
+            CHECK(focus == field);
+        }
+        CHECK(((StandInLayer *)[[[UIPeripheralHost sharedInstance] view] layer])->moved == 0);
+        clean();
+        CHECK([field retainCount] == 2);
+    }
+
+    app("All the way back while typing", "UINavigationController");
+    UIView *field = [UIView new];
+    [C->view addSubview:field];
+    focus = field;
+    typing = YES;
+    C->will = put_away;
+    drag(300);
+    up(YES);
+    rest();
+    CHECK(!focus && [nav topViewController] == P);
+    clean();
 
     app("A quick flick", "UINavigationController");
     drag(100);

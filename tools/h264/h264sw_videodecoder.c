@@ -305,6 +305,8 @@ static void finish(Dec *d) {
     int go_on = d->type == H264 && d->came && d->idr == NONE && !d->fields;
     if (d->ctx && d->type == H264) take_out(d);
     else if (d->ctx && avcodec_send_packet(d->ctx, NULL) >= 0) receive(d);
+    /* if the times began anew without an IDR picture, libavcodec has thrown away what came since: decode the group again */
+    if (go_on && d->early && d->gop_ok && npending(d)) { forget(d); gop_refeed(d); take_out(d); go_on = d->came; }
     while (npending(d)) emit_seq(d, oldest_pending(d), -12909, NULL);
     if (go_on) d->early = 1; else if (d->ctx) { forget(d); d->refeed = 1; }
 }

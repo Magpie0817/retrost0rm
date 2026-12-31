@@ -62,7 +62,7 @@ int dladdr(const void *address, Origin *o) {
 @implementation NSObject (Stand)
 - (void)setFill {}
 @end
-@interface UIImage : NSObject @end
+@interface UIImage : NSObject { @public id shows; } @end
 @implementation UIImage
 - (void *)CGImage { return self; }
 @end
@@ -70,18 +70,21 @@ int dladdr(const void *address, Origin *o) {
 @implementation UIColor
 + (id)colorWithWhite:(float)white alpha:(float)alpha { return [[self new] autorelease]; }
 @end
-@interface StandInLayer : NSObject { @public UIView *view; float moved; int ways; } @end
+@interface StandInLayer : NSObject { @public UIView *view; float moved; int ways; CGRect part; } @end
 static int all_ways;
+static id drawn;   // the buttons of the toolbar that was drawn last
 static int same_background = 1;
 void UIGraphicsBeginImageContextWithOptions(CGSize s, BOOL o, float f) { CHECK(s.width >= 1 && s.height >= 1); }
 void UIGraphicsEndImageContext(void) {}
 void *UIGraphicsGetCurrentContext(void) { return &pictures; }
-id UIGraphicsGetImageFromCurrentImageContext(void) { pictures++; return [[UIImage new] autorelease]; }
+id UIGraphicsGetImageFromCurrentImageContext(void) { pictures++; UIImage *i = [[UIImage new] autorelease]; i->shows = drawn; drawn = nil; return i; }
 void CGContextTranslateCTM(void *c, float x, float y) {}
 void CGContextFillRect(void *c, CGRect r) {}
 void *CGImageGetDataProvider(void *i) { return i; }
 CFDataRef CGDataProviderCopyData(void *p) {
     static unsigned char n;
+    if (((UIImage *)p)->shows)
+        return CFDataCreate(0, (const void *)&((UIImage *)p)->shows, sizeof(id));
     if (!same_background)
         n++;
     return CFDataCreate(0, &n, 1);
@@ -101,6 +104,7 @@ CFDataRef CGDataProviderCopyData(void *p) {
     NSMutableArray *subs, *pans;
     StandInLayer *layer;
     id owner;
+    UIImage *image;
 }
 - (id)init { CGRect r = {{0, 0}, {0, 0}}; return [self initWithFrame:r]; }
 - (id)initWithFrame:(CGRect)f {
@@ -113,7 +117,7 @@ CFDataRef CGDataProviderCopyData(void *p) {
     alive++;
     return self;
 }
-- (id)initWithImage:(id)image { CGRect r = {{0, 0}, {50, 30}}; CHECK(image); return [self initWithFrame:r]; }
+- (id)initWithImage:(id)i { CGRect r = {{0, 0}, {50, 30}}; CHECK(i); image = i; return [self initWithFrame:r]; }
 - (void)dealloc { alive--; [subs release]; [pans release]; [layer release]; [super dealloc]; }
 - (CGRect)frame { return frame; }
 - (CGRect)bounds { CGRect r = {{0, 0}, frame.size}; return r; }
@@ -145,8 +149,8 @@ CFDataRef CGDataProviderCopyData(void *p) {
     [view release];
 }
 - (void)addSubview:(UIView *)view { [self insert:view at:1000]; }
-- (void)insertSubview:(UIView *)v belowSubview:(UIView *)o { [self insert:v at:[subs indexOfObjectIdenticalTo:o]]; }
-- (void)insertSubview:(UIView *)v aboveSubview:(UIView *)o { [self insert:v at:[subs indexOfObjectIdenticalTo:o] + 1]; }
+- (void)insertSubview:(UIView *)v belowSubview:(UIView *)o { CHECK(o->super_ == self); [self insert:v at:[subs indexOfObjectIdenticalTo:o]]; }
+- (void)insertSubview:(UIView *)v aboveSubview:(UIView *)o { CHECK(o->super_ == self); [self insert:v at:[subs indexOfObjectIdenticalTo:o] + 1]; }
 - (void)removeFromSuperview {
     UIView *from = super_;
     super_ = nil;
@@ -199,7 +203,8 @@ CFDataRef CGDataProviderCopyData(void *p) {
 @end
 @implementation StandInLayer
 - (void)setHidden:(BOOL)h { view->hidden = h; }
-- (void)renderInContext:(void *)c {}
+- (void)renderInContext:(void *)c { CHECK(!view->hidden); drawn = is(view, "UIToolbar") ? [view items] : nil; }
+- (void)setContentsRect:(CGRect)r { part = r; }
 - (void)removeAllAnimations { all_ways -= ways; ways = 0; }
 - (void)addAnimation:(id)a forKey:(id)k { CHECK(a && k); ways++; all_ways++; }
 - (void)removeAnimationForKey:(id)k { [self removeAllAnimations]; }
@@ -249,6 +254,13 @@ CFDataRef CGDataProviderCopyData(void *p) {
 - (void)updatePrompt {}
 @end
 
+// The toolbar. A real one is taken out of the view when it's hidden, and stays where it moved to
+@implementation UIToolbar { @public id items; BOOL translucent; }
+- (id)items { return items; }
+- (void)setItems:(id)i animated:(BOOL)a { CHECK(!a); if ([focus isDescendantOfView:self]) focus = nil; items = i; }
+- (BOOL)isTranslucent { return translucent; }
+@end
+
 static void ask(UIViewController *page, const char *what);
 
 // Controllers. The calls work like in 6.1.4: they count, the same direction again is quiet, the other one turns it around.
@@ -263,7 +275,9 @@ static void ask(UIViewController *page, const char *what);
     UIViewController *presented;
     UITabBarController *tabs;
     void (*will)(BOOL);
+    id tools;
 }
+- (id)toolbarItems { return tools; }
 - (id)init { CGRect r = {{0, 0}, {375, 603}}; view = [[UIScrollView alloc] initWithFrame:r]; item = [UINavigationItem new]; return self; }
 - (UIView *)view { return view; }
 - (BOOL)isViewLoaded { return view != nil; }
@@ -302,6 +316,7 @@ static void ask(UIViewController *page, const char *what);
 - (UIView *)tabBar { return bar; }
 - (BOOL)_isBarHidden { return away; }
 - (id)_selectedViewControllerInTabBar { return selected; }
+- (id)selected { return selected; }
 @end
 @implementation UINavigationController {
 @public
@@ -312,6 +327,39 @@ static void ask(UIViewController *page, const char *what);
     BOOL barHidden, refuses, operationAnimated;
     int operation;
     float inset;
+    UIToolbar *tools;
+    unsigned _navigationControllerFlags;
+}
+- (UIToolbar *)_existingToolbar { return tools; }
+- (BOOL)isToolbarHidden { return !(_navigationControllerFlags & 8); }
+- (void)moveToolbar:(BOOL)shown animated:(BOOL)a {
+    if (shown == ![self isToolbarHidden])
+        return;
+    BOOL before = uikit_asks;
+    uikit_asks = YES;
+    CGRect r = {{0, shown ? 647 - 44 : 647}, {375, 44}};
+    [tools setFrame:r];
+    tools->hidden = !shown;
+    if (a)
+        [tools->layer addAnimation:tools forKey:tools];
+    if (shown)
+        [view addSubview:tools], tools->items = [[self topViewController] toolbarItems];
+    else
+        [tools removeFromSuperview];
+    _navigationControllerFlags ^= 8;
+    [self layOut];
+    uikit_asks = before;
+}
+// A page can do without the bar at the bottom. That's the tab bar if there is one, and else the toolbar
+- (void)hideOrShowBottom {
+    BOOL away = NO, was = (_navigationControllerFlags & 0x100000) != 0;
+    for (unsigned i = 0; i < [pages count]; i++)
+        away |= [[pages objectAtIndex:i] hidesBottomBarWhenPushed];
+    if (away == was || (!was && ![tabs selected] && [self isToolbarHidden]))
+        return;
+    if (![tabs selected])
+        [self moveToolbar:!away animated:NO];
+    _navigationControllerFlags ^= 0x100000;
 }
 - (UIViewController *)visibleViewController { return [pages lastObject]; }
 - (int)lastOperation { return operation; }
@@ -328,11 +376,20 @@ static void ask(UIViewController *page, const char *what);
 - (BOOL)navigationBar:(id)b shouldPopItem:(id)i { return YES; }
 // A bar that nobody can see doesn't take any room
 - (BOOL)seesBar { return !barHidden && [bar alpha] > 0; }
-- (CGRect)_frameForViewController:(UIViewController *)c { BOOL b = [self seesBar]; CGRect r = {{0, b ? 44 : 0}, {375, b ? 603 : 647}}; return r; }
+- (CGRect)_frameForViewController:(UIViewController *)c {
+    BOOL b = [self seesBar];
+    CGRect r = {{0, b ? 44 : 0}, {375, b ? 603 : 647}};
+    if (![self isToolbarHidden] && !tools->translucent)
+        r.size.height -= 44;
+    return r;
+}
 - (void)layOut { UIViewController *page = [pages lastObject]; [[[page view] superview] setFrame:[self _frameForViewController:page]]; }
 - (UIEdgeInsets)_expectedContentInsetDeltaForViewController:(UIViewController *)c { UIEdgeInsets i = {44, 0, 0, 0}; return i; }
 - (void)_applyScrollContentInsetDelta:(UIEdgeInsets)d toScrollView:(id)v { inset += d.top; }
 - (void)show:(UIViewController *)to from:(UIViewController *)from {
+    [self hideOrShowBottom];
+    if (![self isToolbarHidden])
+        [tools setItems:[to toolbarItems] animated:NO];
     [from beginAppearanceTransition:NO animated:NO];
     [to beginAppearanceTransition:YES animated:NO];
     UIView *old = [[from view] superview];
@@ -466,6 +523,8 @@ static UITouch *touch;
 static void *pool;
 static unsigned long countP, countC, countList;
 static int countViews;
+static float placeC, placeP;
+static void remember(void) { placeC = [[C view] contentOffset].y, placeP = [[P view] contentOffset].y; }
 static void app(const char *name, const char *class) {
     title = name;
     pool = objc_autoreleasePoolPush();
@@ -481,6 +540,9 @@ static void app(const char *name, const char *class) {
     nav->stage = [[UIView alloc] initWithFrame:all];
     [nav->view addSubview:nav->stage];
     [nav->view addSubview:nav->bar];
+    CGRect low = {{0, 647}, {375, 44}};
+    nav->tools = [[UIToolbar alloc] initWithFrame:low];
+    nav->tools->hidden = YES;
     [window addSubview:nav->view];
     nav->state = 2;
     A = [UIViewController new], P = [UIViewController new], C = [UIViewController new];
@@ -498,6 +560,7 @@ static void app(const char *name, const char *class) {
     same_background = 1;
     calls[0] = answered[0] = 0;
     objc_autoreleasePoolPop(inner);
+    remember();
     countP = [P retainCount], countC = [C retainCount], countList = [[C view] retainCount], countViews = alive;
 }
 static void act(void) {
@@ -516,7 +579,7 @@ static void act(void) {
         CGRect all = [[[nav->view subviews] lastObject] frame];
         CHECK([[nav->view subviews] lastObject] == S.shield && all.origin.x == 0 && all.origin.y == 0);
         CHECK(all.size.width == 375 && all.size.height == 647 && [S.shield isUserInteractionEnabled]);
-        CHECK([[C view] contentOffset].y == 1000 - 603);
+        CHECK([[C view] contentOffset].y == placeC);
     }
 }
 static void down(float x, float y) {
@@ -549,17 +612,32 @@ static void rest(void) {
         [target tick:nil];
     }
 }
-static void hide_bar(BOOL a) { nav->barHidden = a; [nav layOut]; }
+static void hide_bar(BOOL a) {
+    nav->barHidden = a;
+    if (a)
+        [nav->bar removeFromSuperview];
+    else if (![nav->bar superview])
+        [nav->view insertSubview:nav->bar aboveSubview:nav->stage];
+    [nav layOut];
+}
+static void show_tools(BOOL a) { [nav moveToolbar:a animated:YES]; }
+static void hide_tools(BOOL a) { [nav moveToolbar:!a animated:YES]; }
+static void hide_both(BOOL a) { hide_tools(a); hide_bar(a); }
+static void hide_both_later(BOOL a) { hide_bar(a); hide_tools(a); }
 // Whatever happened: nothing is left over, and nothing of the app is still changed
 static void clean(void) {
-    CHECK(S.phase == NONE && !S.nav && !S.box && !S.front);
+    CHECK(S.phase == NONE && !S.nav && !S.box && !S.front && !S.tools && !S.toolsNow && !S.toolsThen);
     CHECK(!rotation && !ignored && !timers);
-    CHECK([[nav->stage subviews] count] == 1 && [[nav->view subviews] count] == 2);
+    BOOL tools = ![nav isToolbarHidden];
+    CHECK([[nav->stage subviews] count] == 1 && [[nav->view subviews] count] == 1 + !nav->barHidden + tools);
+    CHECK([nav->tools alpha] == 1 && !((StandInLayer *)[nav->tools layer])->ways && [nav->tools isHidden] == !tools);
+    CHECK(!tools || [nav->tools items] == [[nav topViewController] toolbarItems]);
     CHECK([nav->bar alpha] == 1 && ![nav->bar isHidden] && [nav->bar isUserInteractionEnabled]);
     UIView *page = [[[nav topViewController] view] superview];
     CHECK([page superview] == nav->stage && [page frame].origin.x == 0 && [page isUserInteractionEnabled]);
     CHECK(!((StandInLayer *)[page layer])->ways);
     CHECK([page frame].origin.y == (nav->barHidden ? 0 : 44));
+    CHECK([page frame].size.height == 647 - [page frame].origin.y - (tools && !nav->tools->translucent ? 44 : 0));
     CHECK([nav->bar topItem] == [[nav topViewController] navigationItem] && !nav->bar->still);
     CHECK([[nav->bar subviews] count] == ([nav->pages count] > 1 ? 2 : 1));
     for (unsigned i = 0; i < [[nav->bar subviews] count]; i++)
@@ -571,8 +649,8 @@ static void clean(void) {
     }
     CHECK(C->level == 0 && P->level == 0 && !S.told && !L.count);
     // The page in front, and its list, are where they were
-    if ([nav topViewController] == C || P->will != hide_bar)
-        CHECK([[[nav topViewController] view] contentOffset].y == 1000 - 603);
+    if ([nav topViewController] == C || !P->will)
+        CHECK([[[nav topViewController] view] contentOffset].y == ([nav topViewController] == C ? placeC : placeP));
     objc_autoreleasePoolPop(pool);
 }
 #define CALLS(what) CHECK(!strcmp(calls, what)); if (strcmp(calls, what)) printf("   %s\n", calls)
@@ -581,6 +659,40 @@ static void clean(void) {
 static void pop_now(BOOL a) { if (!a) { C->will = 0; [nav popViewControllerAnimated:YES]; } }
 static void put_away(BOOL a) { if (!a) focus = nil; }
 static void type_elsewhere(BOOL a) { if (a) focus = P->view; }
+
+// Both lists at their ends, on pages that are this high
+static void heights(float c, float p) {
+    CGRect one = {{0, 0}, {375, c}}, two = {{0, 0}, {375, p}};
+    CGPoint end = {0, 1000 - c}, other_end = {0, 1000 - p};
+    [C->view setFrame:one], [C->view setContentOffset:end];
+    [P->view setFrame:two], [P->view setContentOffset:other_end];
+    remember();
+}
+static void go_back_now(void) {
+    [nav popViewControllerAnimated:YES];
+    move(110, 300);
+    up(NO);
+}
+static void let_go_now(BOOL rested) {
+    up(rested);
+    // Everything that moves glides along
+    CHECK(S.phase == REST && (!S.toolsNow || ((StandInLayer *)[S.toolsNow layer])->ways));
+    CHECK(!S.toolsThen || ((StandInLayer *)[S.toolsThen layer])->ways || (S.toolsStay && ![nav->tools isTranslucent]));
+    rest();
+}
+static void part_way(float to, int views) {
+    drag(to);
+    CHECK(S.phase == FINGER && [nav->tools items] == [C toolbarItems]);
+    CHECK(!S.tools == !(S.toolsNow || S.toolsThen) && !S.toolsNow + !S.toolsThen == 2 - views);
+    CHECK(S.tools ? [nav->tools alpha] > 0 && [nav->tools alpha] < .01f && !((StandInLayer *)[nav->tools layer])->ways : [nav->tools alpha] == 1);
+    // The picture of this page's toolbar is above everything but the clear sheet
+    id all = [nav->view subviews];
+    CHECK(!S.toolsNow || [all objectAtIndex:[all count] - 2 - (S.front && [[S.front superview] subviews] == all)] == S.toolsNow);
+    CHECK(!S.toolsNow || S.toolsNow->image->shows == [C toolbarItems]);
+    CHECK(!S.toolsThen || S.toolsThen->image->shows == [P toolbarItems]);
+}
+#define PLACE(view, a, b, c, d) do { CGRect r = [view frame]; CHECK(r.origin.x == (a) && r.origin.y == (b) && r.size.width == (c) && r.size.height == (d)); } while (0)
+#define BEHIND whole_pixels(-.3f * (375 - S.x))
 
 int main(void) {
     void *whole = objc_autoreleasePoolPush();
@@ -821,7 +933,8 @@ int main(void) {
     nav->tabs = tabs;
     C->hidesTabs = YES;
     drag(100);
-    CHECK(S.tabs && [S.tabs frame].origin.y == 647 - 49 && [S.under frame].size.height == 603 - 49 && tabs->bar->hidden);
+    CHECK(S.tabs && [S.under frame].size.height == 603 - 49 && tabs->bar->hidden);
+    PLACE(S.tabs, BEHIND, 647 - 49 - 6, 375, 49 + 6);
     StandInLayer *keys = [[[UIPeripheralHost sharedInstance] view] layer];
     CHECK(keys->moved == S.x && S.x > 0);
     CHECK(S.count == 2 + 2 + 2);
@@ -836,6 +949,142 @@ int main(void) {
     CHECK(keys->moved == 375);
     [target keyboard:nil];
     CHECK(keys->moved == 0);
+    clean();
+
+    // Toolbars. They have a shadow of six points above them.
+    // Each one: let go early, all the way, and the app goes back by itself in the meantime
+    for (int back = 0; back < 3; back++) {
+#define TOOLBARS(name, pictures, ...) \
+        { \
+            app(name, "UINavigationController"); \
+            C->tools = @"c", P->tools = @"p"; \
+            __VA_ARGS__; \
+            unsigned long count = [nav->tools retainCount]; \
+            countViews = alive; \
+            part_way(100, pictures);
+#define TOOLBARS_END \
+            back == 2 ? go_back_now() : let_go_now(!back); \
+            CHECK([nav topViewController] == (back ? P : C)); \
+            clean(); \
+            CHECK(alive == countViews && (back || [nav->tools retainCount] == count)); \
+        }
+
+        TOOLBARS("A toolbar only on this page", 1, [nav moveToolbar:YES animated:NO]; P->will = hide_tools; heights(559, 603))
+        PLACE(S.toolsNow, S.x, 647 - 44 - 6, 375, 50);
+        CHECK([S.toolsNow alpha] == 1 && [S.page frame].size.height == 559 && [S.under frame].size.height == 603);
+        TOOLBARS_END
+
+        TOOLBARS("A toolbar only on the page before", 1, P->will = show_tools; heights(603, 559))
+        PLACE(S.toolsThen, BEHIND, 647 - 44 - 6, 375, 50);
+        CHECK([S.toolsThen superview] == S.box && [S.page frame].size.height == 603 && [S.under frame].size.height == 559);
+        CHECK([[S.box subviews] indexOfObjectIdenticalTo:S.toolsThen] < [[S.box subviews] indexOfObjectIdenticalTo:S.dim]);
+        TOOLBARS_END
+
+        TOOLBARS("This page doesn't want the toolbar", 1, nav->tools->items = @"c"; nav->_navigationControllerFlags = 0x100000; C->hidesTabs = YES; heights(603, 559))
+        PLACE(S.toolsThen, BEHIND, 647 - 44 - 6, 375, 50);
+        CHECK([S.toolsThen superview] == S.box && [S.under frame].size.height == 559 && [nav isToolbarHidden] && [nav->tools isHidden]);
+        TOOLBARS_END
+
+        TOOLBARS("Neither page wants the toolbar", 0, nav->tools->items = @"c"; nav->_navigationControllerFlags = 0x100000; C->hidesTabs = P->hidesTabs = YES)
+        CHECK([S.under frame].size.height == 603);
+        TOOLBARS_END
+
+        TOOLBARS("The app has hidden its toolbar", 0, nav->tools->items = @"c"; C->hidesTabs = YES)
+        CHECK([S.under frame].size.height == 603);
+        TOOLBARS_END
+
+        TOOLBARS("Two toolbars", 2, [nav moveToolbar:YES animated:NO]; heights(559, 559))
+        PLACE(S.toolsNow, 0, 647 - 44, 375, 44);
+        PLACE(S.toolsThen, 0, 647 - 44 - 6, 375, 50);
+        CHECK([S.toolsNow alpha] == 1 - S.x / 375 && [S.toolsThen alpha] == 1 && [S.toolsThen superview] == nav->view);
+        CHECK(((StandInLayer *)[S.toolsNow layer])->part.origin.y == .12f && ((StandInLayer *)[S.toolsNow layer])->part.size.height == 1 - .12f);
+        CHECK([S.under frame].size.height == 559 && [S.page frame].size.height == 559);
+        TOOLBARS_END
+
+        TOOLBARS("Two toolbars that shine through", 2, nav->tools->translucent = YES; [nav moveToolbar:YES animated:NO])
+        PLACE(S.toolsNow, 0, 647 - 44 - 6, 375, 50);
+        PLACE(S.toolsThen, 0, 647 - 44 - 6, 375, 50);
+        CHECK([S.toolsNow alpha] == 1 - S.x / 375 && [S.toolsThen alpha] == S.x / 375);
+        CHECK(!((StandInLayer *)[S.toolsNow layer])->part.size.height && [S.under frame].size.height == 603);
+        TOOLBARS_END
+
+        TOOLBARS("This page doesn't want the toolbar, which shines through", 1, nav->tools->translucent = YES; nav->tools->items = @"c"; nav->_navigationControllerFlags = 0x100000; C->hidesTabs = YES)
+        CHECK(S.toolsThen && [S.under frame].size.height == 603);
+        TOOLBARS_END
+
+        TOOLBARS("The same toolbar on both pages", 0, C->tools = P->tools; [nav moveToolbar:YES animated:NO]; heights(559, 559))
+        CHECK([nav->tools alpha] == 1);
+        TOOLBARS_END
+
+        TOOLBARS("First the toolbar goes, then the bar", 1, [nav moveToolbar:YES animated:NO]; P->will = hide_both; heights(559, 647))
+        PLACE(S.toolsNow, S.x, 647 - 44 - 6, 375, 50);
+        CHECK(S.barLeaves && [S.front frame].origin.x == S.x && [S.front superview] == nav->view && [S.under frame].size.height == 647);
+        TOOLBARS_END
+
+        TOOLBARS("First the bar goes, then the toolbar", 1, [nav moveToolbar:YES animated:NO]; P->will = hide_both_later; heights(559, 647))
+        TOOLBARS_END
+    }
+
+    app("Typing in the toolbar", "UINavigationController");
+    C->tools = @"c", P->tools = @"p";
+    [nav moveToolbar:YES animated:NO];
+    heights(559, 559);
+    UIView *search = [UIView new];
+    [nav->tools addSubview:search];
+    focus = search;
+    typing = YES;
+    part_way(100, 1);
+    CHECK(focus == search && S.keys);
+    PLACE(S.toolsNow, S.x, 647 - 44 - 6, 375, 50);
+    up(YES);
+    rest();
+    CHECK(focus == search);
+    clean();
+
+    app("The toolbar still has the width from before the iPhone was turned", "UINavigationController");
+    C->hidesTabs = YES;
+    nav->_navigationControllerFlags = 0x100000;
+    CGRect wide = {{0, 647}, {667, 32}};
+    [nav->tools setFrame:wide];
+    drag(100);
+    CHECK(S.phase == FINGER && !S.tools && !S.toolsThen && [S.under frame].size.height == 603);
+    up(YES);
+    rest();
+    clean();
+
+    for (int back = 0; back < 2; back++) {
+        app("A toolbar on both pages, and a tab bar only on the page before", "UINavigationController");
+        C->tools = @"c", P->tools = @"p";
+        UITabBarController *tabs = [UITabBarController new];
+        CGRect low = {{0, 0}, {375, 49}};
+        tabs->bar = [[UIView alloc] initWithFrame:low];
+        tabs->bar->hidden = tabs->away = YES;
+        tabs->selected = nav;
+        nav->tabs = tabs;
+        C->hidesTabs = YES;
+        [nav moveToolbar:YES animated:NO];
+        nav->_navigationControllerFlags |= 0x100000;
+        heights(559, 510);
+        part_way(100, 2);
+        PLACE(S.toolsNow, S.x, 647 - 44 - 6, 375, 50);
+        PLACE(S.toolsThen, BEHIND, 647 - 49 - 44 - 6, 375, 50);
+        PLACE(S.tabs, BEHIND, 647 - 49 - 6, 375, 55);
+        CHECK([S.toolsThen superview] == S.box && [S.toolsNow alpha] == 1 && [S.under frame].size.height == 510);
+        up(!back);
+        rest();
+        placeP = [[P view] contentOffset].y;   // There's no real tab bar here
+        clean();
+    }
+
+    app("The tab bar comes back, and a toolbar that never was doesn't", "UINavigationController");
+    nav->tabs = tabs;
+    tabs->selected = nav;
+    C->hidesTabs = YES;
+    nav->_navigationControllerFlags = 0x100000;
+    drag(100);
+    CHECK(S.tabs && !S.tools && !S.toolsThen && [S.under frame].size.height == 603 - 49);
+    up(YES);
+    rest();
     clean();
 
     // Where nothing may happen

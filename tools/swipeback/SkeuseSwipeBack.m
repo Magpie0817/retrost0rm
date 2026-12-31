@@ -1,5 +1,6 @@
 // Swipe from the left edge to go back, like iOS 7 and later: the page follows the finger, the one before it waits
-// underneath, and the bar's title and buttons change along with it, moving the way iOS 6 moves them.
+// underneath, and the bar's title and buttons change along with it, moving the way iOS 6 moves them. Toolbars at the bottom
+// come and go with their page.
 //
 // While the finger is down, the navigation controller doesn't change: this only moves views and shows pictures of the
 // bar. When it lets go, Core Animation carries everything the rest of the way, starting as fast as the finger was, so
@@ -20,6 +21,7 @@ typedef struct { float top, left, bottom, right; } UIEdgeInsets;
 typedef struct { unsigned long location, length; } NSRange;
 typedef struct { float m11, m12, m13, m14, m21, m22, m23, m24, m31, m32, m33, m34, m41, m42, m43, m44; } CATransform3D;
 typedef struct objc_method *Method;
+typedef struct objc_ivar *Ivar;
 typedef void (*IMP)(void);
 typedef const struct __CFData *CFDataRef;
 #define nil ((id)0)
@@ -31,6 +33,8 @@ extern SEL sel_registerName(const char *);
 extern Method class_getInstanceMethod(Class, SEL), class_getClassMethod(Class, SEL);
 extern IMP method_getImplementation(Method), method_setImplementation(Method, IMP), class_getMethodImplementation(Class, SEL);
 extern const char *method_getTypeEncoding(Method);
+extern Ivar class_getInstanceVariable(Class, const char *);
+extern long ivar_getOffset(Ivar);
 extern int strcmp(const char *, const char *), strncmp(const char *, const char *, unsigned long);
 extern char *strstr(const char *, const char *);
 extern unsigned long strlen(const char *);
@@ -94,6 +98,7 @@ __attribute__((objc_root_class)) @interface NSObject {
 - (void *)CGImage;
 - (void)renderInContext:(void *)context;
 - (void)setHidden:(BOOL)hidden;
+- (void)setContentsRect:(CGRect)rect;
 - (void)setSublayerTransform:(CATransform3D)transform;
 - (void)removeAllAnimations;
 - (void)removeAnimationForKey:(id)key;
@@ -178,6 +183,11 @@ __attribute__((objc_root_class)) @interface NSObject {
 - (void)_setLeftViews:(id)left rightViews:(id)right;
 - (void)updatePrompt;
 @end
+@interface UIToolbar : UIView
+- (id)items;
+- (void)setItems:(id)items animated:(BOOL)animated;
+- (BOOL)isTranslucent;
+@end
 @interface UIViewController : NSObject
 - (UIView *)view;
 - (BOOL)isViewLoaded;
@@ -187,6 +197,7 @@ __attribute__((objc_root_class)) @interface NSObject {
 - (id)tabBarController;
 - (id)contentScrollView;
 - (BOOL)hidesBottomBarWhenPushed;
+- (id)toolbarItems;
 - (void)beginAppearanceTransition:(BOOL)appears animated:(BOOL)animated;
 - (void)endAppearanceTransition;
 @end
@@ -202,6 +213,8 @@ __attribute__((objc_root_class)) @interface NSObject {
 - (UINavigationBar *)navigationBar;
 - (UIView *)navigationTransitionView;
 - (BOOL)isNavigationBarHidden;
+- (UIToolbar *)_existingToolbar;
+- (BOOL)isToolbarHidden;
 - (BOOL)needsDeferredTransition;
 - (BOOL)_isTransitioning;
 - (BOOL)_shouldPopFromLandscapeToPortraitOrientation;
@@ -267,6 +280,12 @@ static const struct { const char *class, *method, *types; } needed[] = {
     {"UINavigationController", "_frameForViewController:", "{CGRect={CGPoint=ff}{CGSize=ff}}12@0:4@8"},
     {"UINavigationController", "_expectedContentInsetDeltaForViewController:", "{UIEdgeInsets=ffff}12@0:4@8"},
     {"UINavigationController", "_applyScrollContentInsetDelta:toScrollView:", "v28@0:4{UIEdgeInsets=ffff}8@24"},
+    {"UINavigationController", "_existingToolbar", "@8@0:4"},
+    {"UINavigationController", "isToolbarHidden", "c8@0:4"},
+    {"UIViewController", "toolbarItems", "@8@0:4"},
+    {"UIToolbar", "items", "@8@0:4"},
+    {"UIToolbar", "setItems:animated:", "v16@0:4@8c12"},
+    {"UIToolbar", "isTranslucent", "c8@0:4"},
     {"UITabBarController", "_isBarHidden", "c8@0:4"},
     {"UITabBarController", "_selectedViewControllerInTabBar", "@8@0:4"},
     {"UINavigationBar", "_backgroundView", "@8@0:4"},
@@ -323,9 +342,11 @@ static struct {
     UIView *window, *stage, *page, *under, *box, *dim, *shadow, *tabs, *shield;
     UINavigationBar *bar;
     UIView *front;
-    BOOL barLeaves;
-    float barAlpha;
-    CGRect pageFrame, underFrame, tabsFrame, barFrame;
+    UIToolbar *tools;
+    UIView *toolsNow, *toolsThen;
+    BOOL barLeaves, toolsStay;
+    float barAlpha, toolsAlpha;
+    CGRect pageFrame, underFrame, tabsFrame, barFrame, toolsNowFrame, toolsThenFrame;
     float width, x;
     UIEdgeInsets insets;
     id scroll, keys, timer, focus;
@@ -507,16 +528,16 @@ typedef struct { UIView *view; id picture; CGRect frame; float alpha; int kind; 
 typedef struct { Thing things[16]; int count; BOOL complete; id background; CGRect title, button; BOOL hasTitle, hasButton; } Look;
 enum { OTHER, TITLE, BUTTON };
 
-static id picture_of(UIView *view, float extra) {
+static id picture_of(UIView *view, float above, float below) {
     CGRect b = [view bounds];
-    CGSize size = {b.size.width, b.size.height + extra};
+    CGSize size = {b.size.width, above + b.size.height + below};
     if (size.width < 1 || size.height < 1 || size.width > 1400 || size.height > 1400)
         return nil;
     UIGraphicsBeginImageContextWithOptions(size, NO, 0);
     void *context = UIGraphicsGetCurrentContext();
     id picture = nil;
     if (context) {
-        CGContextTranslateCTM(context, -b.origin.x, -b.origin.y);
+        CGContextTranslateCTM(context, -b.origin.x, above - b.origin.y);
         [[view layer] renderInContext:context];
         picture = UIGraphicsGetImageFromCurrentImageContext();
     }
@@ -532,7 +553,7 @@ static void look_at(UINavigationBar *bar, Look *look) {
         UIView *view = [views objectAtIndex:i];
         if (view == background || [view isHidden] || [view alpha] < .01f)
             continue;
-        id picture = picture_of(view, 0);
+        id picture = picture_of(view, 0, 0);
         if (!picture)
             continue;
         if (look->count == 16) {
@@ -556,7 +577,7 @@ static void look_at(UINavigationBar *bar, Look *look) {
     // The bar without its things. This stays between two pictures of the screen, so nobody sees them go.
     for (int i = 0; i < look->count; i++)
         [[look->things[i].view layer] setHidden:YES];
-    look->background = picture_of(bar, BAR_SHADOW);
+    look->background = picture_of(bar, 0, BAR_SHADOW);
     for (int i = 0; i < look->count; i++)
         [[look->things[i].view layer] setHidden:NO];
     if (!look->background)
@@ -575,6 +596,11 @@ static BOOL same_picture(id a, id b) {
 static BOOL empty(id text) {
     return ![text length];
 }
+// Somebody is typing in this bar, so nothing in it may be taken out, not even for a moment
+static BOOL typing_in(UIView *bar) {
+    id focus = [S.window firstResponder];
+    return is(focus, "UIView") && [focus isDescendantOfView:bar];
+}
 // The bar can show its earlier state for a moment, if that doesn't disturb anybody
 static BOOL can_look_back(void) {
     UINavigationItem *top = [S.current navigationItem], *before = [S.previous navigationItem];
@@ -584,8 +610,7 @@ static BOOL can_look_back(void) {
         return NO;
     if (!empty([top prompt]) || !empty([before prompt]))
         return NO;
-    id focus = [S.window firstResponder];
-    if (is(focus, "UIView") && [focus isDescendantOfView:S.bar])
+    if (typing_in(S.bar))
         return NO;
     if (is(S.nav, "ABPeoplePickerNavigationController"))
         return YES;
@@ -689,6 +714,12 @@ static void place(float x) {
     [S.box setFrame:box];
     set_x(S.under, S.underFrame, S.underFrame.origin.x - S.pageFrame.origin.x - behind);
     set_x(S.tabs, S.tabsFrame, -behind);
+    set_x(S.toolsNow, S.toolsNowFrame, S.toolsStay ? 0 : x);
+    set_x(S.toolsThen, S.toolsThenFrame, S.toolsStay ? 0 : -behind);
+    if (S.toolsStay) {
+        [S.toolsNow setAlpha:1 - part];
+        [S.toolsThen setAlpha:[S.tools isTranslucent] ? part : 1];
+    }
     [S.dim setFrame:all];
     [S.dim setAlpha:.1f * (1 - part)];
     CGRect shadow = {{x - 10, 0}, {10, box.size.height}};
@@ -723,11 +754,12 @@ static void show_way(id layer, id path, id key, id from, double time, id timing,
     [layer addAnimation:way forKey:key];
 }
 static void glide(float x, double time) {
-    static Spot spots[7 + sizeof S.parts / sizeof *S.parts];
-    UIView *views[] = {S.page, S.box, S.under, S.tabs, S.dim, S.shadow, S.front};
+    UIView *views[] = {S.page, S.box, S.under, S.tabs, S.dim, S.shadow, S.front, S.toolsNow, S.toolsThen};
+    enum { VIEWS = sizeof views / sizeof *views };
+    static Spot spots[VIEWS + sizeof S.parts / sizeof *S.parts];
     int count = 0;
-    for (int i = 0; i < 7 + S.count; i++) {
-        id layer = [i < 7 ? views[i] : S.parts[i - 7].view layer];
+    for (int i = 0; i < VIEWS + S.count; i++) {
+        id layer = [i < VIEWS ? views[i] : S.parts[i - VIEWS].view layer];
         if (!layer)
             continue;
         Spot spot = {layer, [layer position], [layer bounds], [layer opacity]};
@@ -774,27 +806,85 @@ static id shadow_picture(void) {
     UIGraphicsEndImageContext();
     return picture;
 }
-// Pages can hide the tab bar while they're open. It comes back together with the page before.
-static void add_tabs(void) {
-    UITabBarController *tabs = [S.nav tabBarController];
-    if (!tabs || ![tabs _isBarHidden] || [tabs _selectedViewControllerInTabBar] != S.nav)
-        return;
+// Where the picture of a bar goes that ends at this line. The bar's shadow lies above it.
+static CGRect above_line(float line, CGSize bar) {
+    CGRect r = {{0, line - bar.height - BAR_SHADOW}, {bar.width, bar.height + BAR_SHADOW}};
+    return r;
+}
+// Pages can hide the bar at the bottom while they're open. It comes back together with the page before.
+static BOOL comes_back(void) {
     id pages = [S.nav viewControllers];
     for (unsigned i = 0; i + 1 < [pages count]; i++)
         if ([[pages objectAtIndex:i] hidesBottomBarWhenPushed])
-            return;
+            return NO;
+    return YES;
+}
+static void add_tabs(void) {
+    UITabBarController *tabs = [S.nav tabBarController];
+    if (!tabs || ![tabs _isBarHidden] || [tabs _selectedViewControllerInTabBar] != S.nav || !comes_back())
+        return;
     UIView *bar = [tabs tabBar];
     BOOL hidden = [bar isHidden];
     [[bar layer] setHidden:NO];
-    id picture = picture_of(bar, 0);
+    id picture = picture_of(bar, BAR_SHADOW, 0);
     [[bar layer] setHidden:hidden];
     if (!picture)
         return;
-    S.tabsFrame.size = [bar bounds].size;
-    S.tabsFrame.origin.x = 0;
-    S.tabsFrame.origin.y = [S.stage bounds].size.height - S.tabsFrame.size.height;
-    S.underFrame.size.height -= S.tabsFrame.size.height;
+    S.tabsFrame = above_line([S.stage bounds].size.height, [bar bounds].size);
+    S.underFrame.size.height -= [bar bounds].size.height;
     S.tabs = [[objc_getClass("UIImageView") alloc] initWithImage:picture];
+}
+// UIKit only notes in its own bits that there's no toolbar now (3) because this page doesn't want one (20)
+static BOOL toolbar_waits(void) {
+    Ivar flags = class_getInstanceVariable(objc_getClass("UINavigationController"), "_navigationControllerFlags");
+    unsigned bits = flags ? *(const unsigned *)((const char *)S.nav + ivar_getOffset(flags)) : 0;
+    return (bits & 0x100008) == 0x100000 && [[S.nav tabBarController] _selectedViewControllerInTabBar] != S.nav && comes_back();
+}
+// Toolbars belong to their pages and move with them. If both pages have one in the same place, only its buttons change.
+// As soon as the page before hears that it comes, UIKit has already moved the real one, so this shows pictures of it.
+static void add_tools(id now, CGRect real) {
+    UIToolbar *tools = [S.nav _existingToolbar];
+    CGSize size = [tools bounds].size, stage = [S.stage bounds].size;
+    BOOL waits = [S.nav isToolbarHidden];
+    id then = nil;
+    if (tools && size.width == stage.width && (!waits || toolbar_waits()) && !typing_in(tools)) {
+        // With the buttons that it's going to have
+        id items = [[[tools items] retain] autorelease];
+        BOOL hidden = [tools isHidden];
+        [tools setItems:[S.previous toolbarItems] animated:NO];
+        [tools layoutIfNeeded];
+        [[tools layer] setHidden:NO];
+        then = picture_of(tools, BAR_SHADOW, 0);
+        [[tools layer] setHidden:hidden];
+        [tools setItems:items animated:NO];
+    }
+    [[tools layer] removeAllAnimations];
+    if ((!now && !then) || (now && then && same_picture(now, then)))
+        return;
+    S.tools = [tools retain];
+    S.toolsAlpha = [tools alpha];
+    [tools setAlpha:.001f];
+    S.toolsNowFrame = above_line(real.origin.y + real.size.height, real.size);
+    S.toolsThenFrame = above_line(S.tabs ? S.tabsFrame.origin.y + BAR_SHADOW : stage.height, size);
+    S.toolsStay = now && then && S.toolsNowFrame.origin.y == S.toolsThenFrame.origin.y;
+    if (then) {
+        S.toolsThen = [[objc_getClass("UIImageView") alloc] initWithImage:then];
+        if (S.toolsStay)
+            [[S.nav view] insertSubview:S.toolsThen belowSubview:S.shield];
+        if (waits && ![tools isTranslucent])
+            S.underFrame.size.height -= size.height;
+    }
+    if (now) {
+        S.toolsNow = [[objc_getClass("UIImageView") alloc] initWithImage:now];
+        [[S.nav view] insertSubview:S.toolsNow belowSubview:S.shield];
+        if (S.toolsStay && ![tools isTranslucent]) {
+            // One shadow is enough, and the other one is always there
+            float whole = S.toolsNowFrame.size.height;
+            CGRect bar = {{0, BAR_SHADOW / whole}, {1, 1 - BAR_SHADOW / whole}};
+            [[S.toolsNow layer] setContentsRect:bar];
+            S.toolsNowFrame = real;
+        }
+    }
 }
 static BOOL has_insets(void) {
     return S.insets.top != 0 || S.insets.bottom != 0;
@@ -806,8 +896,9 @@ static void add_insets(float sign) {
 }
 
 // ---- Lists keep their place
-// If the page before has no bar, the bar goes away as soon as that page hears that it comes. UIKit makes this page taller
-// then, and a list at its end moves. The page gets its size back before anyone can see it, but the list would stay there.
+// When the pages hear that they come and go, apps show and hide their bars, often one after the other. UIKit makes this page
+// taller in between, and a list at its end moves. The page gets its size back before anyone can see it, but the list
+// would stay there.
 typedef struct { UIScrollView *list; CGPoint place; CGSize size, content; } List;
 static struct { List lists[8]; int count; } L;
 static void note_lists(UIView *view, int depth) {
@@ -888,6 +979,10 @@ static void clear(void) {
     [S.front removeFromSuperview];
     if (S.bar && S.front)
         [S.bar setAlpha:S.barAlpha];
+    if (S.tools)
+        [S.tools setAlpha:S.toolsAlpha];
+    [S.toolsNow removeFromSuperview];
+    [S.toolsThen removeFromSuperview];
     [S.shield removeFromSuperview];
     [S.box removeFromSuperview];
     if (S.keys && S.x > 0)
@@ -898,8 +993,8 @@ static void clear(void) {
     [S.window endDisablingInterfaceAutorotation];
     if (S.ignoring)
         [[objc_getClass("UIApplication") sharedApplication] endIgnoringInteractionEvents];
-    id all[] = {S.front, S.shield, S.box, S.dim, S.shadow, S.tabs, S.under, S.page, S.stage, S.bar, S.scroll, S.keys, S.timer,
-                S.focus, S.window, S.previous, S.current, S.nav};
+    id all[] = {S.front, S.shield, S.box, S.dim, S.shadow, S.tabs, S.toolsNow, S.toolsThen, S.tools, S.under, S.page, S.stage,
+                S.bar, S.scroll, S.keys, S.timer, S.focus, S.window, S.previous, S.current, S.nav};
     memset(&S, 0, sizeof S);
     for (unsigned i = 0; i < sizeof all / sizeof *all; i++)
         [all[i] autorelease];
@@ -914,6 +1009,7 @@ static void cancel(void) {
     S.phase = CLOSING;
     place(0);
     put_previous_away();
+    note_lists(S.page, 6);
     S.told = STAYS_AWAY;
     [S.previous beginAppearanceTransition:NO animated:YES];
     [S.previous endAppearanceTransition];
@@ -923,8 +1019,10 @@ static void cancel(void) {
     S.told = NOTHING;
     if (S.front)
         [[S.bar layer] removeAllAnimations];
+    [[S.tools layer] removeAllAnimations];
     if ([S.nav isNavigationBarHidden] && [S.page superview] == S.stage)
         [S.page setFrame:[S.nav _frameForViewController:S.current]];
+    put_lists_back();
     // An app may put the keyboard away as soon as a page is about to leave, but this one stays
     if (S.focus && [S.window firstResponder] != S.focus)
         [S.focus becomeFirstResponder];
@@ -1002,6 +1100,9 @@ static void start(UINavigationController *nav) {
     static Look now, then;
     [[S.previous navigationItem] _setBackButtonPressed:NO];
     look_at(S.bar, &now);
+    UIToolbar *tools = [nav isToolbarHidden] ? nil : [nav _existingToolbar];
+    id toolsNow = tools ? picture_of(tools, BAR_SHADOW, 0) : nil;
+    CGRect toolsPlace = [tools frame];
 
     // Loads the page if it isn't there anymore, then says what happens. The app may do anything in there.
     note_lists(S.page, 6);
@@ -1015,12 +1116,15 @@ static void start(UINavigationController *nav) {
         give_up();
         return;
     }
+    // Bars that have just come are above the clear sheet
+    [[nav view] addSubview:S.shield];
     // If the bar went away just now, this page would move up with it
     [[S.page layer] removeAllAnimations];
     [S.page setFrame:S.pageFrame];
 
     S.underFrame = [nav _frameForViewController:S.previous];
     add_tabs();
+    add_tools(toolsNow, toolsPlace);
     S.under = [[objc_getClass("UIViewControllerWrapperView") wrapperViewForView:[S.previous view] frame:S.underFrame] retain];
     S.scroll = [[S.previous contentScrollView] retain];
     S.insets = [nav _expectedContentInsetDeltaForViewController:S.previous];
@@ -1038,6 +1142,8 @@ static void start(UINavigationController *nav) {
     [S.box addSubview:S.under];
     if (S.tabs)
         [S.box addSubview:S.tabs];
+    if (S.toolsThen && !S.toolsStay)
+        [S.box addSubview:S.toolsThen];
     [S.box addSubview:S.dim];
     [S.box addSubview:S.shadow];
     [S.stage insertSubview:S.box belowSubview:S.page];
@@ -1049,7 +1155,8 @@ static void start(UINavigationController *nav) {
             build_bar(&now, &then);
     }
     if (S.front) {
-        [[S.bar superview] insertSubview:S.front aboveSubview:S.bar];
+        // If the page before has no bar, UIKit has already taken the real one away
+        [[nav view] insertSubview:S.front belowSubview:S.shield];
         // Nobody can see this. With 0, UIKit would count the bar as hidden and make the page taller, and a list would slip.
         [S.bar setAlpha:.001f];
     }

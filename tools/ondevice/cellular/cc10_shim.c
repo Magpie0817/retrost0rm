@@ -312,6 +312,15 @@ static void event_for_ios6(xpc_t m) {
         return;
     }
     if (!ev || xpc_dictionary_get_value(m, "kNotificationFlag")) return;
+    /* The two answers when iMessage and FaceTime are activated with the phone's number: "the text message is on its way" and
+     * Apple's reply to it. Only their numbers differ, and here 103 and 110 are something else: a message can go to several programs. */
+    if (xpc_dictionary_get_bool(m, "kSkeuseRenumbered")) return;
+    if (ev == 107 || ev == 115) {
+        xpc_dictionary_set_int64(m, "kNotificationEvent", ev == 107 ? 103 : 110);
+        xpc_dictionary_set_bool(m, "kSkeuseRenumbered", 1);
+        outf("--- activation by text message: event %d\n", ev);
+        return;
+    }
     xpc_t info = sub(m, "kNotificationDict"), call = 0;
     int64_t a[9] = { 0 };
     switch (ev) {
@@ -379,9 +388,19 @@ static void my_xpc_connection_send_message(xpc_t c, xpc_t m) {
 }
 DYLD_INTERPOSE(my_xpc_connection_send_message, xpc_connection_send_message)
 
+/* To activate iMessage and FaceTime with the phone's number, iOS 10 first asks a server of the carrier (attempts 0 to 2). That can't
+ * work here, and iOS 6 would wait for nothing. From attempt 3 on, up to 4, it sends Apple's text message, which iOS 6 is waiting for. */
+static void activate_by_text(xpc_t d, const char *k) {
+    const char *rq;
+    if (strcmp(k, "kSmsPhoneNumberRegistrationAttemptCount") || xpc_get_type(d) != &_xpc_type_dictionary) return;
+    if (!(rq = xpc_dictionary_get_string(d, "kRequest")) || strcmp(rq, "kSendPhoneNumberRegistrationRequest")) return;
+    if (xpc_dictionary_get_int64(d, k) < 3) xpc_dictionary_set_int64(d, k, 3);
+}
+
 /* iOS 6 sends hold and swap without a call id, iOS 10 then ignores them. CommCenter also looks for "kUuid" in
  * objects that aren't dictionaries during a call: that gives nothing, but reading a string from them aborts. */
 static xpc_t my_xpc_dictionary_get_value(xpc_t d, const char *k) {
+    if (d && k) activate_by_text(d, k);
     xpc_t v = xpc_dictionary_get_value(d, k);
     if (v || !d || !k || strcmp(k, "kUuid") || xpc_get_type(d) != &_xpc_type_dictionary) return v;
     const char *rq = xpc_dictionary_get_string(d, "kRequest");

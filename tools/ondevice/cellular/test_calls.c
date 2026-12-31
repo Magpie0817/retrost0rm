@@ -233,6 +233,35 @@ int main(int argc, char **argv) {
         CHECK(line[i][0], !strcmp(t, line[i][1] ? line[i][1] : line[i][0]));
     }
 
+    /* activating iMessage with the phone's number: by text message from the start, at most until attempt 4 */
+    static const int8_t tries[][2] = { { -1, 3 }, { 0, 3 }, { 1, 3 }, { 2, 3 }, { 3, 3 }, { 4, 4 }, { 5, 5 } };
+    for (unsigned i = 0; i < sizeof tries / sizeof tries[0]; i++) {
+        xpc_t q = request("kSendPhoneNumberRegistrationRequest"), o = request("kGetPhoneNumberRegistrationState");
+        const char *k = "kSmsPhoneNumberRegistrationAttemptCount";
+        if (tries[i][0] >= 0) { xpc_dictionary_set_int64(q, k, tries[i][0]); xpc_dictionary_set_int64(o, k, tries[i][0]); }
+        xpc_dictionary_set_string(q, "kSmsToken", "token");
+        CHECK("the token stays", !strcmp(xpc_string_get_string_ptr(my_xpc_dictionary_get_value(q, "kSmsToken")), "token") && xpc_dictionary_get_int64(q, k) == (tries[i][0] < 0 ? 0 : tries[i][0]));
+        CHECK("which attempt", my_xpc_dictionary_get_value(q, k) && xpc_dictionary_get_int64(q, k) == tries[i][1]);
+        CHECK("another request", !my_xpc_dictionary_get_value(o, k) == (tries[i][0] < 0) && (tries[i][0] < 0 || xpc_dictionary_get_int64(o, k) == tries[i][0]));
+        xpc_release(q); xpc_release(o);
+    }
+    CHECK("nothing at all", !my_xpc_dictionary_get_value(0, "kUuid") && !my_xpc_dictionary_get_value(0, "kSmsPhoneNumberRegistrationAttemptCount"));
+
+    /* and the answers under iOS 6's numbers, also for the second program that gets the same message */
+    static const int16_t answers[][2] = { { 107, 103 }, { 115, 110 } };
+    for (unsigned i = 0; i < 2; i++) {
+        xpc_t e = xpc_dictionary_create(0, 0, 0), f = xpc_dictionary_create(0, 0, 0);
+        xpc_dictionary_set_int64(e, "kNotificationEvent", answers[i][0]);
+        xpc_dictionary_set_string(f, "n", "+15550100"); xpc_dictionary_set_value(e, "kNotificationDict", f); xpc_release(f);
+        for (int again = 0; again < 3; again++) {
+            event_for_ios6(e);
+            CHECK("iOS 6's number", xpc_dictionary_get_int64(e, "kNotificationEvent") == answers[i][1] && !xpc_dictionary_get_value(e, "kNotificationFlag") && !xpc_dictionary_get_value(e, "kArgs"));
+        }
+        const char *n = xpc_dictionary_get_string(xpc_dictionary_get_value(e, "kNotificationDict"), "n");
+        CHECK("what it says stays", n && !strcmp(n, "+15550100"));
+        xpc_release(e);
+    }
+
     /* the status word */
     static const uint32_t word[][2] = { { 0x000a0005, 0x00090004 }, { 0x000a0003, 0x00090002 }, { 0x00020000, 0x00010000 }, { 0x80000004, 0x80010003 },
                                         { 0x80010004, 0x80020003 }, { 0x80020004, 0x80030003 }, { 0x80030005, 0x80030004 }, { 0xc0080001, 0xc0090001 } };

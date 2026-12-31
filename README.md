@@ -61,8 +61,8 @@ Tested on an iPhone 7 A1660 (`iPhone9,1`), unless it says otherwise. ✅ works, 
 | 🧪 Siri | Apple's own Siri signs in and answers, with your phone's activation certificate from step 1. It knows the time, dates and jokes, and looks up most other questions in Safari. Apple's server doesn't answer questions about stocks for iOS 6 anymore. The sound of the answers was distorted. Two causes are fixed and measured, but nobody has listened to the result yet. |
 | 🧪 Push notifications | With the device key from step 1, the phone connects to Apple's push service, over Wi-Fi and over mobile data. A bug in the kernel of iOS 10 was in the way. The script now repairs it at every start. That part has only been tested in an emulator so far, and the same repair by hand on a real phone. |
 | 🧪 Protection | A firewall, a stricter lock screen and more, see [Security](#security). Each part has been tested on its own on a real phone, except for the question before a new computer may connect: that has only been seen to refuse while the phone is locked. |
-| 🧪 Passcode | The parts it needs are built in and passed their tests, but nobody has unlocked a phone with it yet. Wait with it until this line has a ✅. |
-| 🧪 iMessage | Should work now that push notifications do, but **nobody has tried it yet.** Turning it on also sends a text message to Apple. |
+| ✅ Passcode | Opens the phone, which then stays open until you lock it or it locks itself. It doesn't encrypt your data, see [Security](#security). |
+| 🧪 iMessage and FaceTime | Both activate with your phone number, within a few seconds after you turn them on, and iMessage also with your Apple ID. The phone sends a text message to Apple for each of the two, and your carrier may charge for it. Nobody has written a message or made a FaceTime call with it yet. |
 | ❌ Bluetooth headphones | [Reported](https://github.com/epf78tv/retrora1n/issues/9) to disconnect right after connecting. One known fault with AirPods is repaired: they went silent after a pause. That has only been tested in an emulator. Calls don't work over Bluetooth on this iPhone. Bluetooth is off at first, you can turn it on in **Settings > Bluetooth**. |
 
 ## What you need
@@ -197,7 +197,7 @@ Sign in under **Settings > iCloud**, as described [above](#signing-in-with-your-
 | Mail | Works with the tweak iCloudMailFix, see [Extras](#extras). |
 | Reminders | iCloud stores them in a new format that iOS 6 can't read. Your Mac can pass them on, see below. |
 | Notes | Only notes that are kept in your mail account. iOS 6 can't read the new format. |
-| Messages | iMessage hasn't been tried yet, see [What works](#what-works). Messages in iCloud came later than iOS 6 and can't work. |
+| Messages | iMessage activates, see [What works](#what-works). Your older messages don't come along: Messages in iCloud came later than iOS 6. |
 | Photo Stream, documents, backup | Switched off by Apple for iOS 6. |
 
 ### Reminders from iCloud
@@ -218,7 +218,7 @@ To connect another iPhone or to remove it, double-click **reminders.command** ag
 - **Haptics:** **Settings > Sounds**, at the end. *System Haptics* is for everything except the keyboard. *Keyboard Haptics* is off at first. While something records sound, nothing taps, so that you don't hear it in the recording.
 - **Go back:** swipe from the left edge to the right, in apps with a back button at the top. Switch it off in **Settings > Skeuse** if an app doesn't get along with it. Safari's pages aren't part of it.
 - **More options** are in **Settings > Skeuse**.
-- **Passcode: don't set one on iOS 6 yet.** In a related project, a passcode locked the phone again right after every unlock. The cause is fixed here, but nobody has unlocked a phone with it yet. It wouldn't encrypt your data either, see [Security](#security).
+- **Passcode:** set one in **Settings > General > Passcode Lock**. It keeps other people out of the phone, but it doesn't encrypt your data, see [Security](#security).
 - **Keep the project folder.** `inputs` holds the files that start *your* phone, your activation files, and the key that opens the phone over the cable. Without it you have to install again.
 
 ### A newer version
@@ -307,7 +307,7 @@ ssh -p 2222 -i inputs/ssh/iphone -o StrictHostKeyChecking=no -o UserKnownHostsFi
 ```
 
 ## Plans
-- Testing text messages and iMessage
+- Testing text messages, iMessage and FaceTime
 - Encryption, so that nobody can read a phone that was lost or stolen
 - Linux
 

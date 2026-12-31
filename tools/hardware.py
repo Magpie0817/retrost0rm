@@ -590,6 +590,9 @@ def configure(inputs, stock, donor, release, ipsw, ffmpeg, key, cellular=False, 
         print("Installing tweaks...", flush=True)
         tweaks.install(stage, owners, packages)
         tweaks.add_sources(stage, packages)
+        if "com.aronsz26.webkit6" in packages:
+            # That engine looks for an app that opens a profile or a certificate, and there is none.
+            add_library(stage, "SkeuseProfiles", Path(__file__).with_name("profiles") / "build.sh")
     if "brightness" in chosen:
         print("Adding the brightness slider...", flush=True)
         tweaks.install(stage, owners, tweaks.brightness_slider())

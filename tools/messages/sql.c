@@ -89,7 +89,7 @@ static void clean(void) {
     }
 }
 
-/* The highest date up to this message, if they come in the order of their numbers. One after the second date, today's, is wrong. */
+/* The highest date up to this message, if they come in the order of their numbers. One after the second date is wrong. */
 static void highest(sqlite3_context *context, int count, sqlite3_value **values) {
     static sqlite3_int64 most;
     sqlite3_int64 date = sqlite3_value_int64(values[0]);

@@ -3,6 +3,8 @@
 iOS 6 can't get it from iCloud: Messages in iCloud needs iOS 11.4. So mac_messages.py reads it from the Mac, and with iOS 6's
 own SQLite the scripts in the folder messages add it to the iPhone's messages. The phone keeps working during that."""
 from concurrent.futures import ThreadPoolExecutor
+import contextlib
+import fcntl
 import os
 from pathlib import Path
 import re
@@ -131,7 +133,8 @@ def _choose(copy, again, ask, log):
     for number, ((name, _), (messages, files, size)) in enumerate(zip(RANGES, counts), 1):
         log(f"  {number}) {name}: {_number(messages, 'message', 'messages')}"
             + (f", with {_number(files, 'file', 'files')} ({_size(size)})" if files else ""))
-    missing = copy.execute("SELECT COUNT(*) FROM files WHERE source IS NULL AND id IN (SELECT file FROM parts)").fetchone()[0]
+    missing = copy.execute("SELECT COUNT(*) FROM files WHERE source IS NULL AND id IN "
+                           "(SELECT file FROM parts JOIN messages ON messages.id = message)").fetchone()[0]
     if missing:
         log(f"{_number(missing, 'more file is', 'more files are')} only in iCloud, not on this Mac.\n"
             "A note like [Photo] will be in its place.")
@@ -313,6 +316,16 @@ def _remove(run, log):
     _change(_Phone(run), run, "remove.sql")
     log("\nDone. The iPhone only has its own messages now.")
 
+@contextlib.contextmanager
+def _alone():
+    """Two of these at once, in two windows, would take each other's files away on the iPhone."""
+    with (Path(tempfile.gettempdir()) / "retrora1n-messages").open("w") as mark:
+        try:
+            fcntl.flock(mark, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError("this is already running in another window. Let it finish there, or close that window") from None
+        yield
+
 def start(cache, ask, offline=False, log=print, key=None, folder=mac_messages.FOLDER):
     """Asks what to do and does it. Returns whether something was changed on the iPhone."""
     log("  1) Copy this Mac's messages to the iPhone\n"
@@ -320,7 +333,7 @@ def start(cache, ask, offline=False, log=print, key=None, folder=mac_messages.FO
     choice = ask("Choose 1-2 (Return changes nothing): ")
     if choice not in ("1", "2"):
         return False
-    with tempfile.TemporaryDirectory() as scratch:
+    with _alone(), tempfile.TemporaryDirectory() as scratch:
         tools = Path(scratch)
         if choice == "1" and not _allowed(folder, log):
             return False

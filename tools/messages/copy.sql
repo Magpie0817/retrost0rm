@@ -13,9 +13,11 @@ SELECT 'keep';
 BEGIN IMMEDIATE;
 
 -- All messages in one line. own is the number of one that the iPhone has already, new the one of a message from the Mac.
--- The iPhone's own ones stay in the order in which they came. One that was late counts as new as the one before it.
+-- The iPhone's own ones stay in the order in which they came. One that was late counts as new as the one before it, and so does
+-- one from the future. That's more than a day from now, not from when the Mac was read: that can be hours ago.
 CREATE TEMP TABLE there (own INTEGER PRIMARY KEY, date INTEGER);
-INSERT INTO there SELECT ROWID, highest(date, (SELECT now FROM mac.made)) FROM message NOT INDEXED ORDER BY ROWID;
+INSERT INTO there SELECT ROWID, highest(date, (SELECT MAX(now, strftime('%s', 'now') - 978307200) + 86400 FROM mac.made))
+    FROM message NOT INDEXED ORDER BY ROWID;
 CREATE TEMP TABLE line (spot INTEGER PRIMARY KEY, own INTEGER, new INTEGER, place INTEGER);
 INSERT INTO line (own, new) SELECT own, new FROM (
     SELECT own, NULL AS new, date FROM there

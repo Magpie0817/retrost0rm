@@ -47,10 +47,14 @@ NOT_IN_A_BUILD = {"cellular_switch.py", "device.py", "guide.py", "jailbreak.py",
 def undisturbed():
     """Ctrl-C and a closed window wait until hdiutil is done. If they cut that off, the image would stay attached and keep its space, even
     without its file."""
-    before = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT, *ENDINGS})
+    held = {signal.SIGINT, *ENDINGS}
+    before = signal.pthread_sigmask(signal.SIG_BLOCK, held)
     try:
         yield
     finally:
+        # One is enough. A second one would interrupt what's cleaned up after the first. A closed window counts more than Ctrl-C.
+        for number in sorted(signal.sigpending() & held)[1:]:
+            signal.sigwait({number})
         signal.pthread_sigmask(signal.SIG_SETMASK, before)
 
 @contextmanager

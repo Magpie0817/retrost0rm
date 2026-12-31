@@ -171,9 +171,10 @@ static int limit_screen(void) {
     return screen_done;
 }
 
-// The heat levels at which iOS 6 warns, ends the app in front and so on. The service only sets them once. iOS 6's own service doesn't
-// know this phone and puts them too high whenever the program that runs it (UserEventAgent) starts again.
-enum { MARKS = 10, WARNS = 8 };
+// The heat levels at which iOS 6 warns, ends the app in front and so on, and in the first place how hot it is now. The service only sets
+// them when they change. iOS 6's own service doesn't know this phone: whenever the program that runs it (UserEventAgent) starts again,
+// it puts the levels too high, and says that it's cool.
+enum { NOW, WARNS = 8, MARKS = 10 };
 static struct { int level, known; } marks[MARKS];
 
 static void set_mark(int level, int which) {
@@ -445,8 +446,10 @@ uint32_t notify_set_state(int token, uint64_t state) {
     REAL(SYSTEM, uint32_t, notify_set_state, int, uint64_t);
     pthread_mutex_lock(&gate);
     uint32_t result = own_notify_set_state(token, state);
-    if (token == level_token)
+    if (token == level_token) {
+        marks[NOW].level = (int)state;
         noted(LEVEL, "heat level", (int)state, 0);
+    }
     pthread_mutex_unlock(&gate);
     return result;
 }

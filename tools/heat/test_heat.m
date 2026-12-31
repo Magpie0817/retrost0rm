@@ -93,12 +93,15 @@ static int f_set(unsigned entry, CFTypeRef key, CFTypeRef value) {
 }
 static CFTypeRef f_get(unsigned entry, CFTypeRef key, CFTypeRef a, unsigned o) { CHECK(entry == 2 && same(key, "Temperature")); return battery_known ? CFNumberCreate(NULL, INT, &battery_degrees) : NULL; }
 static uint32_t f_check(const char *name, int *token) { *token = strcmp(name, "com.apple.system.thermalstatus") ? 8 : 7; return 0; }
-static uint32_t f_state(int token, uint64_t state) { if (token == 7) level = state, level_when = ++order; return 0; }
+// How hot it is now and the first of the levels are the same place in iOS 6
+static uint32_t f_state(int token, uint64_t state) { if (token == 7) level = marked[0] = state, level_when = ++order; return 0; }
 static uint32_t f_post(const char *name) { posted++; return 0; }
 static void f_mark(int level_of, int which) {
     if (which < 0 || which > 10)
         return;
     marked[which] = level_of;
+    if (!which)
+        level = level_of;
     marked_times++;
     if (which == 8)
         marked[10] = 11;
@@ -419,6 +422,24 @@ int main(void) {
     CHECK(go_on(15) == -1 && !memcmp(marked, right, sizeof right) && posted == 2);
     marked_times = 0;
     CHECK(go_on(60) == -1 && !marked_times && posted == 2 && count("\n") == 2);
+
+    begin("hot for a while");
+    notify_register_check("com.apple.system.thermalstatus", &token);
+    for (int i = 0; i < 10; i++)
+        _OSThermalNotificationSetLevelForBehavior(right[i], i);
+    marked_times = 0;
+    notify_set_state(token, 12);
+    notify_set_state(other, 3);
+    CHECK(go_on(60) == -1 && level == 12 && !marked_times && !posted && count("\n") == 1);
+    for (int i = 0; i < 11; i++)
+        f_mark(i ? 16 : 0, i);  // iOS 6's own service starts again meanwhile
+    CHECK(level == 0);
+    CHECK(go_on(15) == -1 && level == 12 && !memcmp(marked + 1, right + 1, sizeof right - sizeof *right) && posted == 1);
+    CHECK(count("9 of iOS 6's heat levels were changed, set again") == 1);
+    notify_set_state(token, 16);
+    CHECK(go_on(60) == -1 && level == 16 && posted == 1);
+    notify_set_state(token, 0);
+    CHECK(go_on(60) == -1 && level == 0 && posted == 1 && !memcmp(marked, right, sizeof right) && is_free());
 
     begin("the service hangs");
     clock_now += 59;

@@ -89,9 +89,11 @@ def text():
               "Finish the setup of iOS 6 first, and connect the iPhone while it's running.\n"
               "The script asks what to turn on, and for the APN if your carrier has its\n"
               "own. It counts from the next start, and the script offers to do that."),
-        _part("6) Messages: copy this Mac's to the iPhone",
+        _part("6) Copy this Mac's messages to the iPhone (optional)",
               "iOS 6 can't load older messages from iCloud. If the app Messages on this Mac\n"
-              "has them, this copies them to the iPhone, with pictures if you want.",
+              "has them, this copies them to the iPhone, with pictures if you want. Nothing\n"
+              "is copied unless you start it, here or with a double-click on the file\n"
+              "messages.command.",
               "Finish the setup of iOS 6 first, open the app Messages there once, and\n"
               "connect the iPhone. The Terminal may only read your messages if you turn it\n"
               "on under Full Disk Access in the Mac's settings, the script opens them.",

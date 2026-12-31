@@ -141,6 +141,8 @@ You need this step after every restart, and also after the battery has run out. 
 ## 5. Set up
 Go through the iOS 6 setup and join your Wi-Fi. For networks that only allow WPA3, switch the router to WPA2/WPA3 mixed mode. How to use your Apple ID is described in [Signing in with your Apple ID](#signing-in-with-your-apple-id).
 
+Two small programs for your Mac are optional. **reminders.command** passes on your [reminders from iCloud](#reminders-from-icloud), and **messages.command** copies [older messages](#older-messages-from-your-mac) to the iPhone. You can use them at any time after the setup, and neither does anything until you open it.
+
 SSH works over the USB cable only, with a key that the script made for you. See [Command line](#command-line).
 
 ### Extras
@@ -213,11 +215,11 @@ The iPhone syncs whenever it can reach the Mac, so leave the Mac on. Nothing goe
 To connect another iPhone or to remove it, double-click **reminders.command** again. This has been tested with sample data, but not with a real iCloud account yet.
 
 ### Older messages from your Mac
-If the Messages app on your Mac has your older messages, the script can copy them to the iPhone, with pictures, videos and other files.
+This step is optional. It copies your older messages to the iPhone if the Messages app on your Mac has them, with pictures, videos and other files if you like.
 
 1. Open **Messages** on the Mac and look whether your older messages are there. If not, turn on Messages in iCloud in **Messages > Settings > iMessage**, click **Sync Now** and wait until they are.
 2. Open **Messages** on the iPhone once, and connect it to the Mac.
-3. Press **6** in the menu, then **1**. macOS doesn't let the Terminal read your messages at first: turn on **Terminal** in the settings that open, let macOS quit it, start the menu again and press **6** once more. When you're done, turn it off again.
+3. Double-click **messages.command** in the project folder, or press **6** in the menu. Then type **1**. macOS doesn't let the Terminal read your messages at first: turn on **Terminal** in the settings that open, let macOS quit it, and start this step again. When you're done, turn it off again.
 4. Choose how much to copy, and whether the files should come along. Leave the iPhone alone while it adds the messages.
 
 Everything happens over the cable. Nothing is sent, and nobody else notices anything. Pictures get smaller on the way, and videos are converted if iOS 6 can't play them. The originals stay on the Mac. Reactions, stickers and games don't come along, and neither do lines like "Anna left the conversation". Where a file is missing, you see a note like *[Photo]*.
@@ -303,7 +305,7 @@ python3 build.py check     # check a finished build
 python3 build.py install   # step 3
 python3 build.py boot      # step 4
 python3 build.py cellular  # step 6
-python3 build.py messages  # copy older messages from this Mac
+python3 build.py messages  # optional: copy older messages from this Mac
 python3 build.py fix-var   # set up the phone's storage again, erases all data on it
 ```
 

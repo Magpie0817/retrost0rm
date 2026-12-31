@@ -17,7 +17,8 @@ if ! xcode-select -p >/dev/null 2>&1; then
 fi
 
 if ! command -v python3 >/dev/null 2>&1 || ! python3 -c 'import sys; raise SystemExit(sys.version_info < (3, 10))' >/dev/null 2>&1; then
-    echo "ERROR: Python not found, install from https://python.org/" >&2
+    echo "ERROR: This needs Python 3.10 or newer. Install it from" >&2
+    echo "https://www.python.org/downloads/ and then start this again." >&2
     exit 1
 fi
 
@@ -95,6 +96,14 @@ verify_ipsw() {
     fi
 }
 
+# messages.command only wants this step, not the menu.
+if [ "${1:-}" = messages ]; then
+    python3 -B build.py messages
+    last=$?
+    pause
+    exit "$last"
+fi
+
 while true; do
     echo
     echo "retrora1n installer"
@@ -105,7 +114,7 @@ while true; do
     echo "  3) Just Boot"
     echo "  4) Save this phone's files (on stock iOS 15, before installing)"
     echo "  5) Cellular on or off (after the setup of iOS 6)"
-    echo "  6) Messages: copy this Mac's to the iPhone (after the setup of iOS 6)"
+    echo "  6) Copy this Mac's messages to the iPhone (optional, after the setup)"
     echo "  7) Quit"
     echo "  h) Help"
     if ! read -r -p "Type a number or h and press Return (Return alone quits): " choice; then

@@ -11,6 +11,7 @@
 #include "cellular_abi.h"
 
 typedef void *xpc_object_t;
+extern CFTypeRef kCFBooleanTrue;
 
 #ifdef SKEUSE_SMS_DEBUG
 enum {
@@ -30,10 +31,10 @@ extern int snprintf(char *, unsigned long, const char *, ...);
 #endif
 
 /* Match by event, never by an offset across unrelated wire IDs. */
-static const int events[] = { 32, 33, 34, 24, 30, 31 };
-enum { EVENT_COUNT = sizeof(events) / sizeof(events[0]) };
+static const int events[] = { 32, 33, 34, 24, 30, 31, 141 };
+enum { EVENT_COUNT = sizeof(events) / sizeof(events[0]), MESSAGE_EVENTS = EVENT_COUNT - 1 };
 
-static const char *names[EVENT_COUNT] = {
+static const char *names[MESSAGE_EVENTS] = {
     "kCTMessageSentNotification",
     "kCTMessageSendErrorNotification",
     "kCTMessageSendProgressNotification",
@@ -42,7 +43,7 @@ static const char *names[EVENT_COUNT] = {
     "kCTMessageReceiveDeferredNotification",
 };
 
-static CFStringRef outputs[EVENT_COUNT];
+static CFStringRef outputs[MESSAGE_EVENTS];
 static CFStringRef messageID;
 
 static int index_for(int64_t id)
@@ -68,7 +69,7 @@ static int prepare(void)
         return 2;
     messageID = *key;
 
-    for (int i = 0; i < EVENT_COUNT; ++i) {
+    for (int i = 0; i < MESSAGE_EVENTS; ++i) {
         key = dlsym(lib, names[i]);
         if (!key || !*key)
             return 3;
@@ -97,6 +98,19 @@ static void trace(const char *state, int event)
 #define trace(state, event) ((void)0)
 #endif
 
+/*
+ * Event 141: whether the phone's number can be activated now, 136 on iOS 6. If iMessage or FaceTime is turned on (or has to
+ * renew) without signal, iOS 6 waits for it. With its own number it would also check the phone's number again, which costs a
+ * text message each time if the SIM card doesn't know it. So only the part that goes on with what is waiting is told.
+ */
+static void number_state(CFDictionaryRef fields)
+{
+    CFTypeRef ready = CFDictionaryGetValue(fields, CFSTR("NetworkRegistrationState"));
+    if (ready && CFEqual(ready, kCFBooleanTrue))
+        CFNotificationCenterPostNotification(CFNotificationCenterGetLocalCenter(),
+                                             CFSTR("__kFTCTRegistrationStatusChangedNotification"), NULL, NULL, true);
+}
+
 static void deliver(int64_t event, CFDictionaryRef fields)
 {
     int idx = index_for(event);
@@ -105,6 +119,11 @@ static void deliver(int64_t event, CFDictionaryRef fields)
 
     if (!fields || CFGetTypeID(fields) != CFDictionaryGetTypeID()) {
         trace("no-dictionary", (int)event);
+        return;
+    }
+
+    if (idx == MESSAGE_EVENTS) {
+        number_state(fields);
         return;
     }
 

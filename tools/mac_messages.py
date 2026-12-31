@@ -370,6 +370,9 @@ def count(copy, since=0):
         "(SELECT file FROM parts JOIN messages ON messages.id = message WHERE messages.date >= ?)", (since,)).fetchone()
     return messages, files, size
 
+def has_service(copy, service):
+    return bool(copy.execute("SELECT 1 FROM messages WHERE service = ? LIMIT 1", (service,)).fetchone())
+
 # About what a message and a file need in the iPhone's database, with its indexes.
 SPACE = "(SELECT 420 + LENGTH(CAST(text AS BLOB)) + 1000 * (SELECT COUNT(*) FROM parts WHERE message = messages.id))"
 

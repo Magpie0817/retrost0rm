@@ -1,7 +1,8 @@
 /* sql DATABASE COPY SCRIPT : changes the messages on the iPhone with iOS 6's own SQLite, see message_copy.py.
  *
  * COPY is the file with the messages from the Mac, the script calls it "mac" (- for none). The files that belong to them are
- * next to the script, in the folder files. Rows of the script are printed, but these first words do something:
+ * next to the script, in the folder files. The list "moved" says which of them have gone to their place among the
+ * attachments. Rows of the script are printed, but these first words do something:
  *   keep     a copy of the iPhone's messages as they are now, next to the script. With a second word, it's all right if
  *            there isn't enough space for it
  *   quiet    begins a change, at a moment when the iPhone isn't sending a message
@@ -51,8 +52,43 @@ static void take(sqlite3_context *context, int count, sqlite3_value **values) {
         *slash = 0;
         mkdir(to, 0700);
     }
-    if (name && path) rename(from, to);
+    if (name && path) {
+        static FILE *list;
+        char moved[2 * LONGEST];
+        snprintf(moved, sizeof moved, "%s/moved", here);
+        if (list || (list = fopen(moved, "a"))) fprintf(list, "%s\t%s\n", name, path), fflush(list);
+        rename(from, to);
+    }
     sqlite3_result_int(context, name && path && !access(to, R_OK));
+}
+
+/* If the iPhone goes off in the middle of a step, its messages never happened, but its files have moved already. They go back. */
+static void put_back(sqlite3 *db) {
+    char moved[2 * LONGEST], line[2 * LONGEST], from[2 * LONGEST], to[2 * LONGEST];
+    sqlite3_stmt *known;
+    snprintf(moved, sizeof moved, "%s/moved", here);
+    FILE *list = fopen(moved, "r");
+    if (!list) return;
+    if (!sqlite3_prepare_v2(db, "SELECT 1 FROM attachment WHERE guid = ?", -1, &known, 0)) {
+        while (fgets(line, sizeof line, list)) {
+            char *path = strchr(line, '\t'), *end = strchr(line, '\n'), *dot;
+            if (!path || !end) continue;
+            *path++ = *end = 0;
+            if (!(dot = strrchr(line, '.'))) continue;    /* the name is the guid and an ending */
+            sqlite3_bind_text(known, 1, line, (int)(dot - line), SQLITE_STATIC);
+            if (sqlite3_step(known) == SQLITE_DONE) {
+                snprintf(from, sizeof from, "%s" FILES "%s", folder, path);
+                snprintf(to, sizeof to, "%s/files/%s", here, line);
+                rename(from, to);
+                *strrchr(from, '/') = 0;
+                rmdir(from);
+            }
+            sqlite3_reset(known);
+        }
+        unlink(moved);
+    }
+    sqlite3_finalize(known);
+    fclose(list);
 }
 
 /* A trigger of Apple's calls this for each file that no message needs anymore. It may only go after the commit. */
@@ -224,6 +260,7 @@ int main(int count, char **words) {
         || sqlite3_prepare_v2(db, "ATTACH ? AS mac", -1, &attach, 0) || sqlite3_bind_text(attach, 1, words[2], -1, SQLITE_STATIC)
         || (strcmp(words[2], "-") && sqlite3_step(attach) != SQLITE_DONE) || sqlite3_finalize(attach))
         return fprintf(stderr, "%s\n", sqlite3_errmsg(db)), 1;
+    put_back(db);
     int result = run(db, script);
     sqlite3_close(db);
     return result;

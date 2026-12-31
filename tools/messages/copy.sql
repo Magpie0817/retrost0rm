@@ -112,9 +112,11 @@ DELETE FROM lot WHERE place NOT IN (SELECT message.ROWID FROM message, lot, mac.
                                     WHERE message.ROWID = lot.place AND m.id = lot.new AND message.guid = m.guid);
 INSERT INTO chat_message_join (chat_id, message_id)
     SELECT talk.number, place FROM lot JOIN mac.messages AS m ON m.id = lot.new JOIN talk ON talk.new = m.talk;
+-- A file that the iPhone has already stays as it is.
 INSERT OR IGNORE INTO attachment (guid, created_date, start_date, filename, uti, mime_type, transfer_state, is_outgoing)
     SELECT f.guid, f.date, f.date, folder() || '/Attachments/' || f.path, f.uti, f.mime, 5, f.from_me
-    FROM lot JOIN mac.parts AS p ON p.message = lot.new JOIN mac.files AS f ON f.id = p.file WHERE take(f.sent, f.path);
+    FROM lot JOIN mac.parts AS p ON p.message = lot.new JOIN mac.files AS f ON f.id = p.file
+    WHERE CASE WHEN EXISTS (SELECT 1 FROM attachment WHERE attachment.guid = f.guid) THEN 0 ELSE take(f.sent, f.path) END;
 INSERT OR IGNORE INTO message_attachment_join (message_id, attachment_id)
     SELECT place, attachment.ROWID FROM lot JOIN mac.parts AS p ON p.message = lot.new JOIN mac.files AS f ON f.id = p.file
     JOIN attachment ON attachment.guid = f.guid ORDER BY place, p.position;

@@ -21,7 +21,8 @@ except ImportError:
 
 SOURCES = Path(__file__).resolve().parent / "messages"
 PHONE = "/private/var/mobile/Library/SMS"
-HERE = "/private/var/tmp/skeuse-messages"  # on the iPhone. What has arrived there is still used after an interruption
+# On the iPhone. What has arrived there is still used after an interruption. iOS 6 empties /private/var/tmp when it starts.
+HERE = "/private/var/mobile/Library/skeuse-messages"
 MARK = f"{HERE}/changing"  # is there as long as a change isn't complete
 KEPT = f"{HERE}/before.db"
 MOST = 150 * 10 ** 6  # bytes. With more than 200 MB, iOS 6 says that there is no more space for messages
@@ -32,6 +33,7 @@ CHANGES = "/private/var/mobile/Library/Spotlight/com.apple.MobileSMS/updates.SMS
 INDEXER = "/System/Library/PrivateFrameworks/Search.framework/AppIndexer com.apple.MobileSMS SMSSearch"
 # Large pictures of the animated ones that somebody has looked at. iOS 6 makes them anew, too.
 PREVIEWS = "/private/var/mobile/Library/Caches/com.apple.MobileSMS/ExtendedPreviews"
+ACCOUNTS = "/private/var/mobile/Library/Preferences/com.apple.imservice.iMessage.plist"
 BATCH, BATCH_SIZE = 100, 300 * 10 ** 6  # files that are converted and sent together, and the bytes that they have on the Mac
 RANGES = (("Everything", None), ("The last year", 365), ("The last 30 days", 30))
 FULL_ACCESS = "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"
@@ -40,6 +42,13 @@ macOS doesn't let the Terminal read your messages yet. In the settings that open
 now (Privacy & Security > Full Disk Access), turn on Terminal. Let macOS quit it
 if it asks, and then start this again. When the messages are copied, you can
 turn that off again."""
+NO_ACCOUNT = """
+There is no iMessage account on the iPhone yet. Without one, iOS 6 hides
+iMessage conversations. It's best to turn on iMessage first, in Settings >
+Messages on the iPhone, and then to start this again."""
+NO_SPACE = """
+iOS 6 can't hold more messages. To get the newest ones, first remove the copied
+ones (2), and then copy again."""
 # What convert makes of a kind of file: the ending, Apple's name for the type, and the one that everybody uses.
 MADE = {
     "picture": ("jpg", "public.jpeg", "image/jpeg"),
@@ -68,8 +77,9 @@ class _Phone:
             self(f"cat > {HERE}/new.{name} && mv {HERE}/new.{name} {HERE}/{name}", stdin=stream,
                  timeout=120 + path.stat().st_size // 10 ** 6)
 
-    def has(self, path):
-        return bool(self(f"[ ! -e {path} ] || echo yes").strip())
+    def has(self, path, word=None):
+        """Whether this is there, and the word in it if it's a file."""
+        return bool(self(f"grep -q -s {word} {path} && echo yes || true" if word else f"[ ! -e {path} ] || echo yes").strip())
 
     def sql(self, script, copy="-"):
         """Runs one of the scripts, see sql.c. Returns its rows."""
@@ -124,7 +134,7 @@ def _number(number, one, many):
 def _size(size):
     return f"{size / 10 ** 9:.1f} GB" if size >= 10 ** 9 else f"{max(size / 10 ** 6, 1):.0f} MB"
 
-def _choose(copy, again, ask, log):
+def _choose(copy, again, hidden, ask, log):
     """Asks how much to copy. Returns the time from when on, and whether the files should come along. None if nothing should."""
     now = int(time.time()) - mac_messages.EPOCH
     starts = [now - days * 86400 if days else 0 for _, days in RANGES]
@@ -140,6 +150,8 @@ def _choose(copy, again, ask, log):
             "A note like [Photo] will be in its place.")
     if again:
         log("If you deleted copied messages on the iPhone, they come along again.")
+    if hidden:
+        log(NO_ACCOUNT)
     answer = ask(f"Copy what? Choose 1-{len(RANGES)} (Return copies nothing): ")
     if answer not in map(str, range(1, len(RANGES) + 1)):
         return None
@@ -263,7 +275,7 @@ def _groups(rows):
 def _change(phone, run, script, copy="-"):
     """Changes the messages with one of the scripts. Returns how many copied ones there are now. If the cable is pulled in
     the meantime, the script does its work all the same. The mark tells the next run that the rest is missing."""
-    phone(f"touch {MARK}")
+    phone(f"touch {MARK}; sync")
     rows = _checked(phone, phone.sql(script, copy), "iOS 6 found a mistake in its messages")
     run("killall MobileSMS")  # it has the old list in memory
     phone(f"rm -rf {CHANGES} {PREVIEWS}; nohup {INDEXER} > /dev/null 2>&1 < /dev/null &")
@@ -280,7 +292,8 @@ def _copy(run, rows, folder, tools, ask, log):
     mac_messages.leave_out(copy, [row[1] for row in rows if row[0] == "message"])
     choice = rest = None
     if mac_messages.count(copy)[0]:
-        choice = _choose(copy, before > 0, ask, log)
+        hidden = mac_messages.has_service(copy, "iMessage") and not phone.has(ACCOUNTS, "LoginAs")
+        choice = _choose(copy, before > 0, hidden, ask, log)
     else:
         log("\nEverything that this Mac has is on the iPhone already.")
         # What somebody writes to a group on the iPhone goes to those who are in it there.
@@ -302,6 +315,9 @@ def _copy(run, rows, folder, tools, ask, log):
     log("Adding the messages. Please leave the iPhone alone until that's done..." if choice else rest)
     phone.send(tools / "copy.db", "copy.db")
     added = _change(phone, run, "copy.sql", f"{HERE}/copy.db") - before
+    if too_many and not added:
+        log(NO_SPACE)
+        return True
     log(f"\nDone. {_number(added, 'message is', 'messages are')} on the iPhone now." if choice else "\nDone.")
     if too_many:
         log(f"The oldest {too_many:,} stay on the Mac, iOS 6 can't hold more.")

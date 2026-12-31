@@ -218,13 +218,15 @@ To connect another iPhone or to remove it, double-click **reminders.command** ag
 This step is optional. It copies your older messages to the iPhone if the Messages app on your Mac has them, with pictures, videos and other files if you like.
 
 1. Open **Messages** on the Mac and look whether your older messages are there. If not, turn on Messages in iCloud in **Messages > Settings > iMessage**, click **Sync Now** and wait until they are.
-2. Open **Messages** on the iPhone once, and connect it to the Mac.
+2. Open **Messages** on the iPhone once, and connect it to the Mac. If you have installed iOS 6 without cellular, turn on iMessage first, in **Settings > Messages** on the iPhone. Without an account, iOS 6 hides iMessage conversations.
 3. Double-click **messages.command** in the project folder, or press **6** in the menu. Then type **1**. macOS doesn't let the Terminal read your messages at first: turn on **Terminal** in the settings that open, let macOS quit it, and start this step again. When you're done, turn it off again.
 4. Choose how much to copy, and whether the files should come along. Leave the iPhone alone while it adds the messages.
 
-Everything happens over the cable. Nothing is sent, and nobody else notices anything. Pictures get smaller on the way, and videos are converted if iOS 6 can't play them. The originals stay on the Mac. Reactions, stickers and games don't come along, and neither do lines like "Anna left the conversation". Where a file is missing, you see a note like *[Photo]*.
+Everything happens over the cable. Nothing is sent, and nobody else notices anything. Pictures get smaller on the way, and videos are converted if iOS 6 can't play them. The originals stay on the Mac. Reactions, stickers and games don't come along, and neither do lines like "Anna left the conversation" and groups that nobody else is in anymore. Where a file is missing, you see a note like *[Photo]*.
 
-You can repeat this at any time, only what is new gets copied then. But copied messages that you have deleted on the iPhone come back, too. If the cable comes off, start the same step again. If you first copied the messages without their files and want these after all, remove the messages and copy them again: **2** in the same step removes the copied ones, and the iPhone's own stay. This has been tested with made-up messages, but not with a real history yet.
+Often the Mac only has the newer pictures itself, and the others are in iCloud. The program tells you how many. To get them as well, click the name above a conversation on the Mac and then **Download … Attachments in iCloud**, before you copy.
+
+You can repeat this at any time, only what is new gets copied then. But copied messages that you have deleted on the iPhone come back, too. If the cable comes off, start the same step again. If you first copied messages without their files and want these after all, remove the messages and copy them again: **2** in the same step removes the copied ones, and the iPhone's own stay. This has been tested with a real history, too.
 
 ## Everyday use
 - **Restarting:** turn the phone off with the slider, enter DFU mode and press **3**. If you have to force it off, wait half a minute after your last change. The phone writes everything down for good every 30 seconds, and whenever the screen turns on or off. What came after that can get lost.

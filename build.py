@@ -44,20 +44,29 @@ NOT_IN_A_BUILD = {"cellular_switch.py", "device.py", "guide.py", "jailbreak.py",
                   "phone_files.py", "ramdisk.py", "reminders"}
 
 @contextmanager
+def undisturbed():
+    """Ctrl-C waits until hdiutil is done. If it cut that off, the image would stay attached and keep its space, even without its file."""
+    before = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, before)
+
+@contextmanager
 def mounted(dmg, *, owners):
     mount = Path(tempfile.mkdtemp(prefix="d10-mount-"))
     try:
-        subprocess.run(["hdiutil", "attach", "-readonly", "-nobrowse",
-                        "-owners", "on" if owners else "off",
-                        "-mountpoint", mount, dmg], check=True)
-        try:
-            yield mount
-        finally:
-            if subprocess.run(["hdiutil", "detach", mount]).returncode != 0:
-                subprocess.run(["hdiutil", "detach", "-force", mount])
+        with undisturbed():
+            subprocess.run(["hdiutil", "attach", "-readonly", "-nobrowse",
+                            "-owners", "on" if owners else "off",
+                            "-mountpoint", mount, dmg], check=True)
+        yield mount
     finally:
-        if not mount.is_mount():
-            mount.rmdir()
+        with undisturbed():
+            if mount.is_mount() and subprocess.run(["hdiutil", "detach", mount]).returncode != 0:
+                subprocess.run(["hdiutil", "detach", "-force", mount])
+            if not mount.is_mount():
+                mount.rmdir()
 
 def volumes(inputs, stock, donor, output, release, ipsw, ffmpeg, key, cellular, chosen, packages):
     with mounted(stock, owners=True) as original, mounted(donor, owners=False) as hardware:

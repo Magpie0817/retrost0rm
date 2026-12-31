@@ -159,13 +159,16 @@ static NSDictionary *texts_for(NSArray *fields, NSString *title, NSString *text)
     Node *document = nil, *page = nil;
     NSURL *base = nil;
     NSString *notice = nil;
-    // Each round loads a page or asks something, so there's always a way out.
+    BOOL leaving = NO;
+    // Each round loads a page or asks something, and a second "Cancel" for a code without a choice in between is the end.
+    // So there's always a way out.
     for (int pages = 0;;) {
         if (request) {
             NSHTTPURLResponse *response = nil;
             NSError *error = nil;
             NSData *data = [self load:request signer:signer response:&response error:&error];
             request = nil;
+            leaving = NO;
             if (error) {
                 note([NSString stringWithFormat:@"no page: %@ %ld", error.domain, (long)error.code]);
                 return done(nil, nil, error);
@@ -217,8 +220,9 @@ static NSDictionary *texts_for(NSArray *fields, NSString *title, NSString *text)
             }
             // The box for the code only has room for "Cancel" beside it. So whatever else there is, such as a new code or
             // a text message, comes after that. A link to the server isn't followed without asking.
-            if (!links.count)
+            if (!links.count || leaving)
                 return done(nil, nil, cancelled());
+            leaving = YES;
             if (links.count == 1 && [links[0][@"link"] hasPrefix:@"#"])
                 chosen = links[0];
         }
@@ -248,6 +252,7 @@ static NSDictionary *texts_for(NSArray *fields, NSString *title, NSString *text)
             if (index < 0 || index >= (NSInteger)links.count)
                 return done(nil, nil, cancelled());
             chosen = links[index];
+            leaving = NO;
         }
         if (!chosen) {
             // Nothing to enter and nothing to choose: only something to read.
@@ -257,7 +262,7 @@ static NSDictionary *texts_for(NSArray *fields, NSString *title, NSString *text)
                 page = back;
                 continue;
             }
-            return done(nil, nil, failure(CANNOT_SHOW));
+            return done(nil, nil, leaving ? cancelled() : failure(CANNOT_SHOW));
         }
         NSString *link = chosen[@"link"];
         if ([link hasPrefix:@"#"]) {
@@ -266,6 +271,9 @@ static NSDictionary *texts_for(NSArray *fields, NSString *title, NSString *text)
                 page = next;
                 continue;
             }
+            if (leaving)
+                return done(nil, nil, cancelled());
+            tell(title, UNKNOWN_PAGE);
             return done(nil, nil, failure(CANNOT_SHOW));
         }
         note(entered ? @"the fields were filled in" : @"a link was chosen");

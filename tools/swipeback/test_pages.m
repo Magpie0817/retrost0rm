@@ -5,13 +5,15 @@
 #include "SkeuseSwipeBack.m"
 #undef objc_getClass
 #include <stdio.h>
-extern char *strcat(char *, const char *);
+extern char *strcat(char *, const char *), *strchr(const char *, int);
+extern int atoi(const char *);
 
 extern Class objc_getClass(const char *);
 extern void *objc_autoreleasePoolPush(void);
 extern void objc_autoreleasePoolPop(void *);
 @interface NSObject (Count)
 - (unsigned long)retainCount;
+- (float)floatValue;
 @end
 @interface NSMutableArray : NSObject
 - (void)addObject:(id)object;
@@ -51,7 +53,27 @@ static id focus;   // who has the keyboard
 static int alive;  // views
 static double pretended;
 static BOOL by_itself;   // the page in front changes its bars while it's being moved
+static void (*later)(void);   // what an app does at the end of an animation. If somebody takes that away, it's a moment later
+static BOOL due;
+static void moment(void) {
+    void (*what)(void) = later;
+    if (!due || !what)
+        return;
+    due = NO, later = 0, by_itself = YES;
+    what();
+    by_itself = NO;
+}
 double CACurrentMediaTime(void) { return pretended; }
+// Somebody wants to know when a turn of the run loop ends
+static void (*turn)(void *, unsigned long, void *), (*made)(void *, unsigned long, void *);
+void *CFRunLoopGetMain(void) { return &turn; }
+void *CFRunLoopObserverCreate(const void *a, unsigned long when, unsigned char again, long order, void (*what)(void *, unsigned long, void *), void *c) {
+    CHECK(when == 0xa0 && again && order == 1999999 && !turn);
+    made = what;
+    return CFDataCreate(0, 0, 0);
+}
+void CFRunLoopAddObserver(void *loop, void *observer, const void *mode) { CHECK(loop == &turn && observer && mode == kCFRunLoopCommonModes); turn = made; }
+void CFRunLoopObserverInvalidate(void *observer) { CHECK(turn); turn = 0; }
 // Everything here is one program, so the test says who asks
 static BOOL uikit_asks;
 int dladdr(const void *address, Origin *o) {
@@ -74,7 +96,7 @@ static int colors;
 - (id)init { colors++; return self; }
 - (void)dealloc { colors--; [super dealloc]; }
 @end
-@interface StandInLayer : NSObject { @public UIView *view; float moved; int ways; CGRect part; } @end
+@interface StandInLayer : NSObject { @public UIView *view; float moved; int ways; id keys[8], shows[8]; CGRect part; } @end
 static int all_ways;
 static void stopped(UIView *view);
 static id drawn;   // the buttons of the toolbar that was drawn last
@@ -104,11 +126,11 @@ CFDataRef CGDataProviderCopyData(void *p) {
 @public
     CGRect frame;
     float alpha;
-    BOOL hidden, locked, dirty;
+    BOOL hidden, locked, dirty, clips, stiff;
     UIView *super_;
     NSMutableArray *subs, *pans;
     StandInLayer *layer;
-    id owner;
+    id owner, paint;
     UIImage *image;
 }
 - (id)init { CGRect r = {{0, 0}, {0, 0}}; return [self initWithFrame:r]; }
@@ -137,26 +159,27 @@ CFDataRef CGDataProviderCopyData(void *p) {
 - (id)nextResponder { return owner ? owner : super_; }
 - (id)gestureRecognizers { return pans; }
 - (id)firstResponder { return focus; }
-- (BOOL)becomeFirstResponder { CHECK(!S.told); focus = self; return YES; }
+- (BOOL)becomeFirstResponder { CHECK(!S.told && focus != self); focus = self; return YES; }
 - (BOOL)isDescendantOfView:(UIView *)view { return self == view || [super_ isDescendantOfView:view]; }
 - (void)setFrame:(CGRect)f { if (f.size.width != frame.size.width || f.size.height != frame.size.height) dirty = YES; frame = f; }
 - (void)setAlpha:(float)a { alpha = a; }
-- (void)setBackgroundColor:(id)c {}
-- (void)setClipsToBounds:(BOOL)c {}
-- (void)setAutoresizesSubviews:(BOOL)r {}
+- (void)setBackgroundColor:(id)c { paint = c; }
+- (void)setClipsToBounds:(BOOL)c { clips = c; }
+- (void)setAutoresizesSubviews:(BOOL)r { stiff = !r; }
 // iOS 6 takes the keyboard away from a view that's switched off, and from everything inside
 - (void)setUserInteractionEnabled:(BOOL)e { locked = !e; if (locked && [focus isDescendantOfView:self]) focus = nil; }
 - (void)insert:(UIView *)view at:(unsigned long)index {
     [view retain];
-    [view removeFromSuperview];
+    if (view->super_)
+        [view removeFromSuperview];
     [subs insertObject:view atIndex:index > [subs count] ? [subs count] : index];
     view->super_ = self;
     dirty = YES;
     [view release];
 }
 - (void)addSubview:(UIView *)view { [self insert:view at:1000]; }
-- (void)insertSubview:(UIView *)v belowSubview:(UIView *)o { CHECK(o->super_ == self); [self insert:v at:[subs indexOfObjectIdenticalTo:o]]; }
-- (void)insertSubview:(UIView *)v aboveSubview:(UIView *)o { CHECK(o->super_ == self); [self insert:v at:[subs indexOfObjectIdenticalTo:o] + 1]; }
+- (void)insertSubview:(UIView *)v belowSubview:(UIView *)o { CHECK(o->super_ == self); [[v retain] removeFromSuperview]; [self insert:v at:[subs indexOfObjectIdenticalTo:o]]; [v release]; }
+- (void)insertSubview:(UIView *)v aboveSubview:(UIView *)o { CHECK(o->super_ == self); [[v retain] removeFromSuperview]; [self insert:v at:[subs indexOfObjectIdenticalTo:o] + 1]; [v release]; }
 - (void)removeFromSuperview {
     UIView *from = super_;
     super_ = nil;
@@ -192,20 +215,38 @@ CFDataRef CGDataProviderCopyData(void *p) {
 }
 @end
 // A list that's 1000 points long and was scrolled to its end. If it gets taller, it moves, but not back again
-@implementation UIScrollView { @public CGPoint offset; CGSize content; }
+@implementation UIScrollView { @public CGPoint offset; CGSize content; UIEdgeInsets inset; }
 - (id)initWithFrame:(CGRect)f { self = [super initWithFrame:f]; content.width = f.size.width; content.height = 1000; offset.y = 1000 - f.size.height; return self; }
 - (CGPoint)contentOffset { return offset; }
 - (CGSize)contentSize { return content; }
+- (UIEdgeInsets)contentInset { return inset; }
 - (void)setContentOffset:(CGPoint)o { offset = o; [self setNeedsLayout]; }
-- (void)setFrame:(CGRect)f { [super setFrame:f]; if (offset.y > content.height - f.size.height) offset.y = content.height - f.size.height; }
+// Whenever it's taken out, it goes back into its limits, even if it's nowhere
+- (void)removeFromSuperview {
+    float last = content.height + inset.bottom - [self bounds].size.height;
+    if (offset.y > last)
+        offset.y = last;
+    [super removeFromSuperview];
+}
+- (void)setFrame:(CGRect)f {
+    [super setFrame:f];
+    float last = content.height + inset.bottom - f.size.height;
+    if (offset.y > last)
+        offset.y = last;
+    // Lists in a list are as high as it
+    for (unsigned i = 0; i < [[self subviews] count]; i++)
+        if (is([[self subviews] objectAtIndex:i], "UIScrollView"))
+            [[[self subviews] objectAtIndex:i] setFrame:f];
+}
 @end
+@interface UITableView : UIScrollView @end
+@implementation UITableView @end
 @implementation UIWindow @end
 @implementation UIImageView @end
 @implementation UISlider @end
 @implementation UIViewControllerWrapperView
 // A list at its end slips when its page gets taller, and stays there
 - (void)setFrame:(CGRect)f {
-    CHECK(self != S.page || S.phase == CLOSING || f.size.height == [self frame].size.height || by_itself);
     [super setFrame:f];
     [[[self subviews] lastObject] setFrame:[self bounds]];
 }
@@ -214,9 +255,13 @@ CFDataRef CGDataProviderCopyData(void *p) {
 - (void)setHidden:(BOOL)h { view->hidden = h; }
 - (void)renderInContext:(void *)c { CHECK(!view->hidden); drawn = is(view, "UIToolbar") ? [view items] : nil; }
 - (void)setContentsRect:(CGRect)r { part = r; }
-- (void)removeAllAnimations { all_ways -= ways; if (ways) stopped(view); ways = 0; }
-- (void)addAnimation:(id)a forKey:(id)k { CHECK(a && k); ways++; all_ways++; }
-- (void)removeAnimationForKey:(id)k { [self removeAllAnimations]; }
+- (void)removeAllAnimations { all_ways -= ways; if (ways) stopped(view), due = later != 0; ways = 0; }
+- (void)addAnimation:(id)a forKey:(id)k { CHECK(a && k && ways < 8); [self removeAnimationForKey:k]; shows[ways] = a, keys[ways++] = k; all_ways++; }
+- (void)removeAnimationForKey:(id)k {
+    for (int i = 0; i < ways; i++)
+        if (keys[i] == k)
+            shows[i] = shows[ways - 1], keys[i] = keys[--ways], all_ways--;
+}
 - (CGPoint)position { CGRect f = [view frame]; CGPoint p = {f.origin.x + f.size.width / 2, f.origin.y + f.size.height / 2}; return p; }
 - (CGRect)bounds { return [view bounds]; }
 - (float)opacity { return [view alpha]; }
@@ -241,19 +286,24 @@ CFDataRef CGDataProviderCopyData(void *p) {
 - (void)_updateViewsForBarSizeChangeAndApply:(BOOL)a {}
 - (void)_setBackButtonPressed:(BOOL)p {}
 @end
-@implementation UINavigationBar { @public NSMutableArray *items; int still, style; BOOL translucent; id color, images[2]; }
+@implementation UINavigationBar { @public NSMutableArray *items; int still, style; unsigned _navbarFlags; id color, images[2], letters, shadow; }
 - (id)initWithFrame:(CGRect)f { self = [super initWithFrame:f]; items = [NSMutableArray new]; return self; }
 - (UINavigationItem *)topItem { return [items lastObject]; }
 - (id)items { return items; }
+#define SHINES(bar) ((bar)->_navbarFlags >> 19 & 1)
 // Without a color, the last style shines through by itself. Everything here changes how much room the page gets
-- (BOOL)isTranslucent { return translucent || (!color && style == 2); }
-- (void)setTranslucent:(BOOL)t { translucent = t; if (!t && style == 2) style = 1; [[self superview] setNeedsLayout]; }
+- (BOOL)isTranslucent { return SHINES(self) || (!color && style == 2); }
+- (void)setTranslucent:(BOOL)t { if (t == SHINES(self)) return; _navbarFlags ^= 1 << 19; if (!t && style == 2) style = 1; [[self superview] setNeedsLayout]; }
 - (int)barStyle { return style; }
 - (void)setBarStyle:(int)s { style = s; [[self superview] setNeedsLayout]; }
 - (id)tintColor { return color; }
 - (void)setTintColor:(id)c { [c retain]; [color release]; color = c; [[self superview] setNeedsLayout]; }
 - (id)backgroundImageForBarMetrics:(int)m { return images[m]; }
 - (void)setBackgroundImage:(id)i forBarMetrics:(int)m { [i retain]; [images[m] release]; images[m] = i; [[self superview] setNeedsLayout]; }
+- (id)titleTextAttributes { return letters; }
+- (void)setTitleTextAttributes:(id)a { [a retain]; [letters release]; letters = a; }
+- (id)shadowImage { return shadow; }
+- (void)setShadowImage:(id)i { [i retain]; [shadow release]; shadow = i; }
 - (UIView *)_backgroundView { return nil; }
 - (UIView *)currentBackButton { return [items count] < 2 ? nil : ((UINavigationItem *)[items objectAtIndex:[items count] - 2])->back; }
 - (void)disableAnimation { still++; }
@@ -272,14 +322,30 @@ CFDataRef CGDataProviderCopyData(void *p) {
 @end
 
 // The toolbar. A real one is taken out of the view when it's hidden, and stays where it moved to
-@implementation UIToolbar { @public id items; BOOL translucent; }
+@implementation UIToolbar { @public id items, color, images[2]; unsigned _toolbarFlags; int style; }
 - (id)items { return items; }
 - (void)setItems:(id)i animated:(BOOL)a { CHECK(!a); if ([focus isDescendantOfView:self]) focus = nil; items = i; }
-- (BOOL)isTranslucent { return translucent; }
+// The last style shines through with any color, and stays when that's switched off
+- (BOOL)isTranslucent { return _toolbarFlags || style == 2; }
+- (void)setTranslucent:(BOOL)t { _toolbarFlags = t << 6; [[self superview] setNeedsLayout]; }
+- (int)barStyle { return style; }
+- (void)setBarStyle:(int)s { style = s; [[self superview] setNeedsLayout]; }
+- (id)tintColor { return color; }
+- (void)setTintColor:(id)c { [c retain]; [color release]; color = c; }
+- (id)backgroundImageForToolbarPosition:(int)p barMetrics:(int)m { CHECK(!p); return images[m]; }
+- (void)setBackgroundImage:(id)i forToolbarPosition:(int)p barMetrics:(int)m { CHECK(!p); [i retain]; [images[m] release]; images[m] = i; }
+@end
+// Buttons are strings here
+@interface NSString (Buttons) @end
+@implementation NSString (Buttons)
+- (unsigned)count { return [self length] > 0; }
 @end
 
 static void ask(UIViewController *page, const char *what);
 static int bars_to_find(void);
+static BOOL noTime;   // the bar with the time is hidden
+static int timeStyle;
+#define HIGH (noTime ? 667 : 647)
 
 @implementation UISearchDisplayController { @public BOOL goes_on; }
 - (BOOL)hidNavigationBar { return goes_on; }
@@ -296,10 +362,10 @@ static int bars_to_find(void);
     BOOL appears, hidesTabs, moves;
     UIViewController *presented;
     UITabBarController *tabs;
-    void (*will)(BOOL);
+    void (*will)(BOOL), (*loads)(void);
+    UIView *unloaded;
     id tools;
     UISearchDisplayController *search;
-    float room;
     int found;
 }
 // What the page finds when it arranges its things: whether there's a title bar (1) and a toolbar (2)
@@ -307,7 +373,11 @@ static int bars_to_find(void);
 - (id)toolbarItems { return tools; }
 - (id)searchDisplayController { return search; }
 - (id)init { CGRect r = {{0, 0}, {375, 603}}; view = [[UIScrollView alloc] initWithFrame:r]; view->owner = self; item = [UINavigationItem new]; return self; }
-- (UIView *)view { return view; }
+- (UIView *)view {
+    if (!view && loads)
+        view = unloaded, loads();
+    return view;
+}
 - (BOOL)isViewLoaded { return view != nil; }
 - (int)_appearState { return state; }
 - (UINavigationItem *)navigationItem { return item; }
@@ -354,7 +424,8 @@ static int bars_to_find(void);
     UIViewController *leaving;
     BOOL barHidden, refuses, operationAnimated;
     int operation;
-    float inset;
+    UIEdgeInsets inset;   // what the list of the page in front has got
+    BOOL deferred;   // the pages have changed, but nobody has heard of it yet
     UIToolbar *tools;
     unsigned _navigationControllerFlags;
 }
@@ -365,7 +436,7 @@ static int bars_to_find(void);
         return;
     BOOL before = uikit_asks;
     uikit_asks = YES;
-    CGRect r = {{0, shown ? 647 - 44 : 647}, {375, 44}};
+    CGRect r = {{0, shown ? HIGH - 44 : HIGH}, {375, 44}};
     [tools setFrame:r];
     tools->hidden = !shown;
     if (a)
@@ -418,8 +489,8 @@ static int bars_to_find(void);
         [view addSubview:bar];
     }
     if (a) {
-        [bar->layer addAnimation:bar forKey:bar];
-        [[[[[pages lastObject] view] superview] layer] addAnimation:bar forKey:bar];
+        [bar->layer addAnimation:bar forKey:@"position"];
+        [[[[[pages lastObject] view] superview] layer] addAnimation:bar forKey:@"position"];
     } else {
         [self barStopped];
     }
@@ -434,34 +505,63 @@ static int bars_to_find(void);
 - (BOOL)seesBar { return !barHidden && ![bar isHidden] && [bar alpha] > 0; }
 - (CGRect)_frameForViewController:(UIViewController *)c {
     BOOL b = [self seesBar] && ![bar isTranslucent];
-    CGRect r = {{0, b ? 44 : 0}, {375, b ? 603 : 647}};
-    if (![self isToolbarHidden] && !tools->translucent)
+    CGRect r = {{0, b ? 44 : 0}, {375, b ? HIGH - 44 : HIGH}};
+    if (![self isToolbarHidden] && ![tools isTranslucent])
         r.size.height -= 44;
     return r;
 }
-// Below a bar that shines through, the list of the page gets some room at its top, and moves along
+// Below and above bars that shine through, the list of the page in front gets some room, and moves along
+- (void)timeBarComes:(BOOL)comes {
+    CGRect all = {{0, comes ? 20 : 0}, {375, HIGH}}, inside = {{0, 0}, all.size}, low = [tools frame], page = [[[[pages lastObject] view] superview] frame];
+    float more = comes ? -20 : 20;
+    BOOL before = uikit_asks;
+    uikit_asks = YES;
+    [view setFrame:all];
+    [stage setFrame:inside];
+    low.origin.y += more, page.size.height += more;
+    [tools setFrame:low];
+    if ([[[[pages lastObject] view] superview] isDescendantOfView:stage])
+        [[[[pages lastObject] view] superview] setFrame:page];
+    uikit_asks = before;
+}
+- (UIEdgeInsets)_expectedContentInsetDeltaForViewController:(UIViewController *)c {
+    UIEdgeInsets i = {[self seesBar] && [bar isTranslucent] ? 44 : 0, 0, ![self isToolbarHidden] && [tools isTranslucent] ? 44 : 0, 0};
+    return i;
+}
+- (void)_applyScrollContentInsetDelta:(UIEdgeInsets)d toScrollView:(UIScrollView *)list {
+    CGPoint place = [list contentOffset];
+    place.y -= d.top;
+    list->inset.top += d.top, list->inset.bottom += d.bottom;
+    [list setContentOffset:place];
+}
 - (void)layOut {
     UIViewController *page = [pages lastObject];
-    CGPoint place = [[page view] contentOffset];
-    float room = [self seesBar] && [bar isTranslucent] ? 44 : 0;
-    [[[page view] superview] setFrame:[self _frameForViewController:page]];
-    if (!page || page->room == room)
+    if (!page || deferred)
         return;
-    place.y = [[page view] contentOffset].y + page->room - room;
-    page->room = room;
-    [[page view] setContentOffset:place];
+    UIEdgeInsets now = [self _expectedContentInsetDeltaForViewController:page], more = {now.top - inset.top, 0, now.bottom - inset.bottom, 0};
+    if (more.top || more.bottom)
+        [self _applyScrollContentInsetDelta:more toScrollView:[page view]];
+    inset = now;
+    // As long as a page that comes isn't on the stage yet, its size stays
+    if ([[[page view] superview] isDescendantOfView:stage])
+        [[[page view] superview] setFrame:[self _frameForViewController:page]];
 }
-- (UIEdgeInsets)_expectedContentInsetDeltaForViewController:(UIViewController *)c { UIEdgeInsets i = {44, 0, 0, 0}; return i; }
-- (void)_applyScrollContentInsetDelta:(UIEdgeInsets)d toScrollView:(id)v { inset += d.top; [v setNeedsLayout]; }
 - (void)show:(UIViewController *)to from:(UIViewController *)from {
+    deferred = YES;
     [self hideOrShowBottom];
+    deferred = NO;
     if (![self isToolbarHidden])
         [tools setItems:[to toolbarItems] animated:NO];
+    // The page that comes is arranged before anybody hears of it, and once more after that
+    UIEdgeInsets less = {-inset.top, 0, -inset.bottom, 0}, none = {0, 0, 0, 0};
+    inset = none;
+    [self layOut];
+    UIView *old = [[from view] superview], *new = [UIView wrapperViewForView:[to view] frame:[self _frameForViewController:to]];
     [from beginAppearanceTransition:NO animated:NO];
     [to beginAppearanceTransition:YES animated:NO];
-    UIView *old = [[from view] superview];
     CHECK(!from || [[stage subviews] lastObject] == old);
-    [stage addSubview:[UIView wrapperViewForView:[to view] frame:[self _frameForViewController:to]]];
+    [new setFrame:[self _frameForViewController:to]];
+    [stage addSubview:new];
     // A search that goes on in a page takes the bar away, and gives it back when it opens another page
     if ([[to searchDisplayController] hidNavigationBar])
         [self setNavigationBarHidden:YES animated:NO];
@@ -470,6 +570,8 @@ static int bars_to_find(void);
     [[from view] removeFromSuperview];
     [old removeFromSuperview];
     [self layOut];
+    if (from)
+        [self _applyScrollContentInsetDelta:less toScrollView:[from view]];
     [from endAppearanceTransition];
     [to endAppearanceTransition];
 }
@@ -541,6 +643,10 @@ static void ask(UIViewController *page, const char *what) {
 + (UIApplication *)sharedApplication { static id a; return a ? a : (a = [self new]); }
 - (void)beginIgnoringInteractionEvents { ignored++; }
 - (void)endIgnoringInteractionEvents { ignored--; }
+- (BOOL)isStatusBarHidden { return noTime; }
+- (void)setStatusBarHidden:(BOOL)h withAnimation:(int)a { if (h == noTime) return; noTime = h; [target status:nil]; [nav timeBarComes:!h]; }
+- (int)statusBarStyle { return timeStyle; }
+- (void)setStatusBarStyle:(int)s animated:(BOOL)a { timeStyle = s; }
 @end
 static BOOL typing;
 @implementation UIPeripheralHost
@@ -549,20 +655,20 @@ static BOOL typing;
 - (UIView *)view { static id v; return v ? v : (v = [UIView new]); }
 @end
 static int timers;
-@interface StandInMotion : NSObject { BOOL timer; } @end
+@interface StandInMotion : NSObject { @public BOOL timer; CGPoint point; CGRect rect; id path, from, curve, reports; double lasts; } @end
 @implementation StandInMotion
 + (id)timerWithTimeInterval:(double)t target:(id)o selector:(SEL)s userInfo:(id)i repeats:(BOOL)r { CHECK(t > 0 && t < .11 && r); StandInMotion *m = [[self new] autorelease]; m->timer = YES; return m; }
 + (id)mainRunLoop { return [[self new] autorelease]; }
 - (void)addTimer:(id)t forMode:(id)m { CHECK(t && m); timers++; }
 - (void)invalidate { CHECK(timer); timers--; }
-+ (id)valueWithCGPoint:(CGPoint)p { return [[self new] autorelease]; }
-+ (id)valueWithCGRect:(CGRect)r { return [[self new] autorelease]; }
++ (id)valueWithCGPoint:(CGPoint)p { StandInMotion *m = [[self new] autorelease]; m->point = p; return m; }
++ (id)valueWithCGRect:(CGRect)r { StandInMotion *m = [[self new] autorelease]; m->rect = r; return m; }
 + (id)functionWithControlPoints:(float)a :(float)b :(float)c :(float)d { return [[self new] autorelease]; }
-+ (id)animationWithKeyPath:(id)p { CHECK(p); return [[self new] autorelease]; }
-- (void)setFromValue:(id)v { CHECK(v); }
-- (void)setDuration:(double)d { CHECK(d >= .1 && d < .36); }
-- (void)setTimingFunction:(id)f { CHECK(f); }
-- (void)setDelegate:(id)d {}
++ (id)animationWithKeyPath:(id)p { StandInMotion *m = [[self new] autorelease]; m->path = p; return m; }
+- (void)setFromValue:(id)v { from = v; }
+- (void)setDuration:(double)d { CHECK(d >= .1 && d < .36); lasts = d; }
+- (void)setTimingFunction:(id)f { curve = f; }
+- (void)setDelegate:(id)d { reports = d; }
 @end
 static BOOL timeless;
 @implementation UITouch { @public CGPoint p; double t; UIView *view; }
@@ -585,6 +691,11 @@ static BOOL timeless;
 - (void)touchesCancelled:(id)t withEvent:(id)e {}
 - (BOOL)canBePreventedByGestureRecognizer:(id)o { return YES; }
 - (void)reset { state = POSSIBLE; }
+@end
+static SEL calls_later;
+static double calls_in;
+@implementation SkeuseSwipeBack (Later)
+- (void)performSelector:(SEL)what withObject:(id)object afterDelay:(double)delay { calls_later = what, calls_in = delay; }
 @end
 @interface UIPanGestureRecognizer : UIGestureRecognizer @end
 @implementation UIPanGestureRecognizer @end
@@ -609,7 +720,7 @@ static void app(const char *name, const char *class) {
     pool = objc_autoreleasePoolPush();
     CGRect screen = {{0, 0}, {375, 667}}, inside = {{0, 20}, {375, 647}}, bar = {{0, 0}, {375, 44}};
     window = [[UIWindow alloc] initWithFrame:screen];
-    nav = nil;
+    nav = nil, noTime = NO;
     nav = [objc_getClass(class) new];
     nav->pages = [NSMutableArray new];
     [nav->view setFrame:inside];
@@ -644,6 +755,83 @@ static void app(const char *name, const char *class) {
     countP = [P retainCount], countC = [C retainCount], countList = [[C view] retainCount], countViews = alive;
     countColors = colors;
 }
+static void shown(void);
+static BOOL near(float a, float b) { return a - b < .001f && b - a < .001f; }
+static BOOL at(UIView *view, float x, float y, float width, float height) {
+    CGRect r = [view frame];
+    return r.origin.x == x && r.origin.y == y && r.size.width == width && r.size.height == height;
+}
+// The page before gets lighter, the shadow goes along with the edge, and everything in the bar is on its way
+static void in_place(void) {
+    float x = S.x, part = x / 375;
+    CHECK(x == whole_pixels(x) && at(S.box, S.pageFrame.origin.x, 0, x, HIGH) && at(S.dim, 0, 0, x, HIGH) && at(S.shadow, x - 10, 0, 10, HIGH));
+    CHECK(near([S.dim alpha], .1f - .1f * part) && near([S.shadow alpha], 1 - part * part));
+    CHECK([[S.box subviews] objectAtIndex:0] == S.under && [[S.box subviews] lastObject] == S.shadow && [S.dim superview] == S.box);
+    CHECK((!S.tabs || [S.tabs superview] == S.box) && (!S.toolsThen || S.toolsStay || [S.toolsThen superview] == S.box));
+    CHECK(!S.front || at(S.front, S.barFrame.origin.x + (S.barLeaves ? x : 0), S.barFrame.origin.y, 375, S.barFrame.size.height));
+    CHECK(!S.front || S.barFrame.size.height == [S.bar frame].size.height + 6);
+    // Nothing gets out of the box, nothing in it moves by itself, and nobody can press anything there
+    CHECK(S.box->clips && S.box->stiff && S.box->locked && S.dim->paint && (!S.front || (S.front->clips && S.front->locked)) && L.count <= 8);
+    // One toolbar changes into the other one, and if they don't shine through, the lower one is there all the time
+    CHECK(!S.toolsNow || (at(S.toolsNow, S.toolsStay ? 0 : x, S.toolsNowFrame.origin.y, S.toolsNowFrame.size.width, S.toolsNowFrame.size.height) &&
+                          near([S.toolsNow alpha], S.toolsStay ? 1 - part : 1)));
+    CHECK(!S.toolsThen || near([S.toolsThen alpha], S.toolsStay && (tools_shine(&S.before.dress) || tools_shine(&S.then.dress)) ? part : 1) || (S.toolsStay && S.toolsSolid));
+    for (int i = 0; i < S.count; i++) {
+        const Part *p = &S.parts[i];
+        CGRect r = [p->view frame];
+        CHECK(near(r.origin.x, whole_pixels(p->from * (1 - part) + p->to * part)) && r.origin.y == p->y && [p->view superview] == S.front);
+        CHECK(near([p->view alpha], p->first * (1 - part) + p->last * part) && p->first >= 0 && p->first <= 1 && p->last >= 0 && p->last <= 1);
+    }
+}
+// When the finger lets go, everything that changes shows the way from where it was, and only the page reports the end
+static struct { UIView *view; CGPoint position; CGSize size; float alpha, moved; } was[50];
+static int moving;
+static void note_places(void) {
+    UIView *all[] = {S.page, S.box, S.under, S.tabs, S.dim, S.shadow, S.front, S.toolsNow, S.toolsThen, S.keys};
+    moving = 0;
+    for (int i = 0; i < 10 + S.count; i++) {
+        UIView *view = i < 10 ? all[i] : S.parts[i - 10].view;
+        StandInLayer *layer = [view layer];
+        if (!view)
+            continue;
+        was[moving].view = view, was[moving].position = [layer position], was[moving].size = [view bounds].size;
+        was[moving].alpha = [view alpha], was[moving++].moved = layer->moved;
+    }
+}
+static StandInMotion *way_of(StandInLayer *layer, id key, const char *path) {
+    for (int i = 0; i < layer->ways; i++)
+        if (layer->keys[i] == key) {
+            StandInMotion *way = layer->shows[i];
+            char said[100] = "";
+            CFStringGetCString(way->path, said, sizeof said, 0x08000100);
+            CHECK(!strcmp(said, path) && way->from && way->curve && near(way->lasts, S.ends - pretended));
+            CHECK(way->reports == (S.page && layer == [S.page layer] && key == GLIDE_POSITION ? target : nil));
+            return way;
+        }
+    return nil;
+}
+static void glides(BOOL rested) {
+    // From where it is, and as fast as the finger was
+    double whole = swipe_time(S.to ? 375 - (was[0].position.x - 375 / 2.f) : was[0].position.x - 375 / 2.f, 375, 0), lasts = S.ends - pretended;
+    CHECK(rested ? near(lasts, whole) : lasts < whole + .001);
+    for (int i = 0; i < moving; i++) {
+        UIView *view = was[i].view;
+        StandInLayer *layer = [view layer];
+        CGPoint p = [layer position];
+        CGSize s = [view bounds].size;
+        if (view == S.keys) {
+            StandInMotion *way = way_of(layer, GLIDE_POSITION, "sublayerTransform.translation.x");
+            CHECK(way && near([way->from floatValue], was[i].moved) && layer->moved == S.to);
+            continue;
+        }
+        StandInMotion *place = way_of(layer, GLIDE_POSITION, "position"), *size = way_of(layer, GLIDE_BOUNDS, "bounds"), *alpha = way_of(layer, GLIDE_OPACITY, "opacity");
+        CHECK(!place == (p.x == was[i].position.x && p.y == was[i].position.y) && !size == (s.width == was[i].size.width && s.height == was[i].size.height));
+        CHECK(!alpha == ([view alpha] == was[i].alpha));
+        CHECK(!place || (((StandInMotion *)place->from)->point.x == was[i].position.x && ((StandInMotion *)place->from)->point.y == was[i].position.y));
+        CHECK(!size || (((StandInMotion *)size->from)->rect.size.width == was[i].size.width && ((StandInMotion *)size->from)->rect.size.height == was[i].size.height));
+        CHECK(!alpha || near([alpha->from floatValue], was[i].alpha));
+    }
+}
 static void act(void) {
     static int last;
     [nav->view layoutIfNeeded];
@@ -652,18 +840,32 @@ static void act(void) {
     last = [pan state];
     if (last >= ENDED)
         [pan reset];
-    // UIKit does this after every event
+    shown();
+}
+// The end of a turn, and then everybody can see everything. UIKit always finds something to arrange here.
+static void shown(void) {
+    if (S.phase)
+        [nav->view setNeedsLayout];
+    if (turn)
+        turn(0, 0, 0);
     [nav->view layoutIfNeeded];
+    if (S.phase == FINGER || S.phase == REST)
+        in_place();
+    if (S.phase == FINGER)
+        note_places();
+    if (S.phase == REST)
+        CHECK([S.page frame].origin.x == S.to && [S.page frame].size.height == S.pageFrame.size.height);
     if (S.phase == FINGER) {
         CHECK([S.page frame].origin.x == S.x && [S.page frame].origin.y == S.pageFrame.origin.y);
+        CHECK([S.page frame].size.height == S.pageFrame.size.height);
         // Another finger can't reach anything
         CGRect all = [[[nav->view subviews] lastObject] frame];
         CHECK([[nav->view subviews] lastObject] == S.shield && all.origin.x == 0 && all.origin.y == 0);
-        CHECK(all.size.width == 375 && all.size.height == 647 && [S.shield isUserInteractionEnabled]);
-        CHECK([[C view] contentOffset].y == placeC || by_itself);
-        CHECK(by_itself || (!((StandInLayer *)[S.page layer])->ways && !((StandInLayer *)[nav->bar layer])->ways));
+        CHECK(all.size.width == 375 && all.size.height == HIGH && [S.shield isUserInteractionEnabled]);
+        CHECK([[C view] contentOffset].y == placeC);
+        CHECK(!((StandInLayer *)[S.page layer])->ways && !((StandInLayer *)[nav->bar layer])->ways);
         // Whatever the page before does to the bars, they're the ones of this page until it's back
-        CHECK(by_itself || (!nav->barHidden && ![nav->bar isHidden] && [nav->bar alpha] > 0 && [nav isToolbarHidden] == noTools));
+        CHECK(!nav->barHidden && ![nav->bar isHidden] && [nav->bar alpha] > 0 && [nav isToolbarHidden] == noTools);
     }
 }
 static void down(float x, float y) {
@@ -673,12 +875,14 @@ static void down(float x, float y) {
     act();
 }
 static void move(float x, float y) {
+    moment();
     pretended += 1 / 60.;
     touch->t = pretended;
     touch->p.x = x, touch->p.y = y;
     [pan touchesMoved:[NSSet setWithObject:touch] withEvent:nil];
     act();
     [target tick:nil];
+    shown();
 }
 static void drag(float to) {
     down(10, 300);
@@ -686,13 +890,19 @@ static void drag(float to) {
         move(x, 300);
 }
 static void up(BOOL rested) {
+    moment();
     pretended += rested ? 1 : .001;
     touch->t = pretended;
+    BOOL moves = S.phase == FINGER;
     [pan touchesEnded:[NSSet setWithObject:touch] withEvent:nil];
     act();
+    if (moves && S.phase == REST)
+        glides(rested);
 }
 static void rest(void) {
     for (int i = 0; i < 60 && S.phase; i++) {
+        moment();
+        shown();
         pretended += 1 / 60.;
         [target tick:nil];
     }
@@ -702,6 +912,10 @@ static void show_tools(BOOL a) { [nav moveToolbar:a animated:YES]; }
 static void hide_tools(BOOL a) { [nav moveToolbar:!a animated:YES]; }
 static void hide_tools_only(BOOL a) { if (a) hide_tools(a); }
 static void slip(BOOL a) { CGPoint p = {0, 100}; [C->view setContentOffset:p]; }
+static void loads_black(void) { [nav->bar setBarStyle:1]; }
+static void own_style(BOOL a) { if (a) [nav->bar setBarStyle:2]; }
+static void other_buttons(BOOL a) { if (a) [nav->tools setItems:@"other" animated:NO]; }
+static void full_tools(BOOL a) { if (a) [nav->tools setAlpha:1]; }
 static void hide_both(BOOL a) { hide_tools(a); hide_bar(a); }
 static void hide_both_later(BOOL a) { hide_bar(a); hide_tools(a); }
 // Whatever happened: nothing is left over, and nothing of the app is still changed
@@ -717,15 +931,16 @@ static void clean(void) {
     CHECK([page superview] == nav->stage && [page frame].origin.x == 0 && [page isUserInteractionEnabled]);
     CHECK(!((StandInLayer *)[page layer])->ways);
     CHECK([page frame].origin.y == (![nav seesBar] || [nav->bar isTranslucent] ? 0 : 44));
-    CHECK([page frame].size.height == 647 - [page frame].origin.y - (tools && !nav->tools->translucent ? 44 : 0));
+    CHECK([page frame].size.height == 647 - [page frame].origin.y - (tools && ![nav->tools isTranslucent] ? 44 : 0));
     CHECK([nav->bar topItem] == [[nav topViewController] navigationItem] && !nav->bar->still);
     CHECK([[nav->bar subviews] count] == ([nav->pages count] > 1 ? 2 : 1));
     for (unsigned i = 0; i < [[nav->bar subviews] count]; i++)
         CHECK(![[[nav->bar subviews] objectAtIndex:i] isHidden]);
-    CHECK(nav->inset == 0);
     for (unsigned i = 0; i < [nav->pages count]; i++) {
         UIViewController *c = [nav->pages objectAtIndex:i];
+        UIEdgeInsets inset = [[c view] contentInset], front = [nav _expectedContentInsetDeltaForViewController:c];
         CHECK(c->level == 0 && c->state == (c == [nav topViewController] ? 2 : 0));
+        CHECK(inset.top == (c == [nav topViewController] ? front.top : 0) && inset.bottom == (c == [nav topViewController] ? front.bottom : 0));
     }
     CHECK(C->level == 0 && P->level == 0 && !S.told && !L.count);
     // The page in front, and its list, are where they were
@@ -736,6 +951,19 @@ static void clean(void) {
 #define CALLS(what) CHECK(!strcmp(calls, what)); if (strcmp(calls, what)) printf("   %s\n", calls)
 #define ANSWERS(what) CHECK(!strcmp(answered, what)); if (strcmp(answered, what)) printf("%s", answered)
 
+static UIScrollView *shorter;   // the app takes something out of this list, or shows it in another size
+static BOOL lower;
+static void shorten(void) {
+    CGPoint start = {0, 10};
+    CGRect low = {{0, 0}, {375, 300}};
+    if (lower)
+        [shorter setFrame:low];
+    else
+        shorter->content.height = 900;
+    [shorter setContentOffset:start];
+}
+static void shortens(BOOL a) { if (!a) shorten(); }
+static void shortens_again(BOOL a) { if (a) shorten(); }
 static void pop_now(BOOL a) { if (!a) { C->will = 0; [nav popViewControllerAnimated:YES]; } }
 static int lifts;   // the finger, during the next call to a page
 static void lift(BOOL a) {
@@ -773,7 +1001,7 @@ static void part_way(float to, int views) {
     drag(to);
     CHECK(S.phase == FINGER && [nav->tools items] == [C toolbarItems]);
     CHECK(!S.tools == !(S.toolsNow || S.toolsThen) && !S.toolsNow + !S.toolsThen == 2 - views);
-    CHECK(S.tools ? [nav->tools alpha] > 0 && [nav->tools alpha] < .01f && !((StandInLayer *)[nav->tools layer])->ways : [nav->tools alpha] == 1);
+    CHECK(!((StandInLayer *)[nav->tools layer])->ways && [nav->tools alpha] == (S.tools ? .001f : .999f));
     // Above the picture of this page's toolbar, there's nothing but the clear sheet, the picture of the bar, and what nobody can see
     id all = [nav->view subviews];
     for (unsigned i = [all count]; S.toolsNow && --i && [all objectAtIndex:i] != S.toolsNow;)
@@ -843,15 +1071,16 @@ static void still(void) {
     CHECK(!nav->tools->layer->ways && !nav->bar->layer->ways && !((StandInLayer *)[[[[nav topViewController] view] superview] layer])->ways);
 }
 // Everything about the bars and the page in front that somebody could notice
-typedef struct { double v[18]; } Sight;
+typedef struct { double v[19]; } Sight;
 static Sight see(void) {
     UIViewController *page = [nav topViewController];
     UINavigationBar *b = nav->bar;
     [window layoutIfNeeded];
     CGRect r = [[[page view] superview] frame], t = [nav->tools frame];
-    Sight s = {{page == C, nav->barHidden, [b isHidden], [b alpha], [b barStyle], [b isTranslucent], b->translucent, whose([b tintColor]),
+    Sight s = {{page == C, nav->barHidden, [b isHidden], [b alpha], [b barStyle], [b isTranslucent], SHINES(b), whose([b tintColor]),
                 whose([b backgroundImageForBarMetrics:0]), whose([b backgroundImageForBarMetrics:1]), nav->_navigationControllerFlags,
-                [nav->tools isHidden], t.origin.y, r.origin.y, r.size.height, [[page view] contentOffset].y, page->room, page->found}};
+                [nav->tools isHidden], t.origin.y, r.origin.y, r.size.height, [[page view] contentOffset].y,
+                [[page view] contentInset].top, page->found, [[page view] contentInset].bottom}};
     return s;
 }
 #define SAME(one, other) do { Sight a = one, b = other; for (unsigned i = 0; i < sizeof a / sizeof *a.v; i++) if (a.v[i] != b.v[i]) \
@@ -885,10 +1114,299 @@ static void end_app(void) {
     CHECK(colors - countColors == (b->color != nil) + (b->images[0] != nil) + (b->images[1] != nil));
 }
 
+// ---- Pages of every kind, with and without a swipe
+// Each page can do something to the bars when it comes, when it goes, or both, and some note how it was before. Whatever they do:
+// if the finger lets go early, everything goes on as if it had never been there, and if it goes back, it's the same as with the
+// back button. So each app runs twice, first without a finger.
+static UIColor *paints[4];
+static int which(id paint) { for (int i = 1; i < 4; i++) if (paint == paints[i]) return i; return paint ? 9 : 0; }
+static int get_hidden(void) { return [nav isNavigationBarHidden]; }
+static void set_hidden(int v) { [nav setNavigationBarHidden:v animated:YES]; }
+static int get_off(void) { return [nav->bar isHidden]; }
+static void set_off(int v) { [nav->bar setHidden:v]; }
+static int get_clear(void) { return [nav->bar alpha] == 1 ? 0 : [nav->bar alpha] == 0 ? 1 : 2; }
+static void set_clear(int v) { [nav->bar setAlpha:v == 2 ? .5f : !v]; }
+static int get_no_tools(void) { return [nav isToolbarHidden]; }
+static void set_no_tools(int v) { [nav setToolbarHidden:v animated:YES]; }
+static int get_clear_tools(void) { return [nav->tools alpha] == 1 ? 0 : [nav->tools alpha] == 0 ? 1 : 2; }
+static void set_clear_tools(int v) { [nav->tools setAlpha:v == 2 ? .5f : !v]; }
+#define KNOB(name, thing, getter, setter, type) \
+    static int get_##name(void) { return type([nav->thing getter]); } static void set_##name(int v) { [nav->thing setter]; }
+KNOB(style, bar, barStyle, setBarStyle:v, )
+KNOB(shines, bar, isTranslucent, setTranslucent:v, )
+KNOB(color, bar, tintColor, setTintColor:paints[v], which)
+KNOB(letters, bar, titleTextAttributes, setTitleTextAttributes:paints[v], which)
+KNOB(shadow, bar, shadowImage, setShadowImage:paints[v], which)
+KNOB(picture, bar, backgroundImageForBarMetrics:0, setBackgroundImage:paints[v] forBarMetrics:0, which)
+KNOB(low_picture, bar, backgroundImageForBarMetrics:1, setBackgroundImage:paints[v] forBarMetrics:1, which)
+KNOB(tools_style, tools, barStyle, setBarStyle:v, )
+KNOB(tools_shine, tools, isTranslucent, setTranslucent:v, )
+KNOB(tools_color, tools, tintColor, setTintColor:paints[v], which)
+KNOB(tools_picture, tools, backgroundImageForToolbarPosition:0 barMetrics:0, setBackgroundImage:paints[v] forToolbarPosition:0 barMetrics:0, which)
+KNOB(low_tools_picture, tools, backgroundImageForToolbarPosition:0 barMetrics:1, setBackgroundImage:paints[v] forToolbarPosition:0 barMetrics:1, which)
+static int get_no_time(void) { return noTime; }
+static void set_no_time(int v) { [[UIApplication sharedApplication] setStatusBarHidden:v withAnimation:0]; }
+static int get_time_style(void) { return timeStyle; }
+static void set_time_style(int v) { timeStyle = v; }
+static const struct { const char *name; int (*get)(void); void (*set)(int); int values; } knobs[] = {
+#define ENTRY(name, values) {#name, get_##name, set_##name, values}
+    ENTRY(hidden, 2), ENTRY(off, 2), ENTRY(clear, 3), ENTRY(no_tools, 2), ENTRY(clear_tools, 3), ENTRY(style, 3), ENTRY(shines, 2),
+    ENTRY(color, 2), ENTRY(letters, 2), ENTRY(shadow, 2), ENTRY(picture, 2), ENTRY(low_picture, 2), ENTRY(tools_style, 3), ENTRY(tools_shine, 2),
+    ENTRY(tools_color, 2), ENTRY(tools_picture, 2), ENTRY(low_tools_picture, 2), ENTRY(no_time, 2), ENTRY(time_style, 3),
+};
+enum { KNOBS = sizeof knobs / sizeof *knobs };
+// What a page does: nothing, changes it when it comes (then opening the next page puts it right), and puts it right itself when it goes,
+// notes how it was and puts that back when it goes, notes its own way when it goes and takes that again when it comes, fades it out,
+// or changes it a moment after it has come
+enum { NOTHING_AT_ALL, CHANGES, CLEANS, NOTES, KEEPS, FADES, LATE, KINDS };
+typedef struct { int kind, knob, value, noted; BOOL keeps; } Habit;
+static Habit habits[3];
+static BOOL alone_below;   // this page hides the bar at the bottom while it's open
+static int usually[KNOBS];
+static void faded_bar(void) { [nav setNavigationBarHidden:YES animated:NO]; [nav->bar setAlpha:1]; }
+static void faded_tools(void) { [nav setToolbarHidden:YES animated:NO]; [nav->tools setAlpha:1]; }
+static Habit *late;
+static void change_late(void) { knobs[late->knob].set(late->value); }
+static void live(Habit *h, BOOL comes) {
+    int now = knobs[h->knob].get();
+    switch (h->kind) {
+        case CHANGES: if (comes) knobs[h->knob].set(h->value); break;
+        case CLEANS: knobs[h->knob].set(comes ? h->value : usually[h->knob]); break;
+        case NOTES: if (comes) h->noted = now; knobs[h->knob].set(comes ? h->value : h->noted); break;
+        case KEEPS:
+            if (!comes) h->noted = now, h->keeps = YES;
+            knobs[h->knob].set(!comes ? usually[h->knob] : h->keeps ? h->noted : h->value);
+            break;
+        case FADES:
+            if (!comes)
+                break;
+            [(h->value ? nav->tools : nav->bar) setAlpha:0];
+            [[(h->value ? nav->tools : nav->bar) layer] addAnimation:nav forKey:nav];
+            later = h->value ? faded_tools : faded_bar;
+            break;
+        case LATE:
+            if (comes) late = h, later = change_late, due = YES;
+            else if (later == change_late && late == h) later = 0;
+            break;
+    }
+}
+static void live_C(BOOL a) { live(&habits[0], a); }
+static void live_P(BOOL a) { live(&habits[1], a); }
+static void live_D(BOOL a) { live(&habits[2], a); }
+static void everything_ends(void) {
+    due = YES, moment();
+    settle();
+    // Not every change makes UIKit look after the page again, so if there was one in the meantime, it's asked to
+    if (habits[0].kind == LATE || habits[1].kind == LATE || habits[2].kind == LATE)
+        [nav->view setNeedsLayout];
+    [window layoutIfNeeded];
+}
+static void open_page(UIViewController *page) {
+    Habit *h = &habits[1];
+    if (page == C && (h->kind == CHANGES || h->kind == LATE))
+        knobs[h->knob].set(usually[h->knob]);
+    if (page == C && h->kind == FADES) {
+        if (h->value) [nav setToolbarHidden:usually[3] animated:YES];
+        else [nav setNavigationBarHidden:NO animated:YES];
+    }
+    [nav push:page];
+    settle();
+    everything_ends();
+}
+typedef struct { double v[60]; } View;
+static View view_of(void) {
+    View w = {{0}};
+    Sight s = see();
+    int n = 0;
+    for (unsigned i = 0; i < sizeof s.v / sizeof *s.v; i++)
+        if (i < 7 || i > 9)
+            w.v[n++] = s.v[i];
+    w.v[n++] = nav->tools->_toolbarFlags;
+    w.v[n++] = [nav isToolbarHidden] ? 0 : (long)[nav->tools items] % 100003;
+    w.v[n++] = [nav topViewController] == P;
+    w.v[n++] = [nav topViewController] == A;
+    for (int i = 0; i < KNOBS; i++)
+        w.v[n++] = knobs[i].get();
+    return w;
+}
+static BOOL loud;
+static void go_away(void) {
+    // Tabs don't count the calls, and don't care what this page knows already
+    UIViewController *page = [nav topViewController];
+    page->state = 3, page->appears = NO;
+    by_itself = YES;
+    if (page->will)
+        page->will(NO);
+    by_itself = NO;
+    page->state = page->level = 0;
+}
+static void come_back(void) {
+    UIViewController *page = [nav topViewController];
+    page->state = 1, page->appears = YES;
+    if (page->will)
+        page->will(YES);
+    page->state = 2;
+}
+// One app. The steps: e = lets go early, s = goes back by finger, b = the back button, o = opens the next page again, d = the app opens a page
+// while the finger is there, x = and closes it, r = it goes to the first page, i = it goes back, t = another tab for a while, f = it refuses.
+static void one_app(const char *steps, const int *use, const Habit *use_habits, BOOL finger, View *seen) {
+    app("Pages of every kind", "UINavigationController");
+    for (int i = 0; i < 3; i++)
+        habits[i] = use_habits[i];
+    later = 0, due = NO, timeStyle = 0;
+    C->tools = @"c", P->tools = @"p", A->tools = @"a";
+    [nav popTo:1 animated:NO];
+    for (int i = 0; i < KNOBS; i++) {
+        usually[i] = use[i];
+        if (knobs[i].get() != use[i])
+            knobs[i].set(use[i]);
+    }
+    settle();
+    P->will = live_P, C->will = live_C;
+    C->hidesTabs = alone_below;
+    UIViewController *D = [UIViewController new];
+    D->name = "D", D->tools = @"d", D->will = live_D;
+    CGPoint top = {0, 0};
+    [D->view setContentOffset:top];
+    open_page(P);
+    open_page(C);
+    [window layoutIfNeeded];
+    int n = 0;
+    seen[n++] = view_of();
+    for (const char *step = steps; *step; step++) {
+        BOOL touches = finger && strchr("esdritf", *step), refuses = *step == 'f';
+        nav->refuses = refuses;
+        if (touches) {
+            touch->view = [nav topViewController]->view;
+            remember();
+            drag(*step == 'e' ? 100 : 200);
+        }
+        switch (*step) {
+            case 'e': if (touches) up(YES), rest(); break;
+            case 'f': if (touches) up(NO), rest(); break;
+            case 's': if (!touches || !S.phase) [nav popViewControllerAnimated:YES]; else up(NO), rest(); break;
+            case 'b': case 'x': [nav popViewControllerAnimated:YES]; break;
+            case 'i': [nav popViewControllerAnimated:YES]; break;
+            case 'r': [nav popToFirst]; break;
+            case 'd': [nav push:D]; break;
+            case 'o': open_page(C); break;
+            case 't': [nav->view removeFromSuperview]; go_away(); if (touches) [target tick:nil]; [window addSubview:nav->view]; come_back(); break;
+        }
+        if (touches && S.phase)
+            [target tick:nil];
+        if (touches && [pan state])
+            [pan reset];
+        pan->tracking = NO;
+        nav->refuses = NO;
+        settle();
+        everything_ends();
+        CHECK(!S.phase && !S.told && !L.count && !timers && !rotation && !ignored);
+        seen[n++] = view_of();
+    }
+    [D release];
+    objc_autoreleasePoolPop(pool);
+}
+static int apps, wrong;
+// The app has opened a page or gone back by itself while the finger was there
+static BOOL step_of(const char *steps, unsigned k, const Habit *p) {
+    for (; k; k--)
+        if (strchr("dri", steps[k - 1]))
+            return YES;
+        else if (p->kind != LATE)
+            break;
+    return NO;
+}
+static void compare(const char *steps, const int *use, const Habit *use_habits) {
+    static View without[20], with[20];
+    // One thing is known. UIKit tells this page about another tab before anybody else hears of it, and if the page notes then how visible
+    // its bar is, that's not at all.
+    const Habit *c = &use_habits[0], *p = &use_habits[1];
+    void (*set)(int) = knobs[c->knob].set, (*other_set)(int) = knobs[p->knob].set;
+    BOOL tab = strchr(steps, 't') != 0, alone = other_set == set_off || other_set == set_clear || other_set == set_shines ||
+                                                other_set == set_style || other_set == set_color;
+    if (c->kind == KEEPS && tab && (set == set_clear || set == set_clear_tools))
+        return;
+    // If a page notes that a bar shines through because of the style or the color of the next page, it gets that wrong by itself, sooner or
+    // later. And if one lets UIKit hide the title bar and another one does it alone, it depends on when UIKit's animation ends.
+    if (p->kind == KEEPS && ((other_set == set_shines && (set == set_style || set == set_color)) ||
+                             (other_set == set_tools_shine && set == set_tools_style)))
+        return;
+    if (set == set_hidden && knobs[use_habits[2].knob].set == set_off)
+        return;
+    // If UIKit brings back the toolbar and this page shows it as well when it goes, nobody can tell them apart. That only matters if the app
+    // then opens another page after all.
+    if (alone_below && set == set_no_tools && c->kind >= CLEANS && strchr(steps, 'd'))
+        return;
+    // During the swipe, everything is as this page has it. If the page before wants just that a moment after it has come, although this page
+    // or UIKit has changed it when it went, nobody can see that it does.
+    if (p->kind == LATE && ((c->kind >= CLEANS && (c->knob == p->knob || (set == set_hidden && other_set == set_off))) ||
+                            (alone_below && other_set == set_no_tools)))
+        return;
+    // And a hidden toolbar that was clear all the time looks the same after a fade as after becoming visible.
+    if (alone_below && p->kind == FADES && p->value && (set == set_clear_tools || use[4] == 1))
+        return;
+    alone |= p->kind == LATE && (other_set == set_tools_style || other_set == set_tools_shine);
+    one_app(steps, use, use_habits, NO, without);
+    one_app(steps, use, use_habits, YES, with);
+    apps++;
+    for (unsigned k = 0; k <= strlen(steps); k++)
+        for (unsigned i = 0; i < sizeof with->v / sizeof *with->v; i++)
+            // In UIKit itself, a list at its end can slip if a bar begins to shine through while a page comes. With a finger, it needn't. But it
+            // can if this page changes the bars when somebody opens another tab, or if the one before did that without telling UIKit. And if it
+            // was there while the bar with the time was hidden, and has something at its bottom later, it was too high for its end.
+            if (with[k].v[i] != without[k].v[i] && (i != 12 || !((tab && c->kind >= CLEANS) || (alone && step_of(steps, k, p)) ||
+                                                                ((set == set_no_time || knobs[use_habits[2].knob].set == set_no_time) && strchr(steps, 'd')) ||
+                                                                (with[k].v[i] > without[k].v[i] && with[k].v[i] < 1000 + with[k].v[15] - with[k].v[11]) ||
+                                                                with[k].v[i] == 1000 + with[k].v[15] - with[k].v[11]))) {
+                failed++;
+                if (wrong++ < (loud ? 400 : 12)) {
+                    printf("Pages of every kind, steps %s, step %u (%c): %u is %g and not %g;", steps, k, k ? steps[k - 1] : '-', i, with[k].v[i], without[k].v[i]);
+                    for (int h = 0; h < 3; h++)
+                        printf(" %c: kind %d %s %d,", "CPD"[h], use_habits[h].kind, knobs[use_habits[h].knob].name, use_habits[h].value);
+                    printf(" usually %d%s\n", use[use_habits[1].knob], alone_below ? ", hides the bottom" : "");
+                }
+                return;
+            }
+}
+static unsigned long seed = 1;
+static int roll(int sides) { seed = seed * 6364136223846793005ull + 1442695040888963407ull; return (int)((seed >> 33) % sides); }
+static void every_kind(int more) {
+    static const char *const steps[] = {"e", "eb", "eeb", "es", "s", "sob", "sos", "eedxb", "dxb", "dxs", "er", "r", "i", "iob", "tb", "ts", "eteb", "fb", "fs"};
+    enum { STEPS = sizeof steps / sizeof *steps };
+    int use[KNOBS] = {0};
+    // One thing, and what both pages can do to it
+    for (int knob = 0; knob < KNOBS; knob++)
+        for (int usual = 0; usual < 2; usual++)
+            for (int c = 0; c < 2 * KINDS; c++)
+                for (int p = 0; p < 2 * KINDS; p++)
+                    for (int k = 0; k < STEPS; k++) {
+                        if (c == 1 || p == 1 || (more < 2 && (c * 5 + p * 7 + k + knob) % 6))
+                            continue;   // nothing at all, once is enough
+                        Habit h[3] = {{c / 2, knob, c % 2}, {p / 2, knob, p % 2}, {(c + p + k) % KINDS, knob, k % 2}};
+                        memset(use, 0, sizeof use);
+                        use[3] = 1;   // usually there's no toolbar
+                        use[knob] = usual;
+                        compare(steps[k], use, h);
+                    }
+    // Everything at random
+    for (int i = 0; i < more * 6000; i++) {
+        Habit h[3];
+        for (int k = 0; k < KNOBS; k++)
+            use[k] = roll(3) ? k == 3 : roll(knobs[k].values);
+        for (int k = 0; k < 3; k++) {
+            int knob = roll(KNOBS);
+            Habit one = {roll(KINDS), knob, roll(knobs[knob].values)};
+            h[k] = one;
+        }
+        alone_below = !roll(4);
+        compare(steps[roll(STEPS)], use, h);
+    }
+}
+
 #define PLACE(view, a, b, c, d) do { CGRect r = [view frame]; CHECK(r.origin.x == (a) && r.origin.y == (b) && r.size.width == (c) && r.size.height == (d)); } while (0)
 #define BEHIND whole_pixels(-.3f * (375 - S.x))
 
-int main(void) {
+int main(int count, char **words) {
     void *whole = objc_autoreleasePoolPush();
     target = [[SkeuseSwipeBack alloc] init];
     ordinary_should_pop = class_getMethodImplementation(objc_getClass("UINavigationController"), @selector(navigationBar:shouldPopItem:));
@@ -904,8 +1422,7 @@ int main(void) {
     CHECK([S.box frame].size.width == 42 && [S.under frame].origin.x == whole_pixels(-.3f * (375 - 42)));
     CHECK([[nav->stage subviews] lastObject] == S.page && [P->view window] == window);
     CHECK([nav topViewController] == C && [nav->bar topItem] == [C navigationItem]);
-    CHECK(nav->inset == 44);
-    for (float x = 60; x <= 250; x += 5)
+    for (float x = 60; x <= 250; x += 5.3f)
         move(x, 330);
     up(YES);
     CHECK(S.phase == REST && ignored == 1);
@@ -1104,6 +1621,37 @@ int main(void) {
     CALLS("C- P+ C-- P++ N! ");
     clean();
 
+    app("To the background while the page glides back", "UINavigationController");
+    drag(100);
+    up(YES);
+    CHECK(S.phase == REST && S.to == 0);
+    [target stop:nil];
+    CALLS("C- P+ P- P-- C+ C++ ");
+    clean();
+
+    app("A call makes the bar with the time taller", "UINavigationController");
+    drag(100);
+    [target status:nil];
+    CHECK(!S.phase);
+    CALLS("C- P+ P- P-- C+ C++ ");
+    up(NO);
+    clean();
+
+    app("The list still rolls while the finger is there, and then a bar goes away", "UINavigationController");
+    drag(100);
+    for (int i = 0; i < 10; i++) {
+        CGPoint place = {0, placeC -= 7};
+        [C->view setContentOffset:place];
+        move(100 + i, 300);
+    }
+    [nav setNavigationBarHidden:YES animated:YES];
+    [target animationDidStop:nil finished:YES];   // of something else
+    move(112, 300);
+    CHECK(S.phase == FINGER && [[C view] contentOffset].y == placeC);
+    up(YES);
+    rest();
+    clean();
+
     app("The app goes back by itself while dragging", "UINavigationController");
     drag(100);
     [nav popViewControllerAnimated:YES];
@@ -1212,7 +1760,7 @@ int main(void) {
             [P->view setNeedsLayout];
             drag(200);
             CHECK(P->found == (int)list.v[17] + ((what & SEARCH) != 0));
-            CHECK(S.phase == FINGER && !S.front == !covered && S.barLeaves == kinds[i].no_bar && [S.bar alpha] == (covered ? .001f : (float)open.v[3]));
+            CHECK(S.phase == FINGER && !S.front == !covered && S.barLeaves == kinds[i].no_bar && [S.bar alpha] == (covered ? .001f : (float)open.v[3] * .999f));
             CHECK([S.under frame].size.height == kinds[i].height && [S.under frame].origin.y == 647 - kinds[i].height - 44 * ((what & TOOLS_ON) != 0));
             // If it does that again later, it's done once more at the end
             [P->view setNeedsLayout];
@@ -1256,6 +1804,122 @@ int main(void) {
             end_app();
         }
     }
+
+    for (int i = 1; i < 4; i++)
+        paints[i] = [UIColor new];
+    loud = count > 1;
+    if (count > 2)
+        seed = atoi(words[2]);
+    every_kind(loud ? atoi(words[1]) : 1);
+    printf("%d apps with pages of every kind\n", apps);
+
+    // The page before is only loaded by the swipe, and chooses how the bar looks. That stays, but not above the look of this page.
+    for (int own = 0; own < 2; own++) {
+        app("The page before wasn't loaded yet", "UINavigationController");
+        P->unloaded = P->view, P->view = nil, P->loads = loads_black;
+        if (own)
+            C->will = own_style, own_style(YES);
+        [window layoutIfNeeded];
+        placeC = [C->view contentOffset].y;
+        for (int early = 0; early < 2; early++) {
+            drag(100);
+            CHECK(S.phase == FINGER && P->view && [nav->bar barStyle] == (own ? 2 : early));
+            up(YES);
+            rest();
+            CHECK([nav->bar barStyle] == (own ? 2 : 1));
+        }
+        C->will = 0;
+        drag(200);
+        up(NO);
+        rest();
+        CHECK([nav topViewController] == P && [nav->bar barStyle] == (own ? 2 : 1));
+        [nav->bar setBarStyle:0];
+        [window layoutIfNeeded];
+        placeP = [[P view] contentOffset].y;
+        clean();
+    }
+
+    // In a page that somebody leafs through, there are more lists. The ones in rows don't matter, but there may be many.
+    for (int rows = 0; rows < 2; rows++) {
+        app("A list inside of another one", "UINavigationController");
+        CGRect whole = {{0, 0}, {375, 603}}, row = {{0, 0}, {375, 44}};
+        UITableView *table = [[UITableView alloc] initWithFrame:whole];
+        for (int i = 0; i < 9; i++)
+            [table addSubview:[[UIScrollView alloc] initWithFrame:row]];
+        if (rows)
+            [C->view addSubview:table];
+        UIScrollView *inside = [[UIScrollView alloc] initWithFrame:whole];
+        [C->view addSubview:inside];
+        P->will = hide_bar_only;
+        drag(100);
+        CHECK(S.phase == FINGER && [inside contentOffset].y == 397);
+        up(YES);
+        rest();
+        CHECK([inside contentOffset].y == 397 && [C->view contentOffset].y == 397);
+        clean();
+    }
+
+    // Buttons that the app has put right into the toolbar. UIKit would only show the page's own ones again.
+    for (int kind = 0; kind < 3; kind++) {
+        app("Other buttons in the toolbar", "UINavigationController");
+        C->tools = kind ? @"c" : nil, P->tools = @"p";
+        [nav moveToolbar:YES animated:NO];
+        [nav->tools setItems:@"edit" animated:NO];
+        [window layoutIfNeeded];
+        P->will = hide_tools_only;
+        if (kind == 2)
+            C->will = other_buttons;
+        for (int early = 0; early < 2; early++) {
+            placeC = [C->view contentOffset].y;
+            drag(100);
+            CHECK(S.phase == FINGER);
+            up(YES);
+            rest();
+            CHECK(![nav isToolbarHidden] && [nav->tools items] == (kind == 2 ? @"other" : @"edit"));
+        }
+        C->will = 0;
+        [nav->tools setItems:C->tools animated:NO];
+        clean();
+    }
+
+    // Nobody can see this toolbar, so there's no picture of it
+    for (int kind = 0; kind < 2; kind++) {
+        app("A toolbar that's faded out", "UINavigationController");
+        C->tools = @"c", P->tools = @"p";
+        [nav moveToolbar:YES animated:NO];
+        [nav->tools setAlpha:0];
+        [window layoutIfNeeded];
+        P->will = kind ? full_tools : 0;
+        remember();
+        drag(100);
+        CHECK(S.phase == FINGER && !S.toolsNow && !S.toolsThen == !kind);
+        up(YES);
+        rest();
+        CHECK([nav->tools alpha] == 0);
+        [nav->tools setAlpha:1];
+        clean();
+    }
+
+    // The app exchanges the page before, and this one stays. So it isn't told that it goes, and the next swipe goes to the new page.
+    app("Another page takes the place of the one before", "UINavigationController");
+    UIViewController *Q = [UIViewController new];
+    Q->name = "Q";
+    drag(100);
+    [nav->pages removeObjectIdenticalTo:P];
+    [nav->pages insertObject:Q atIndex:1];
+    [nav->bar->items removeObjectIdenticalTo:P->item];
+    [nav->bar->items insertObject:Q->item atIndex:1];
+    move(110, 300);
+    up(NO);
+    CALLS("C- P+ P- P-- C+ C++ ");
+    CHECK(!S.phase && C->state == 2 && P->state == 0);
+    calls[0] = 0;
+    drag(200);
+    up(NO);
+    rest();
+    CALLS("C- Q+ C-- Q++ N! ");
+    CHECK([nav topViewController] == Q);
+    clean();
 
     // The page before isn't back when the app opens another page in the meantime, or goes back to the first one. So whatever it has
     // changed is undone, but not what the other page does.
@@ -1349,6 +2013,45 @@ int main(void) {
         clean();
     }
 
+    app("The window is gone, and nobody said so", "UINavigationController");
+    drag(100);
+    [nav->view removeFromSuperview];
+    [target tick:nil];
+    CHECK(!S.phase && ![P->view superview] && C->state == 0);
+    CALLS("C- P+ P- P-- C-- ");
+    [window addSubview:nav->view];
+    [C beginAppearanceTransition:YES animated:NO];
+    [C endAppearanceTransition];
+    up(NO);
+    clean();
+
+    app("More lists than anybody needs, one in another and side by side", "UINavigationController");
+    for (int i = 0; i < 30; i++) {
+        UIScrollView *more = [[[UIScrollView alloc] initWithFrame:[C->view frame]] autorelease];
+        [(i % 3 ? [[C->view subviews] lastObject] : C->view) addSubview:more];
+    }
+    countViews = alive;
+    drag(100);
+    up(YES);
+    rest();
+    clean();
+
+    // When it hears that it goes, or that it comes again, the app may change the list itself, and then it knows best
+    for (int kind = 0; kind < 4; kind++) {
+        app("The app changes the list while the finger is there", "UINavigationController");
+        UIView *around = [[[UIView alloc] initWithFrame:[C->view frame]] autorelease];
+        shorter = [[[UIScrollView alloc] initWithFrame:[C->view frame]] autorelease];
+        [C->view addSubview:around];
+        [around addSubview:shorter];
+        lower = kind % 2, C->will = kind < 2 ? shortens : shortens_again;
+        drag(100);
+        CHECK([shorter contentOffset].y == (kind < 2 ? 10 : 397));
+        up(YES);
+        rest();
+        CHECK([shorter contentOffset].y == 10);
+        clean();
+    }
+
     // An app can let time pass while its pages hear about the swipe. The finger is gone when it goes on.
     for (int which = 0; which < 4; which++) {
         app("The finger lifts while the pages hear about it", "UINavigationController");
@@ -1380,12 +2083,20 @@ int main(void) {
     up(YES);
     rest();
     CHECK(keys->moved == 0);
-    P->hidesTabs = YES;
+    for (int kind = 0; kind < 3; kind++) {
+        P->hidesTabs = kind == 0, tabs->away = kind != 1, tabs->selected = kind == 2 ? other : nav;
+        drag(100);
+        CHECK(S.phase && !S.tabs && [S.under frame].size.height == 603);
+        up(YES);
+        rest();
+    }
+    P->hidesTabs = tabs->away = YES, tabs->selected = nav, calls_later = 0;
     drag(100);
     CHECK(S.phase && !S.tabs);
     up(NO);
     rest();
-    CHECK(keys->moved == 375);
+    // It stays outside until it's gone
+    CHECK(keys->moved == 375 && !keys->ways && calls_later == @selector(keyboard:) && calls_in > .3 && calls_in < .6);
     [target keyboard:nil];
     CHECK(keys->moved == 0);
     clean();
@@ -1440,19 +2151,19 @@ int main(void) {
         CHECK([S.under frame].size.height == 559 && [S.page frame].size.height == 559);
         TOOLBARS_END
 
-        TOOLBARS("Two toolbars that shine through", 2, nav->tools->translucent = YES; [nav moveToolbar:YES animated:NO])
+        TOOLBARS("Two toolbars that shine through", 2, nav->tools->_toolbarFlags = 64; [nav moveToolbar:YES animated:NO])
         PLACE(S.toolsNow, 0, 647 - 44 - 6, 375, 50);
         PLACE(S.toolsThen, 0, 647 - 44 - 6, 375, 50);
         CHECK([S.toolsNow alpha] == 1 - S.x / 375 && [S.toolsThen alpha] == S.x / 375);
         CHECK(!((StandInLayer *)[S.toolsNow layer])->part.size.height && [S.under frame].size.height == 603);
         TOOLBARS_END
 
-        TOOLBARS("This page doesn't want the toolbar, which shines through", 1, nav->tools->translucent = YES; nav->tools->items = @"c"; nav->_navigationControllerFlags = 0x100000; C->hidesTabs = YES)
+        TOOLBARS("This page doesn't want the toolbar, which shines through", 1, nav->tools->_toolbarFlags = 64; nav->tools->items = @"c"; nav->_navigationControllerFlags = 0x100000; C->hidesTabs = YES)
         CHECK(S.toolsThen && [S.under frame].size.height == 603);
         TOOLBARS_END
 
         TOOLBARS("The same toolbar on both pages", 0, C->tools = P->tools; [nav moveToolbar:YES animated:NO]; heights(559, 559))
-        CHECK([nav->tools alpha] == 1);
+        CHECK([nav->tools alpha] == .999f && ![nav isToolbarHidden]);
         TOOLBARS_END
 
         TOOLBARS("First the toolbar goes, then the bar", 1, [nav moveToolbar:YES animated:NO]; P->will = hide_both; heights(559, 647))
@@ -1486,7 +2197,8 @@ int main(void) {
     CGRect wide = {{0, 647}, {667, 32}};
     [nav->tools setFrame:wide];
     drag(100);
-    CHECK(S.phase == FINGER && !S.tools && !S.toolsThen && [S.under frame].size.height == 603);
+    CHECK(S.phase == FINGER && S.toolsThen && [S.under frame].size.height == 559);
+    PLACE(S.toolsThen, BEHIND, 647 - 44 - 6, 375, 50);
     up(YES);
     rest();
     clean();

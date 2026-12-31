@@ -22,11 +22,12 @@
  * with the frameRef of the sample it came from (packet pts = our sequence number); pictures still in the reorder
  * buffer are emitted asynchronously on later calls (kVTDecodeInfo_Asynchronous) or by FinishDelayedFrames.
  *
- * Changed for retrora1n on 2026-12-30: videos come from strangers, so lengths inside a sample are checked, a picture may not
- * be larger than 4096x2304, the samples kept since the last key frame stay below 24 MB, and pictures that aren't 8 bit 4:2:0
- * are refused. Nothing is written to the log unless something is missing or the debug file is there. After a jump in a video
- * the pictures go on at once, also if it has long or open groups. And it decodes two older kinds of video as well: MPEG-4
- * (part 2), which this iPhone has no chip for, and H.263, which had an old decoder of its own (VCH263.videodecoder). */
+ * Changed for retrora1n on 2026-12-30 and 31: videos come from strangers, so lengths inside a sample are checked, a picture
+ * may not be larger than 4096x2304, the samples kept since the last key frame stay below 24 MB, and pictures that aren't 8 bit
+ * 4:2:0 are refused. Nothing is written to the log unless something is missing or the debug file is there. After a jump in a
+ * video the pictures go on at once, also if it has long or open groups, and only a few are decoded again for it. And it decodes
+ * two older kinds of video as well: MPEG-4 (part 2), which this iPhone has no chip for, and H.263, which had an old decoder of
+ * its own (VCH263.videodecoder). */
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -124,7 +125,8 @@ static int resolve(void) {
 #define GOPBYTES (24 << 20)
 #define GOPPIXELS (300ll * 1920 * 1088)                /* iOS 6 waits 9 seconds at most while they're decoded again */
 #define MAXPIXELS (4096 * 2304)
-#define SEQ_REFEED (-2)
+#define SEQ_REFEED (-2)                                /* decoded again, already shown */
+#define NONE (-3)
 #define H264 0x61766331                                /* 'avc1' */
 #define MPEG4 0x6d703476                               /* 'mp4v' */
 #define H263 0x68323633                                /* 'h263' */
@@ -133,8 +135,12 @@ typedef struct { void *frameRef; int64_t seq; int used; } Pend;
 typedef struct { uint32_t type; void *session; AVCodecContext *ctx; AVFrame *frm; AVPacket *pkt; int w, h;
                  Pend pend[NPEND]; int64_t next_seq; pthread_mutex_t mu; int mu_ok;
                  int nal_len;                                  /* avcC NAL length size (1..4) */
-                 uint8_t *gop[GOPMAX]; int gop_len[GOPMAX]; int ngop, gop_bytes, gop_ok;   /* packets since the group began */
-                 int refeed; } Dec;                            /* the reference pictures are gone: replay the group first */
+                 uint8_t *gop[GOPMAX]; int gop_len[GOPMAX]; int64_t gop_seq[GOPMAX]; int ngop, gop_bytes, gop_ok;   /* packets since the group began */
+                 int refeed;                                   /* the reference pictures are gone: replay the group first */
+                 int came;                                     /* a picture has come out in its turn: those that follow are complete */
+                 int early;                                    /* some were taken out before their turn, and none has come in its turn since */
+                 int64_t idr;                                  /* an IDR picture that is still inside: the times behind it begin anew */
+                 int fields; } Dec;                            /* interlaced: a sample may be half a picture */
 
 static int g_dbg = -1;
 static double nowms(void) { mach_timebase_info_data_t tb; mach_timebase_info(&tb); return (double)mach_absolute_time() * tb.numer / tb.denom / 1e6; }
@@ -163,7 +169,7 @@ static int npending(Dec *d) { int n = 0; for (int i = 0; i < NPEND; i++) n += d-
 /* Copy one decoded picture into a pool buffer and emit it for the frameRef of its own packet. */
 static void output_frame(Dec *d, AVFrame *f) {
     int64_t seq = f->pts;
-    if (seq == SEQ_REFEED) return;                     /* replayed reference picture: already shown */
+    if (seq == SEQ_REFEED) return;
     if (seq == AV_NOPTS_VALUE || seq < 0) seq = oldest_pending(d);
     void *pb = NULL; OSStatus err = -12909;
     int plain = f->format == AV_PIX_FMT_YUV420P || f->format == AV_PIX_FMT_YUVJ420P;
@@ -233,22 +239,24 @@ static int group_start(Dec *d, const uint8_t *b, int n) {
     return open ? OPEN_GROUP : IN_GROUP;
 }
 static void gop_clear(Dec *d) { for (int i = 0; i < d->ngop; i++) av_free(d->gop[i]); d->ngop = d->gop_bytes = 0; }
-static void gop_add(Dec *d, const uint8_t *b, int n, int start) {
+static void gop_add(Dec *d, const uint8_t *b, int n, int start, int64_t seq) {
     if (start) { gop_clear(d); d->gop_ok = 1; }
     if (!d->gop_ok) return;
     int64_t said = (int64_t)d->w * d->h, real = (int64_t)d->ctx->width * d->ctx->height;
     if (d->ngop >= GOPMAX || n > GOPBYTES - d->gop_bytes || (d->ngop + 1) * (real > said ? real : said) > GOPPIXELS) { gop_clear(d); d->gop_ok = 0; return; }   /* too long: give up until the next group */
     uint8_t *c = av_malloc(n + AV_INPUT_BUFFER_PADDING_SIZE); if (!c) { gop_clear(d); d->gop_ok = 0; return; }
     memcpy(c, b, n); memset(c + n, 0, AV_INPUT_BUFFER_PADDING_SIZE);
-    d->gop[d->ngop] = c; d->gop_len[d->ngop] = n; d->ngop++; d->gop_bytes += n;
+    d->gop[d->ngop] = c; d->gop_len[d->ngop] = n; d->gop_seq[d->ngop] = seq; d->ngop++; d->gop_bytes += n;
 }
 
 static void drain_output(Dec *d);
-/* After avcodec_flush_buffers the reference pictures are gone; replay this GOP silently to rebuild them. */
+/* After avcodec_flush_buffers the reference pictures are gone; replay this GOP to rebuild them, silently unless one is still waited for. */
 static void gop_refeed(Dec *d) {
     for (int i = 0; i < d->ngop; i++) {
+        int64_t seq = SEQ_REFEED;
+        for (int k = 0; k < NPEND; k++) if (d->pend[k].used && d->pend[k].seq == d->gop_seq[i]) seq = d->gop_seq[i];
         av_packet_unref(d->pkt);
-        d->pkt->data = d->gop[i]; d->pkt->size = d->gop_len[i]; d->pkt->pts = SEQ_REFEED; d->pkt->dts = SEQ_REFEED;
+        d->pkt->data = d->gop[i]; d->pkt->size = d->gop_len[i]; d->pkt->pts = seq; d->pkt->dts = seq;
         int r = avcodec_send_packet(d->ctx, d->pkt);
         if (r == AVERROR(EAGAIN)) { drain_output(d); r = avcodec_send_packet(d->ctx, d->pkt); }
         d->pkt->data = NULL; d->pkt->size = 0;
@@ -257,8 +265,30 @@ static void gop_refeed(Dec *d) {
     DBG("%.1f refed %d packets\n", nowms(), d->ngop);
 }
 
-static void drain_output(Dec *d) {
-    while (avcodec_receive_frame(d->ctx, d->frm) >= 0) { output_frame(d, d->frm); av_frame_unref(d->frm); }
+static int receive(Dec *d) {
+    int n = 0;
+    for (; avcodec_receive_frame(d->ctx, d->frm) >= 0; n++) {
+        if (d->frm->pts == d->idr) d->idr = NONE;
+        if (d->frm->interlaced_frame) d->fields = 1;
+        output_frame(d, d->frm); av_frame_unref(d->frm);
+    }
+    return n;
+}
+static void drain_output(Dec *d) { if (receive(d)) { d->came = 1; d->early = 0; } }
+static void forget(Dec *d) { avcodec_flush_buffers(d->ctx); d->came = d->early = 0; d->idr = NONE; }
+/* H.264: a packet with nothing but a remark in it makes libavcodec give the next picture though its turn hasn't come, and forget
+   nothing. By itself it keeps those that need pictures from before a jump. Behind the first complete one all are complete, but
+   then it isn't sure about them and has to be told. */
+static void take_out(Dec *d) {
+    int complete = d->came;
+    for (int i = 0; i < NPEND; i++) {
+        av_packet_unref(d->pkt);
+        if (complete) d->ctx->flags |= AV_CODEC_FLAG_OUTPUT_CORRUPT;
+        if (!av_packet_new_side_data(d->pkt, AV_PKT_DATA_MPEGTS_STREAM_ID, 1) || avcodec_send_packet(d->ctx, d->pkt) < 0) break;
+        if (receive(d)) complete = 1; else if (complete) break;
+    }
+    d->ctx->flags &= ~AV_CODEC_FLAG_OUTPUT_CORRUPT;
+    av_packet_unref(d->pkt);
 }
 
 static void dec_finalize(void *o) {
@@ -269,11 +299,14 @@ static void dec_finalize(void *o) {
     gop_clear(d);
     if (d->mu_ok) { pthread_mutex_destroy(&d->mu); d->mu_ok = 0; }
 }
-/* Everything that is still inside comes out now. The next sample may go on from here, so the group is replayed then. */
+/* Everything that is still inside comes out now, and the next sample may go on from here. Only where that wouldn't work the decoder
+   begins anew, and the group is replayed: for the older kinds, for half pictures, and near the beginning of a group. */
 static void finish(Dec *d) {
-    if (d->ctx && avcodec_send_packet(d->ctx, NULL) >= 0) drain_output(d);
+    int go_on = d->type == H264 && d->came && d->idr == NONE && !d->fields;
+    if (d->ctx && d->type == H264) take_out(d);
+    else if (d->ctx && avcodec_send_packet(d->ctx, NULL) >= 0) receive(d);
     while (npending(d)) emit_seq(d, oldest_pending(d), -12909, NULL);
-    if (d->ctx) { avcodec_flush_buffers(d->ctx); d->refeed = 1; }
+    if (go_on) d->early = 1; else if (d->ctx) { forget(d); d->refeed = 1; }
 }
 
 static CF dec_debug(void *o) { (void)o; return NULL; }
@@ -338,6 +371,7 @@ static OSStatus dec_start(void *o, void *session, CF fd) {
     if (d->type != H264) { d->ctx->width = d->w; d->ctx->height = d->h; }
     d->nal_len = d->type == H264 && n > 4 ? (info[4] & 3) + 1 : 4;
     d->ctx->max_pixels = MAXPIXELS;
+    d->idr = NONE; d->gop_ok = 1;
     d->ctx->thread_count = 2;                       /* A9: 2 cores, NEON build */
     d->ctx->thread_type = FF_THREAD_SLICE;          /* frame threads hold an extra frame; some players wait for output */
     pthread_mutexattr_t ma; pthread_mutexattr_init(&ma); pthread_mutexattr_settype(&ma, PTHREAD_MUTEX_RECURSIVE);
@@ -374,8 +408,9 @@ static OSStatus dec_decode(void *o, void *frameRef, CF sbuf, uint32_t flags, uin
     if (infoOut) *infoOut = 0;
     lock(d);
     /* iOS 6 marks the first sample after a jump: nothing from before counts any more */
-    if (p_CMGetAttachment(sbuf, *p_kCMSampleBufferAttachmentKey_ResetDecoderBeforeDecoding, NULL)) { finish(d); gop_clear(d); d->refeed = 0; d->gop_ok = 1; }
+    if (p_CMGetAttachment(sbuf, *p_kCMSampleBufferAttachmentKey_ResetDecoderBeforeDecoding, NULL)) { finish(d); forget(d); gop_clear(d); d->refeed = 0; d->gop_ok = 1; }
     int64_t seq = d->next_seq++;
+    int empty = !npending(d);
     /* keep at most NPEND - 1 outstanding: the oldest one is lost, report it dropped */
     while (npending(d) >= NPEND - 1) emit_seq(d, oldest_pending(d), -12909, NULL);
     for (int i = 0; i < NPEND; i++) if (!d->pend[i].used) { d->pend[i].used = 1; d->pend[i].seq = seq; d->pend[i].frameRef = frameRef; break; }
@@ -388,8 +423,12 @@ static OSStatus dec_decode(void *o, void *frameRef, CF sbuf, uint32_t flags, uin
         int start = group_start(d, buf, (int)len);
         if (d->refeed && start != IDR) gop_refeed(d);
         d->refeed = 0;
+        if (d->type == H264 && start == IDR) {
+            if (d->early && empty) forget(d);          /* libavcodec only notices that the times begin anew if a picture is still inside */
+            d->idr = seq;
+        }
         av_packet_unref(d->pkt);
-        gop_add(d, buf, (int)len, start);
+        gop_add(d, buf, (int)len, start, seq);
         d->pkt->data = buf; d->pkt->size = (int)len; d->pkt->pts = seq; d->pkt->dts = seq;
         int r = avcodec_send_packet(d->ctx, d->pkt);
         if (r == AVERROR(EAGAIN)) { drain_output(d); r = avcodec_send_packet(d->ctx, d->pkt); }
@@ -399,6 +438,8 @@ static OSStatus dec_decode(void *o, void *frameRef, CF sbuf, uint32_t flags, uin
     av_free(buf);
     if (!sent) emit_seq(d, seq, -12909, NULL);
     drain_output(d);
+    /* the times began anew without an IDR picture, and libavcodec waits for one that has passed */
+    if (d->early && npending(d) > (d->ctx->has_b_frames < 14 ? d->ctx->has_b_frames + 2 : 16)) { forget(d); gop_refeed(d); }
     /* pictures libavcodec never returns (e.g. discarded) would stay pending forever: bound the reorder window */
     while (npending(d) > 16) emit_seq(d, oldest_pending(d), -12909, NULL);
     int still = 0;

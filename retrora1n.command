@@ -105,13 +105,14 @@ while true; do
     echo "  3) Just Boot"
     echo "  4) Save this phone's files (on stock iOS 15, before installing)"
     echo "  5) Cellular on or off (after the setup of iOS 6)"
-    echo "  6) Quit"
+    echo "  6) Messages: copy this Mac's to the iPhone (after the setup of iOS 6)"
+    echo "  7) Quit"
     echo "  h) Help"
     if ! read -r -p "Type a number or h and press Return (Return alone quits): " choice; then
         echo
         exit "$last"
     fi
-    case "${choice:-6}" in
+    case "${choice:-7}" in
       1)
         select_archive new || continue
         if [ -e "$OUT" ] || [ -L "$OUT" ]; then
@@ -179,16 +180,24 @@ while true; do
         fi
         pause
         ;;
+      6)
+        python3 -B build.py messages
+        last=$?
+        if [ "$last" -ne 0 ]; then
+            echo "Something went wrong. h explains this step." >&2
+        fi
+        pause
+        ;;
       h|H|help)
         echo
         python3 -B build.py help
         pause
         ;;
-      6|q|Q)
+      7|q|Q)
         exit "$last"
         ;;
       *)
-        echo "Enter 1-6 or h."
+        echo "Enter 1-7 or h."
         ;;
     esac
 done

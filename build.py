@@ -8,6 +8,7 @@ import plistlib
 import shlex
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import tarfile
@@ -25,6 +26,7 @@ import hardware as board
 import image
 import jailbreak
 import kernel
+import message_copy
 import phone_files
 import ramdisk
 import sources
@@ -36,7 +38,8 @@ DEFAULT_OUTPUT = Path("out/D10-unsigned.ipsw")
 ENDINGS = (signal.SIGHUP, signal.SIGTERM)
 WORK = "building-"
 # These only deal with the phone. A build stays as it is when they change.
-NOT_IN_A_BUILD = {"cellular_switch.py", "device.py", "guide.py", "jailbreak.py", "phone_files.py", "ramdisk.py"}
+NOT_IN_A_BUILD = {"cellular_switch.py", "device.py", "guide.py", "jailbreak.py", "mac_messages.py", "message_copy.py", "messages",
+                  "phone_files.py", "ramdisk.py", "reminders"}
 
 @contextmanager
 def mounted(dmg, *, owners):
@@ -69,7 +72,7 @@ def version():
     result = hashlib.sha256()
     for path in sorted(TOOLS.rglob("*")):
         name = path.relative_to(TOOLS).as_posix()
-        if path.is_file() and name not in NOT_IN_A_BUILD and "__pycache__" not in name and not path.name.startswith("."):
+        if path.is_file() and name.partition("/")[0] not in NOT_IN_A_BUILD and "__pycache__" not in name and not path.name.startswith("."):
             result.update(f"{name}\0{path.stat().st_size}\0".encode() + path.read_bytes())
     return result.hexdigest()[:16]
 
@@ -317,7 +320,7 @@ def extra_keys(text):
 def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=("help", "fetch", "build", "check", "save", "install", "fix-var", "boot",
-                                           "cellular"),
+                                           "cellular", "messages"),
                         help="help explains every step")
     parser.add_argument("archive", nargs="?", type=Path)
     parser.add_argument("--inputs", type=Path, default=Path("inputs"))
@@ -341,7 +344,7 @@ def main(argv=None):
         parser.error("--without-key is only for save")
     if args.extras is not None and args.action not in ("fetch", "build"):
         parser.error("--extras is only for fetch and build")
-    if args.action in ("help", "fetch", "build", "save", "cellular") and args.archive:
+    if args.action in ("help", "fetch", "build", "save", "cellular", "messages") and args.archive:
         parser.error("archive path is only for check, install, or fix-var")
     if args.action in ("install", "fix-var") and args.archive is None and args.out == DEFAULT_OUTPUT:
         if any(p.is_file() and p.suffix.lower() == ".ipsw" and p != DEFAULT_OUTPUT
@@ -371,6 +374,8 @@ def main(argv=None):
         save(cache, saves, args.offline, args.without_key)
     elif args.action == "cellular":
         cellular(cache, args.offline, key=key)
+    elif args.action == "messages":
+        message_copy.start(cache, ask, args.offline, key=key)
     else:
         boot(cache, args.offline)
 
@@ -391,7 +396,7 @@ if __name__ == "__main__":
     try:
         main()
     except (OSError, ValueError, RuntimeError, ImportError, tarfile.TarError,
-            BadZipFile, subprocess.SubprocessError) as error:
+            BadZipFile, sqlite3.Error, subprocess.SubprocessError) as error:
         sys.exit(f"error: {error}")
     except KeyboardInterrupt:
         sys.exit("\ninterrupted.")

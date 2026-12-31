@@ -89,6 +89,15 @@ def text():
               "Finish the setup of iOS 6 first, and connect the iPhone while it's running.\n"
               "The script asks what to turn on, and for the APN if your carrier has its\n"
               "own. It counts from the next start, and the script offers to do that."),
+        _part("6) Messages: copy this Mac's to the iPhone",
+              "iOS 6 can't load older messages from iCloud. If the app Messages on this Mac\n"
+              "has them, this copies them to the iPhone, with pictures if you want.",
+              "Finish the setup of iOS 6 first, open the app Messages there once, and\n"
+              "connect the iPhone. The Terminal may only read your messages if you turn it\n"
+              "on under Full Disk Access in the Mac's settings, the script opens them.",
+              "You can repeat it, only what is new gets copied then. But messages that you\n"
+              "have deleted on the iPhone come back, too. The same step also removes the\n"
+              "copied messages again."),
         _part("DFU mode", DFU),
         _part("Signing in with your Apple ID on iOS 6",
               "Sign in with your Apple ID and your password, and tap Allow on your other\n"

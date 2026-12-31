@@ -198,7 +198,7 @@ Sign in under **Settings > iCloud**, as described [above](#signing-in-with-your-
 | Mail | Works with the tweak iCloudMailFix, see [Extras](#extras). |
 | Reminders | iCloud stores them in a new format that iOS 6 can't read. Your Mac can pass them on, see below. |
 | Notes | Only notes that are kept in your mail account. iOS 6 can't read the new format. |
-| Messages | iMessage activates, see [What works](#what-works). Your older messages don't come along: Messages in iCloud came later than iOS 6. |
+| Messages | iMessage activates, see [What works](#what-works). iOS 6 can't load older messages from iCloud, but your Mac can [copy them to the iPhone](#older-messages-from-your-mac). |
 | Photo Stream, documents, backup | Switched off by Apple for iOS 6. |
 
 ### Reminders from iCloud
@@ -211,6 +211,18 @@ A small program on your Mac passes your reminders on to the iPhone, in both dire
 The iPhone syncs whenever it can reach the Mac, so leave the Mac on. Nothing goes through other servers. Subtasks, tags and attachments don't show up on the iPhone, and neither do reminders you completed more than 30 days ago. In **Settings > iCloud**, leave Reminders off, so that you don't get a second, empty list.
 
 To connect another iPhone or to remove it, double-click **reminders.command** again. This has been tested with sample data, but not with a real iCloud account yet.
+
+### Older messages from your Mac
+If the Messages app on your Mac has your older messages, the script can copy them to the iPhone, with pictures, videos and other files.
+
+1. Open **Messages** on the Mac and look whether your older messages are there. If not, turn on Messages in iCloud in **Messages > Settings > iMessage**, click **Sync Now** and wait until they are.
+2. Open **Messages** on the iPhone once, and connect it to the Mac.
+3. Press **6** in the menu, then **1**. macOS doesn't let the Terminal read your messages at first: turn on **Terminal** in the settings that open, let macOS quit it, start the menu again and press **6** once more. When you're done, turn it off again.
+4. Choose how much to copy, and whether the files should come along. Leave the iPhone alone while it adds the messages.
+
+Everything happens over the cable. Nothing is sent, and nobody else notices anything. Pictures get smaller on the way, and videos are converted if iOS 6 can't play them. The originals stay on the Mac. Reactions, stickers and games don't come along, and neither do lines like "Anna left the conversation". Where a file is missing, you see a note like *[Photo]*.
+
+You can repeat this at any time, only what is new gets copied then. But copied messages that you have deleted on the iPhone come back, too. If the cable comes off, start the same step again. If you first copied the messages without their files and want these after all, remove the messages and copy them again: **2** in the same step removes the copied ones, and the iPhone's own stay. This has been tested with made-up messages, but not with a real history yet.
 
 ## Everyday use
 - **Restarting:** turn the phone off with the slider, enter DFU mode and press **3**. If you have to force it off, wait half a minute after your last change. The phone writes everything down for good every 30 seconds, and whenever the screen turns on or off. What came after that can get lost.
@@ -291,6 +303,7 @@ python3 build.py check     # check a finished build
 python3 build.py install   # step 3
 python3 build.py boot      # step 4
 python3 build.py cellular  # step 6
+python3 build.py messages  # copy older messages from this Mac
 python3 build.py fix-var   # set up the phone's storage again, erases all data on it
 ```
 

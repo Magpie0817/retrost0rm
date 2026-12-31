@@ -67,7 +67,7 @@ def _missing(kit, run):
         return "Finish the setup on the iPhone first.", None
     return None, facts
 
-def _wait_until_ready(kit, run, log):
+def wait_until_ready(kit, run, log):
     told = None
     while True:
         step, facts = _missing(kit, run)
@@ -121,7 +121,7 @@ def switch(cache, ask, can_start, offline=False, log=print, key=None):
     can_start says for a phone's ECID whether this folder is able to start it."""
     kit = ramdisk.prepare_kit(cache, offline=offline, log=log)
     with jailbreak.shell(kit, SSH, key) as run:
-        facts = _wait_until_ready(kit, run, log)
+        facts = wait_until_ready(kit, run, log)
         if run(f"[ -x {SWITCH} ]").returncode:
             raise ValueError("this iOS 6 was built without cellular. Build it again with cellular (option 1) and "
                              "install it (option 2). That erases the iPhone")

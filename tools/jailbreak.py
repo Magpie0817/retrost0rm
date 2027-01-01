@@ -55,6 +55,10 @@ def _wrap(text, first="", other=""):
     return textwrap.fill(text, 78, initial_indent=first, subsequent_indent=other)
 
 def prepare(cache, offline=False):
+    if sys.platform == "win32":
+        raise RuntimeError("saving the device key needs the jailbreak (palera1n), which is not ported to Windows yet.\n"
+                           "Use  python build.py save --without-key  to save the activation certificate and modem\n"
+                           "ticket now; Siri and cellular work then, push notifications and iMessage need the key.")
     arm = subprocess.run(["/usr/sbin/sysctl", "-n", "hw.optional.arm64"], capture_output=True, text=True)
     tool, _ = PALERA1N[arm.stdout.strip() == "1"].obtain(cache, offline)
     tool.chmod(0o755)

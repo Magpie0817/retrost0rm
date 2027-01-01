@@ -310,3 +310,22 @@ No WSL, no macOS binaries at run time.  `device.py`, `ramdisk.py` and `build.py`
   Windows.
 - Still needs the driver switched to imagxhci for a real run (device currently on usbxhci):
   `build.py install` (part 1 + part 2) and `build.py boot` are wired but untested on hardware.
+
+### What next (evaluation, 2027-01-02)
+
+1. **Hardware test of the device side** (first priority once the driver may be switched): `python build.py
+   save --without-key` on the activated iOS 15.8.8 phone, then `build.py build`/`install`/`boot` with
+   `RETROST0RM_SSHRD` and `RETROST0RM_RAMDISK_IPSW` set.  Everything up to the USB layer is tested
+   offline (pipes, blobs, IPSW parser, `_WinSSH` against a local paramiko server, `extract_var_tar_gz`).
+2. **iOS 26 port (amy-and-nicole/iphone-7-7p-ios-26)**: repo 177 MB, but needs a Mac (macOS 12+) and
+   ~30 GB free + ~22 GB of Apple downloads (`deps/`: iPadOS 26.7.5 A12X ~9.5 GB, iOS 26.6.2 SE2 ~7.3 GB,
+   iOS 15.8.8 ~5 GB, iPadOS 17.7/18.7.13 parts).  `run.tool` is a 1386-line zsh script using macOS
+   `bspatch`, `hdiutil`, `diskutil`, `xattr`, palera1n/SSHRD_Script and prebuilt Mach-O tools
+   (`iBootpatch2`, `openra1n`, `pongoterm`, `gaster`, `lzvn`, `hfsplus`, `aeadec` — sources exist only for
+   aeadec, bsdiff and some dylibs).  A Windows port is a multi-day project: Windows builds of
+   aeadec/bspatch/lzvn/hfsplus, a Python rewrite of the zsh/hdiutil steps, and our turduswin chain for
+   DFU/checkm8/tether boot.  Blocked today by disk space (D: has ~11 GB free; deleting the leftover build
+   work dir `out2/building-mdoy4xja`, `wpmount2`, old `wpmount` and friends frees roughly 30+ GB).
+3. **iOS 4/5 or iOS 1**: no existing ecosystem to build on (Skeuse's compatibility layer, dyld cache
+   patches and overlay are specific to 6.1.4; iOS 5/4 would need a new compat suite; iOS 1 is armv6 with
+   a completely different ABI).  Research-only; not recommended before iOS 26.

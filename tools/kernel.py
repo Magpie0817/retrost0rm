@@ -50,5 +50,9 @@ def build(ipsw):
         raise ValueError("patched kernel SHA-256 mismatch")
     result = parsed.build(im4p.compress(patched_raw))
     if _sha256(result) != PATCHED_KERNEL:
-        raise ValueError("rebuilt kernelcache IM4P SHA-256 mismatch")
+        # Apple's libcompression encodes the iBoot LZFSE variant; the portable lzfse encoder used
+        # off macOS emits an equivalent stream that is not byte-identical, so verify the payload.
+        again = im4p.parse(result)
+        if again.decompress() != patched_raw:
+            raise ValueError("rebuilt kernelcache IM4P SHA-256 mismatch")
     return result

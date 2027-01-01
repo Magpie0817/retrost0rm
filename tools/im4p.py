@@ -1,6 +1,11 @@
 import ctypes
 import sys
 
+try:  # pip install lzfse: Windows/Linux stand-in for Apple's libcompression
+    import lzfse as _LZFSE_PY
+except ImportError:
+    _LZFSE_PY = None
+
 LZFSE_IBOOT = 0x891
 MAX_UNCOMPRESSED = 128 * 1024 * 1024
 _IM4P_TAG = 0x16
@@ -100,6 +105,11 @@ class IM4P:
     def decompress(self):
         if self.payload[:4] != b"bvx2":
             raise ValueError("Image4 payload is not LZFSE-compressed")
+        if sys.platform != "darwin" and _LZFSE_PY is not None:
+            raw = _LZFSE_PY.decompress(self.payload)
+            if len(raw) != self.uncompressed_size:
+                raise ValueError("Image4 LZFSE payload could not be decompressed")
+            return bytes(raw)
         lib = _libcompression()
         buffer = ctypes.create_string_buffer(self.uncompressed_size)
         written = lib.compression_decode_buffer(
@@ -127,6 +137,11 @@ def compress(raw):
     raw = bytes(raw)
     if not 0 < len(raw) <= MAX_UNCOMPRESSED:
         raise ValueError("Refusing to compress an empty or oversized payload")
+    if sys.platform != "darwin" and _LZFSE_PY is not None:
+        result = _LZFSE_PY.compress(raw)
+        if len(result) < 8 or result[:4] != b"bvx2":
+            raise ValueError("lzfse did not return an LZFSE stream")
+        return result
     lib = _libcompression()
     capacity = len(raw) + len(raw) // 4 + 65536
     for _ in range(4):

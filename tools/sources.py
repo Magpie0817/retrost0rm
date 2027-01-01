@@ -44,6 +44,8 @@ def _wheel_flags(cache=None):
                 head = line.split(" --hash=", 1)[0].rstrip()
                 if head.strip():
                     lines.append(head)
+            if not any(l.split("==")[0].strip().lower() == "lzfse" for l in lines):
+                lines.append("lzfse")  # Windows/Linux stand-in for macOS libcompression
             stripped.write_text("\n".join(lines) + "\n", encoding="utf-8")
     if stripped is None:
         return ("--only-binary=:all:", "--no-deps", "-r", str(REQUIREMENTS))

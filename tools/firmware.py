@@ -59,8 +59,9 @@ class Download:
                     return
                 if have > self.size:
                     part.unlink()
+            curl = "/usr/bin/curl" if Path("/usr/bin/curl").exists() else (shutil.which("curl") or "curl")
             cmd = [
-                "/usr/bin/curl", "--http1.1", "-fL", "-#",
+                curl, "--http1.1", "-fL", "-#",
                 "--proto", "=https", "--proto-redir", "=https",
                 "--connect-timeout", "30",
                 "--speed-limit", "1024", "--speed-time", "30",

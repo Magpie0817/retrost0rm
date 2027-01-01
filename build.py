@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 import argparse
 from contextlib import contextmanager
-import fcntl
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
 import hashlib
 import json
 import os
@@ -37,7 +40,7 @@ import tweaks
 
 STOCK_HASH = "b1f0a0b7f96ec5639db532409bbd481a6afff32b23d6c2c9de818ced99debbb4"
 DEFAULT_OUTPUT = Path("out/D10-unsigned.ipsw")
-ENDINGS = (signal.SIGHUP, signal.SIGTERM)
+ENDINGS = tuple(x for x in (getattr(signal, "SIGHUP", None), getattr(signal, "SIGTERM", None)) if x)
 WORK, MARK = "building-", ".retrora1n-build"
 # These only deal with the phone. A build stays as it is when they change.
 NOT_IN_A_BUILD = {"cellular_switch.py", "device.py", "guide.py", "jailbreak.py", "mac_messages.py", "message_copy.py", "messages",
@@ -47,6 +50,9 @@ NOT_IN_A_BUILD = {"cellular_switch.py", "device.py", "guide.py", "jailbreak.py",
 def undisturbed():
     """Ctrl-C and a closed window wait until hdiutil is done. If they cut that off, the image would stay attached and keep its space, even
     without its file."""
+    if not hasattr(signal, "pthread_sigmask"):  # Windows
+        yield
+        return
     held = {signal.SIGINT, *ENDINGS}
     before = signal.pthread_sigmask(signal.SIG_BLOCK, held)
     try:
@@ -59,6 +65,11 @@ def undisturbed():
 
 @contextmanager
 def mounted(dmg, *, owners):
+    if sys.platform == "win32":
+        import winplat
+        with winplat.mounted(dmg, owners=owners) as mount:
+            yield mount
+        return
     mount = Path(tempfile.mkdtemp(prefix="d10-mount-"))
     try:
         with undisturbed():
@@ -110,7 +121,8 @@ def workplace(folder):
     try:
         with (name / "new").open("w") as mark:
             try:
-                fcntl.flock(mark, fcntl.LOCK_EX)
+                if fcntl is not None:
+                    fcntl.flock(mark, fcntl.LOCK_EX)
                 (name / "new").rename(name / MARK)
             except OSError:
                 pass  # some network drives don't know locks. A cut off build stays there then
@@ -129,6 +141,9 @@ def clear_leftovers(folder):
         old = mark.parent
         if old.is_symlink():
             continue
+        if fcntl is None:  # Windows
+            shutil.rmtree(old, ignore_errors=True)
+            continue
         try:
             with mark.open() as file:
                 fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -146,11 +161,12 @@ def clear_leftovers(folder):
             subprocess.run(["/bin/rm", "-rf", str(path)])
 
 def build(cache, offline, output, key, cellular=False, chosen=frozenset(extras.KEYS), replace=False):
-    if sys.platform != "darwin" or sys.version_info < (3, 10):
-        raise ValueError("macOS with Python 3.10+ required")
-    for tool in ("xcrun", "codesign", "hdiutil"):
-        if not shutil.which(tool):
-            raise ValueError(f"missing tool: {tool}")
+    if sys.platform not in ("darwin", "win32") or sys.version_info < (3, 10):
+        raise ValueError("macOS or Windows with Python 3.10+ required")
+    if sys.platform == "darwin":
+        for tool in ("xcrun", "codesign", "hdiutil"):
+            if not shutil.which(tool):
+                raise ValueError(f"missing tool: {tool}")
     if not replace and (output.exists() or output.is_symlink()):
         raise FileExistsError(f"already exists: {output}")
     if output.is_relative_to(cache.resolve()):
@@ -425,7 +441,7 @@ def main(argv=None):
     saves, key = args.inputs.resolve() / "phone", args.inputs.resolve() / "ssh/iphone"
     chosen = extras.parse("all") if args.extras is None else args.extras
     os.umask(0o077)
-    if args.action not in ("help", "check"):  # asleep, the Mac would lose the iPhone. This ends together with the script
+    if args.action not in ("help", "check") and sys.platform == "darwin":  # asleep, the Mac would lose the iPhone. This ends together with the script
         subprocess.Popen(["/usr/bin/caffeinate", "-di", "-w", str(os.getpid())], stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if args.action == "help":

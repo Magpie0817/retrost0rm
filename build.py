@@ -38,6 +38,15 @@ import sources
 import ssh_key
 import tweaks
 
+if sys.platform == "win32":
+    try:
+        import macshim
+        _shim_bin = TOOLS / "winbin"
+        macshim.ensure_shims(str(_shim_bin))
+        os.environ["PATH"] = str(_shim_bin) + os.pathsep + os.environ.get("PATH", "")
+    except Exception as _exc:  # pragma: no cover - only on Windows
+        print(f"warning: could not install the Mach-O tool shims: {_exc}", file=sys.stderr)
+
 STOCK_HASH = "b1f0a0b7f96ec5639db532409bbd481a6afff32b23d6c2c9de818ced99debbb4"
 DEFAULT_OUTPUT = Path("out/D10-unsigned.ipsw")
 ENDINGS = tuple(x for x in (getattr(signal, "SIGHUP", None), getattr(signal, "SIGTERM", None)) if x)

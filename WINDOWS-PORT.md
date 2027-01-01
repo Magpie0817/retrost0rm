@@ -144,3 +144,16 @@ Goal: build / install / boot **iOS 6.1.4 on iPhone 7 (A10)** on Windows 10/11 x6
   - Smoke test reached `staging.assemble()` (overlay manifest parsed, stock/donor lookups working)
     and stopped only because `D:/Dev/tmp/wptest_donor3` was being deleted at the same time (the
     test trees are scratch; winplat re-extracts them in ~9 min).
+
+### 2027-01-01 (evening): ARM64 assembler, LZFSE, curl
+
+- `tools/winasm.py` added: keystone-engine based ARM64 assembler front-end used by
+  `kernel_patch.asm()` instead of `xcrun clang`.  Handles named labels, numeric local labels
+  (`1:` / `1f` / `1b`), a label sharing a line with an instruction, `.inst NAME` placeholders
+  (rewritten to `.word` sentinels and patched with the callback results afterwards), and the
+  `.asciz` / `.ascii` / `.word` / `.p2align` directives.  All 40 asm snippets in
+  `kernel_patch.py` assemble (branch / CBZ / TBZ / B.cond / ADR targets stay inside each snippet).
+- `tools/im4p.py`: outside macOS use the PyPI `lzfse` package (0.4.2 win_amd64 wheel) for
+  `decompress()` / `compress()`; `tools/sources.py` appends `lzfse` to `requirements-win.txt`.
+- `tools/firmware.py`: `Download.download()` locates curl with `shutil.which("curl")` when
+  `/usr/bin/curl` is missing (Windows' built-in curl works).

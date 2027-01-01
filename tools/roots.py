@@ -1,11 +1,11 @@
 """The roots that iOS 6 trusts: adds current ones and Apple's own, and drops those that newer systems no longer trust."""
-import ctypes
 import hashlib
 from pathlib import Path
 import re
 import sqlite3
 import ssl
 import struct
+import sys
 
 STORE = "private/var/Keychains/TrustStore.sqlite3"
 APPLE = Path(__file__).with_name("apple_roots.pem")
@@ -37,6 +37,12 @@ ADD_ANCHOR = 0xB4F90
 
 def subject(der):
     """The name as iOS looks it up: upper case, single spaces, without the outer header."""
+    if sys.platform != "darwin":
+        # Same normalization as Apple's createNormalizedX501Name() (Security, SecCertificate.c):
+        # PrintableString values are upper-cased and runs of blanks become one space; everything
+        # else is copied as it is.
+        return _subject_der(der)
+    import ctypes
     frameworks = "/System/Library/Frameworks/{0}.framework/{0}"
     security = ctypes.CDLL(frameworks.format("Security"))
     core = ctypes.CDLL(frameworks.format("CoreFoundation"))
@@ -59,6 +65,89 @@ def subject(der):
     value = ctypes.string_at(core.CFDataGetBytePtr(name), core.CFDataGetLength(name))
     core.CFRelease(name)
     return value[2 + (value[1] & 0x7f if value[1] & 0x80 else 0):]
+
+
+def _tlv(data, offset):
+    """Tag (one byte), offset of the content, offset behind the TLV."""
+    tag = data[offset]
+    first = data[offset + 1]
+    if first < 0x80:
+        return tag, offset + 2, offset + 2 + first
+    count = first & 0x7F
+    return tag, offset + 2 + count, offset + 2 + count + int.from_bytes(data[offset + 2:offset + 2 + count], "big")
+
+
+def _children(data, start, end):
+    result, offset = [], start
+    while offset < end:
+        tag, content, stop = _tlv(data, offset)
+        result.append((tag, offset, content, stop))
+        offset = stop
+    return result
+
+
+def _length(size):
+    if size < 0x80:
+        return bytes([size])
+    encoded = size.to_bytes((size.bit_length() + 7) // 8, "big")
+    return bytes([0x80 | len(encoded)]) + encoded
+
+
+def _item(tag, content):
+    return bytes([tag]) + _length(len(content)) + content
+
+
+def _printable(value):
+    """RFC 5280 name comparison for PrintableString: no case, single spaces, no outer blanks."""
+    result, blank = bytearray(), False
+    for byte in value:
+        if byte in (0x20, 0x09):
+            if blank:
+                continue
+            if result:
+                result.append(0x20)
+            blank = True
+        else:
+            blank = False
+            if 0x61 <= byte <= 0x7A:
+                byte -= 0x20
+            result.append(byte)
+    if blank and result:
+        result.pop()
+    return bytes(result)
+
+
+def _subject_der(der):
+    tag, start, stop = _tlv(der, 0)
+    if tag != 0x30:
+        raise ValueError("Unreadable root certificate")
+    tag, start, stop = _tlv(der, start)
+    if tag != 0x30:
+        raise ValueError("Unreadable root certificate")
+    fields = _children(der, start, stop)
+    first = 1 if fields and fields[0][0] == 0xA0 else 0  # [0] version, serial, signature, issuer, validity, subject
+    if len(fields) < first + 5 or fields[first + 4][0] != 0x30:
+        raise ValueError("Unreadable root certificate")
+    _, _, start, stop = fields[first + 4]
+    name = bytearray()
+    for tag, _, rdns, rend in _children(der, start, stop):
+        if tag != 0x31:
+            raise ValueError("Unreadable root certificate")
+        rdn = bytearray()
+        for tag, _, pairs, pend in _children(der, rdns, rend):
+            if tag != 0x30:
+                raise ValueError("Unreadable root certificate")
+            pair = _children(der, pairs, pend)
+            if len(pair) != 2 or pair[0][0] != 0x06:
+                raise ValueError("Unreadable root certificate")
+            type_oid = der[pair[0][1]:pair[0][3]]
+            value_tag, value_offset, value_start, value_stop = pair[1]
+            value = der[value_offset:value_stop]
+            if value_tag == 0x13:  # PrintableString
+                value = _item(0x13, _printable(der[value_start:value_stop]))
+            rdn += _item(0x30, type_oid + value)
+        name += _item(0x31, bytes(rdn))
+    return bytes(name)
 
 def add(stage):
     bundle = (stage / "usr/share/skeuse/cacert.pem").read_text(errors="replace") + APPLE.read_text()

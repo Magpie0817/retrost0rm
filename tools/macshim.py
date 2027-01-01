@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -692,7 +693,389 @@ def cmd_sips(args):
 # ----------------------------------------------------------------------------------------------------
 # shim generation
 
-SHIM_TOOLS = ("codesign", "lipo", "otool", "install_name_tool", "sips")
+
+# ----------------------------------------------------------------------------------------------------
+# xcrun / python3 and a small Mach-O nm for the Windows build toolchain
+# ----------------------------------------------------------------------------------------------------
+
+def _winbin():
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "winbin")
+
+
+def _cfg_text(name):
+    env = os.environ.get("RETROST0RM_" + name.upper())
+    if env:
+        return env
+    path = os.path.join(_winbin(), name + ".txt")
+    if os.path.isfile(path):
+        with open(path, "r", encoding="utf-8") as fh:
+            return fh.read().strip()
+    return None
+
+
+def _find_exe(folder, name):
+    if not folder:
+        return None
+    for cand in (name + ".exe", name):
+        path = os.path.join(folder, cand)
+        if os.path.isfile(path):
+            return path
+    return None
+
+
+def _run(cmd):
+    return subprocess.run(cmd).returncode
+
+
+def _output_args(args):
+    outs = []
+    i = 0
+    while i < len(args):
+        if args[i] == "-o" and i + 1 < len(args):
+            outs.append(args[i + 1])
+            i += 2
+            continue
+        i += 1
+    return outs
+
+
+def _fake_host_product(out):
+    """The build's host-only test programs cannot run on Windows; leave a script that succeeds."""
+    parent = os.path.dirname(os.path.abspath(out))
+    if parent and not os.path.isdir(parent):
+        os.makedirs(parent, exist_ok=True)
+    with open(out, "w", encoding="ascii", newline="\n") as fh:
+        fh.write("#!/bin/sh\nexit 0\n")
+    try:
+        os.chmod(out, 0o755)
+    except OSError:
+        pass
+
+
+def _xcrun_clang(tool, args):
+    exe = _find_exe(_cfg_text("llvm"), "clang++" if tool == "clang++" else "clang")
+    if not exe:
+        print("xcrun: clang.exe not found (tools/winbin/llvm.txt or RETROST0RM_LLVM)", file=sys.stderr)
+        return 1
+    target = None
+    for i, a in enumerate(args):
+        if a == "-target" and i + 1 < len(args):
+            target = args[i + 1]
+        elif a.startswith("-target="):
+            target = a.split("=", 1)[1]
+    darwin = target is not None and ("apple-ios" in target or "apple-macos" in target or "apple-darwin" in target)
+    if not darwin:
+        # Host-side test programs / probes: cannot produce or run macOS x86 binaries here.
+        outs = _output_args(args)
+        if outs and "-E" not in args and "-M" not in args and "-MM" not in args:
+            for out in outs:
+                _fake_host_product(out)
+        return 0
+    cmd = [exe] + list(args)
+    sdk = _cfg_text("sdk")
+    if sdk:
+        has_iso = any(a in ("-isysroot", "-sysroot") or a.startswith("-isysroot=") or a.startswith("--sysroot")
+                      for a in args)
+        if not has_iso:
+            cmd += ["-isysroot", sdk]
+    if not any(a.startswith("-Wno-incompatible-sysroot") for a in args):
+        cmd += ["-Wno-incompatible-sysroot"]
+    return _run(cmd)
+
+
+def _posix_back(value):
+    """Undo the MSYS path conversion for Mach-O strings such as -install_name /usr/lib/..."""
+    if not value or not re.match(r"^[A-Za-z]:[\\/]", value):
+        return value
+    import shutil as _shutil
+    cyg = _shutil.which("cygpath")
+    if not cyg:
+        return value
+    try:
+        out = subprocess.run([cyg, "-u", value], capture_output=True, text=True).stdout.strip()
+        return out or value
+    except OSError:
+        return value
+
+
+def _macho_arg_fixes(args, replace_platform):
+    out = []
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in ("-install_name", "-rpath") and i + 1 < len(args):
+            out += [a, _posix_back(args[i + 1])]
+            i += 2
+            continue
+        if replace_platform and a == "-platform_version" and i + 3 < len(args):
+            plat, minimum = args[i + 1], args[i + 2]
+            mapped = {"ios": "-ios_version_min", "macos": "-macosx_version_min",
+                      "tvos": "-tvos_version_min", "watchos": "-watchos_version_min"}.get(plat)
+            if mapped:
+                out += [mapped, minimum]
+                i += 4
+                continue
+        out.append(a)
+        i += 1
+    return out
+
+
+def _tbd_flow(text, start):
+    """Read a [ ... ] flow list starting at text[start] == '[' ; returns (items, end_index)."""
+    assert text[start] == "["
+    out = []
+    cur = ""
+    i = start + 1
+    while i < len(text):
+        c = text[i]
+        if c == "]":
+            if cur:
+                out.append(cur)
+            return out, i + 1
+        if c in ",\n\r\t ":
+            if cur:
+                out.append(cur)
+                cur = ""
+        else:
+            cur += c
+        i += 1
+    return out, i
+
+
+def _tbd_to_legacy(text, arch):
+    """Convert a tbd v4 text stub into the old `archs:`/`platform:` syntax ld64-253 understands."""
+    import re as _re
+    m = _re.search(r"(?m)^install-name:\s*(\S+)", text)
+    if not m:
+        raise ValueError("tbd without install-name")
+    install = m.group(1)
+    platform = "ios"
+    m = _re.search(r"(?m)^targets:\s*\[([^\]]*)\]", text)
+    if m:
+        for tgt in m.group(1).replace(",", " ").split():
+            if "-" in tgt:
+                plat = tgt.rsplit("-", 1)[1]
+                if plat in ("ios", "macosx", "macos", "tvos", "watchos"):
+                    platform = "macosx" if plat == "macos" else plat
+                    break
+    symbols = []
+    objc_classes = []
+    for key, dest in (("symbols", symbols), ("objc-classes", objc_classes)):
+        for mm in _re.finditer(r"(?m)^\s*(?:-\s*)?%s:\s*\[" % key.replace("-", r"\-"), text):
+            start = mm.end() - 1
+            items, _end = _tbd_flow(text, start)
+            dest.extend(items)
+    out = ["---", "archs: [ %s ]" % arch, "platform: %s" % platform, "install-name: %s" % install]
+    if symbols or objc_classes:
+        out.append("exports:")
+        out.append("  - archs: [ %s ]" % arch)
+        if symbols:
+            out.append("    symbols: [ %s ]" % ", ".join(symbols))
+        if objc_classes:
+            # ld64-253 writes "_OBJC_CLASS_$" + name, so the name has to start with '_'
+            fixed = [c if c.startswith("_") else "_" + c for c in objc_classes]
+            out.append("    objc-classes: [ %s ]" % ", ".join(fixed))
+    out.append("...")
+    return "\n".join(out) + "\n"
+
+
+def _legacy_tbd(path, arch):
+    """Return a path to an ld64-253 readable copy of the .tbd file (cached in the temp dir)."""
+    import tempfile
+    with open(path, "r", encoding="utf-8", errors="replace") as fh:
+        text = fh.read()
+    if text.lstrip().startswith("---") and "tbd-version: 4" not in text[:400] and "targets:" not in text[:400]:
+        return path
+    legacy = _tbd_to_legacy(text, arch)
+    folder = os.path.join(tempfile.gettempdir(), "retrost0rm-tbd")
+    os.makedirs(folder, exist_ok=True)
+    key = hashlib.sha1((os.path.abspath(path).lower() + "|" + arch).encode("utf-8")).hexdigest()[:16]
+    dst = os.path.join(folder, "%s_%s.tbd" % (os.path.splitext(os.path.basename(path))[0], key[:12]))
+    if not os.path.isfile(dst) or os.path.getmtime(dst) < os.path.getmtime(path):
+        with open(dst, "w", encoding="ascii", newline="\n") as fh:
+            fh.write(legacy)
+    return dst
+
+
+def _xcrun_ld(args):
+    arch = None
+    i = 0
+    while i < len(args):
+        if args[i] == "-arch" and i + 1 < len(args):
+            arch = args[i + 1]
+        i += 1
+    if arch in ("arm64", "arm64e", "x86_64", "x86_64h", None):
+        llvm = _cfg_text("llvm")
+        fixed = _macho_arg_fixes(list(args), replace_platform=False)
+        exe64 = _find_exe(llvm, "ld64.lld")
+        if exe64:
+            return _run([exe64] + fixed)
+        exe = _find_exe(llvm, "ld.lld")
+        if exe:
+            return _run([exe, "-flavor", "darwin"] + fixed)
+        print("xcrun ld: ld.lld not found", file=sys.stderr)
+        return 1
+    # 32-bit ARM Mach-O cannot be linked by lld (removed in LLVM 18); use Apple's ld64
+    # (Windows build of cctools-port) or the remote Linux helper.
+    ld64 = _cfg_text("ld64") or os.path.join(_winbin(), "ld64.exe")
+    if not os.path.isfile(ld64):
+        try:
+            import ld64_remote
+        except ImportError:
+            ld64_remote = None
+        if ld64_remote is not None and ld64_remote.configured():
+            return ld64_remote.link(list(args))
+        print("xcrun ld: %s needs Apple's ld64 (tools/winbin/ld64.exe or tools/winbin/ld64.txt)" % arch,
+              file=sys.stderr)
+        return 1
+    fixed = _macho_arg_fixes(list(args), replace_platform=True)
+    converted = []
+    for a in fixed:
+        if a.lower().endswith(".tbd") and os.path.isfile(a):
+            try:
+                converted.append(_legacy_tbd(a, arch))
+                continue
+            except OSError:
+                pass
+        converted.append(a)
+    return _run([ld64] + converted)
+
+
+def cmd_nm(args):
+    """Minimal Mach-O nm: -u prints undefined symbol names (one per line, no padding)."""
+    undef_only = False
+    files = []
+    for a in args:
+        if a.startswith("-"):
+            if "u" in a.lstrip("-"):
+                undef_only = True
+        else:
+            files.append(a)
+    rc = 0
+    for path in files:
+        try:
+            data = open(path, "rb").read()
+        except OSError as exc:
+            print(f"nm: {exc}", file=sys.stderr)
+            rc = 1
+            continue
+        for _arch, sl in _thin_slices(data):
+            for name, n_type, n_sect, n_value in _symbols(sl):
+                if undef_only:
+                    if (n_type & 0x0E) == 0 and (n_type & 0x01):
+                        print(name)
+                else:
+                    print("%08x %s %s" % (n_value, "U" if (n_type & 0x0E) == 0 else "T", name))
+    return rc
+
+
+def _thin_slices(data):
+    if len(data) >= 8 and struct.unpack_from(">I", data, 0)[0] in (FAT_MAGIC, FAT_MAGIC_64):
+        magic, nfat = struct.unpack_from(">II", data, 0)
+        out = []
+        if magic == FAT_MAGIC:
+            base = 8
+            for i in range(nfat):
+                _ct, _cs, off, size, _al = struct.unpack_from(">iiIII", data, base + 20 * i)
+                out.append(("fat", data[off:off + size]))
+        else:
+            base = 8
+            for i in range(nfat):
+                _ct, _cs, off, size, _al, _r = struct.unpack_from(">iiQQII", data, base + 32 * i)
+                out.append(("fat", data[off:off + size]))
+        return out
+    return [("thin", data)]
+
+
+def _symbols(data):
+    """Yield (name, n_type, n_sect, n_value) from a thin Mach-O image."""
+    if len(data) < 28:
+        return
+    magic = struct.unpack_from("<I", data, 0)[0]
+    is64 = magic == MH_MAGIC_64
+    if not is64 and magic != MH_MAGIC:
+        return
+    ncmds = struct.unpack_from("<I", data, 16)[0]
+    off = 32 if is64 else 28
+    for _ in range(ncmds):
+        if off + 8 > len(data):
+            return
+        cmd, size = struct.unpack_from("<II", data, off)
+        if cmd == 0x2:  # LC_SYMTAB
+            symoff, nsyms, stroff, strsize = struct.unpack_from("<IIII", data, off + 8)
+            entsize = 16 if is64 else 12
+            for i in range(nsyms):
+                p = symoff + i * entsize
+                if is64:
+                    strx, n_type, n_sect, _desc, n_value = struct.unpack_from("<IBBHQ", data, p)
+                else:
+                    strx, n_type, n_sect, _desc, n_value = struct.unpack_from("<IBBHI", data, p)
+                end = data.find(b"\0", stroff + strx)
+                if end < 0:
+                    continue
+                name = data[stroff + strx:end].decode("latin-1")
+                yield name, n_type, n_sect, n_value
+        off += size
+        if size <= 0:
+            return
+
+
+def cmd_xcrun(args):
+    if not args:
+        print("usage: xcrun [--show-sdk-path] <tool> [args...]", file=sys.stderr)
+        return 1
+    if "--show-sdk-path" in args:
+        sdk = _cfg_text("sdk")
+        if not sdk:
+            print("xcrun: no SDK configured (tools/winbin/sdk.txt or RETROST0RM_SDK)", file=sys.stderr)
+            return 1
+        print(sdk.replace("\\", "/"))
+        return 0
+    rest = list(args)
+    while rest and rest[0] == "--sdk":
+        rest = rest[2:]
+    if not rest:
+        return 1
+    if rest[0] in ("-f", "--find"):
+        tool = rest[1] if len(rest) > 1 else ""
+        paths = {"clang": _find_exe(_cfg_text("llvm"), "clang"),
+                 "clang++": _find_exe(_cfg_text("llvm"), "clang++"),
+                 "ld": _find_exe(_cfg_text("llvm"), "ld.lld"),
+                 "nm": os.path.join(_winbin(), "nm.exe"),
+                 "ar": _find_exe(_cfg_text("llvm"), "llvm-ar")}
+        p = paths.get(tool)
+        if p:
+            print(p.replace("\\", "/"))
+            return 0
+        return 1
+    tool, targs = rest[0], rest[1:]
+    if tool in ("clang", "clang++"):
+        return _xcrun_clang(tool, targs)
+    if tool in ("ld", "ld64"):
+        return _xcrun_ld(targs)
+    if tool == "nm":
+        return cmd_nm(targs)
+    if tool == "ar":
+        exe = _find_exe(_cfg_text("llvm"), "llvm-ar")
+        if not exe:
+            print("xcrun ar: llvm-ar not found", file=sys.stderr)
+            return 1
+        return _run([exe] + targs)
+    if tool == "strip":
+        exe = _find_exe(_cfg_text("llvm"), "llvm-strip")
+        if not exe:
+            return 1
+        return _run([exe] + targs)
+    if tool in ("codesign", "lipo", "otool", "install_name_tool", "sips"):
+        return {"codesign": cmd_codesign, "lipo": cmd_lipo, "otool": cmd_otool,
+                "install_name_tool": cmd_install_name_tool, "sips": cmd_sips}[tool](targs)
+    if tool == "python3":
+        return _run([sys.executable] + list(targs))
+    print(f"xcrun: unsupported tool {tool}", file=sys.stderr)
+    return 1
+
+
+SHIM_TOOLS = ("codesign", "lipo", "otool", "install_name_tool", "sips", "xcrun", "python3")
 
 
 def ensure_shims(folder, python=None):
@@ -750,6 +1133,10 @@ def main(argv):
         return cmd_install_name_tool(args)
     if tool == "sips":
         return cmd_sips(args)
+    if tool == "xcrun":
+        return cmd_xcrun(args)
+    if tool == "python3":
+        return _run([sys.executable] + list(args))
     if tool == "shims":
         print(ensure_shims(args[0]))
         return 0

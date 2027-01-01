@@ -43,7 +43,14 @@ if sys.platform == "win32":
         import macshim
         _shim_bin = TOOLS / "winbin"
         macshim.ensure_shims(str(_shim_bin))
+        macshim.install_bash_shim()
+        macshim.tolerate_cleanup_errors()
         os.environ["PATH"] = str(_shim_bin) + os.pathsep + os.environ.get("PATH", "")
+        # keep the scratch files (FFmpeg tree, objects) on the build's own drive, not on a nearly full C:
+        _scratch = Path(os.environ.get("RETROST0RM_TMP") or Path(__file__).resolve().parent / "out" / "temp")
+        _scratch.mkdir(parents=True, exist_ok=True)
+        os.environ["TEMP"] = os.environ["TMP"] = str(_scratch)
+        tempfile.tempdir = str(_scratch)
     except Exception as _exc:  # pragma: no cover - only on Windows
         print(f"warning: could not install the Mach-O tool shims: {_exc}", file=sys.stderr)
 
@@ -76,6 +83,9 @@ def undisturbed():
 def mounted(dmg, *, owners):
     if sys.platform == "win32":
         import winplat
+        if not os.environ.get("WINPLAT_TMP"):
+            # unpack beside the image (the build work dir), not on the small system drive
+            os.environ["WINPLAT_TMP"] = str(Path(dmg).resolve().parent)
         with winplat.mounted(dmg, owners=owners) as mount:
             yield mount
         return

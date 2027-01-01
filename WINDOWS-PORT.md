@@ -265,3 +265,48 @@ Goal: build / install / boot **iOS 6.1.4 on iPhone 7 (A10)** on Windows 10/11 x6
 Still to do: a clean from-scratch `build.py build` end-to-end re-run (the successful IPSW was
 finished by resuming the last three steps from a leftover work dir), and the device side
 (`install`/`boot` via the Windows checkm8/turdus chain instead of the macOS tools).
+
+### 2027-01-02 (early morning): device side on Windows
+
+No WSL, no macOS binaries at run time.  `device.py`, `ramdisk.py` and `build.py` now have a
+`sys.platform == "win32"` path that drives our turduswin tools (imagxhci + checkm8 + turdus_merula
++ usbmuxd_lite); the macOS path is unchanged.
+
+- **turduswin tools** live in the folder given by `RETROST0RM_TURDUSWIN` (or `TURDUSWIN_DIR`,
+  `inputs/turduswin`, `cache/turduswin`): `turdusra1n.exe`, `turdus_merula.exe`,
+  `usbmuxd_lite.exe`, `irecovery.exe`.  `device.prepare_turdus()` only checks that folder and
+  creates `cache/turdus/{image4,block,blobs}` (no download of the macOS tarball).
+- **Boot blobs** (KPF + PongoOS with/without the start guard): on Windows they are generated once
+  from the upstream macOS `turdusra1n` file kept at `cache/turdus/blobs/turdusra1n` (pure Python
+  zstandard extraction, same SHA-256 as upstream: KPF `c37c34…`, Pongo `30b8…`/`6b2a…`) and
+  cached as `kpf.bin`, `pongo-guard.bin`, `pongo-plain.bin`.
+- **USB / DFU state**: `device._usb_devices()` on Windows combines `irecovery.exe -q` (DFU,
+  pwned DFU, Recovery, PongoOS; `irecovery.c` now also prints `PID:` and `SERIAL:`) with
+  `usbmuxd_lite` ListDevices on `127.0.0.1:27016` (normal-mode devices).  `irecovery.exe` was
+  rebuilt from our libirecovery fork with those two extra lines.
+- **Process runner**: `run_pty()` on Windows is a pipe + reader thread (`_run_pipe`); watch
+  callbacks answer through `_Terminal.write()` (child's stdin) instead of a pty master.  Restore
+  passes `-y` to our `turdus_merula.exe` (no interactive `[1]`/`YES` prompts); the watch logic
+  stays harmless.  Our fork prints the same "Booting" / "Waiting for device to enter restore
+  mode..." / "Waiting for device to disconnect..." lines the stall detection looks for.
+- **usbmuxd_lite**: started automatically before restore/boot/ramdisk (`USBMUXD_LITE_PORT=27016`,
+  `USBMUXD_LITE_RATE_KBPS=3500`) and `USBMUXD_SOCKET_ADDRESS=127.0.0.1:27016` is passed to the
+  turdus programs.
+- **`turdusra1n.c`** (in the turduswin repo): added `-k/--override-pongo`, `-K/--override-kpf`,
+  `-R/--override-sep-racer`, a non-jailbreak `xargs <bootargs> [-v]` before `bootux`, and prints
+  the `Sent pwn_seprom msg` / `Sent kpf_tethered` / `Sent bootux` lines that `device.boot()`
+  watches for.  Rebuilt with mingw-w64 gcc; help shows the new options.
+- **`ramdisk.py`**: `prepare_kit()` returns a stub folder (`cache/ramdisk-win`) on Windows;
+  `session()` starts our SSH ramdisk instead of Legacy-iOS-Kit: pwn DFU with `turdusra1n -D`,
+  run `turdus_merula -o -y --override-pongo` with `TURDUS_RAMDISK_FILE=<rd1588_ssh.img4>` and
+  the signed 15.8.8 IPSW, then connect with paramiko over `usbmuxd_lite` to port 22 (root/alpine).
+  `_WinSSH.run()` returns `subprocess.CompletedProcess` (binary stdin/stdout) so `phone_files`,
+  `save()` and `rebuild_var()` work unchanged.  `extract_var_tar_gz()` tested on the built
+  `test6.ipsw` (229 entries, 260 MB tar.gz).  Configuration: `RETROST0RM_SSHRD` (default
+  `cache/sshramdisk/rd1588_ssh.img4`) and `RETROST0RM_RAMDISK_IPSW` (default a `*15.8.8*.ipsw` in
+  cache).  Our `rd1588_ssh` ramdisk contains `newfs_hfs`, `mount_filesystems`, `sshd`/`dropbear`.
+- **`jailbreak.py`**: `save --without-key` works on Windows; the device key (palera1n) still
+  raises a clear message (not ported yet).  `build.py fetch` skips the palera1n download on
+  Windows.
+- Still needs the driver switched to imagxhci for a real run (device currently on usbxhci):
+  `build.py install` (part 1 + part 2) and `build.py boot` are wired but untested on hardware.

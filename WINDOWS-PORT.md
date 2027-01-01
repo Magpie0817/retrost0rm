@@ -204,3 +204,64 @@ Goal: build / install / boot **iOS 6.1.4 on iPhone 7 (A10)** on Windows 10/11 x6
   signin, siri, swipeback, videoencoder, messages, heat) builds + signs on Windows.
   `switcher/build.sh` fails only on `/usr/bin/tar --uid` (GNU tar vs bsdtar; optional
   "brightness" extra).
+
+### 2027-01-01 (late night): h264 / FFmpeg 4.4.9 build + Git Bash
+
+- `subprocess.run(["bash", ...])` on Windows silently started the WSL launcher
+  (`C:\Windows\System32\bash.exe` wins the CreateProcess search order before PATH), so every
+  `build.sh` step died with WSL's "no distribution installed" message.  `macshim.find_git_bash()`
+  + `install_bash_shim()` now locate Git for Windows / PortableGit's `bash.exe` and rewrite
+  `bash`/`sh` argv in `subprocess.run`/`Popen`.  (MSYS2's bash is tried last: its runtime
+  mangles `sed` expressions containing `#`.)
+- `h264/build.sh` (FFmpeg 4.4.9 decoders for `H264H2.videodecoder`):
+  - `tar xf *.tar.xz` fails in Git Bash (no `xz`); `hardware.video_decoder` unpacks the tarball
+    with Python on win32 and `build.sh` accepts either the tarball or a directory.
+  - `sed -i ''` (BSD) -> portable `sed -i.bak`; `-Wno-unused-but-set-global` added for clang 23's
+    new `-Wall` warning in `h264sw_videodecoder.c`.
+  - `libSystem.tbd`: export `_memset_pattern4/8/16` (LLVM >= 20 turns pattern stores into
+    `memset_pattern16()` calls on Darwin targets; iOS 6's libSystem has them).
+- `tools/macshim.py`:
+  - `xcrun clang` compile+link driver: ffmpeg's `configure` probes (`xcrun clang ... -o test
+    test.o`) now compile sources with the real clang and link through `xcrun ld`
+    (ld64 for armv7s, lld for arm64), parsing `-Wl,`, `-platform_version`, `-framework`, `-L/-l`.
+  - new shims `ar` / `ranlib` / `strip` / `nm` -> `llvm-ar` / `llvm-ranlib` / `llvm-strip` /
+    `llvm-nm` (ffmpeg's build invokes plain `ar` for `libavcodec.a` / `libavutil.a`).
+- Verified: `H264H2.videodecoder` built (1.47 MB), linked with ld64 and ad-hoc signed
+  (`codesign --verify` OK, links only `/usr/lib/libSystem.B.dylib`).
+
+### 2027-01-02 (night): first complete iOS 6 IPSW built on Windows
+
+`build.py build --offline --extras none` now runs to the end on Windows (no WSL, no Linux):
+`out2/test6.ipsw` (1,677,513,770 bytes), `build.py check` says
+`D10AP/D101AP / 14D27 — IPSW OK (patched kernel + rootfs)`. Fixes needed after the h264 step:
+
+- `tools/roots.py` `subject()`: on non-macOS, normalize the certificate subject in pure Python
+  (same algorithm as Apple's `createNormalizedX501Name()` in Security `SecCertificate.c`:
+  PrintableString upper-cased, blank runs collapsed, DER lengths re-encoded).  Verified byte-exact
+  against the 5 existing rows of iOS 6's `TrustStore.sqlite3` (their `data` column is the
+  certificate, `subj` the normalized subject).
+- `tools/build_flash_image.py`: Windows bootstrap at import time (macshim shims + Git Bash
+  redirect + tolerant cleanup) because it runs as a child process and `subprocess.run(["bash"])`
+  otherwise hit `System32\bash.exe` (the WSL launcher).  `add_tree()` now builds tar member names
+  with `/` (it used `os.path.join`, which produced backslashes on Windows and a flat HFS catalog
+  with no `/bin/launchctl`).  `Owners.lookup` paths (`stock_prefix + "/" + rel`) are POSIX too.
+- `tools/macshim.py`: `xcrun dyld_info -imports <macho>` (parses Mach-O bind / lazy_bind opcode
+  streams and prints `  _symbol from <dylib>`; used by `ondevice/d10/build.sh` to generate
+  `CoreAudio.tbd`); `tolerate_cleanup_errors()` wraps `TemporaryDirectory._rmtree` / `_cleanup`
+  and `shutil.rmtree` so a blocked/timed-out deletion leaves `<dir>.leftover` instead of
+  `SystemExit(1)` taking the build down; `build.py` puts scratch temp files under
+  `out/temp` (or `RETROST0RM_TMP`) instead of the small C: drive.
+- `tools/firmware.py`: `_patched_kernel_ok()` — the portable LZFSE encoder emits an equivalent
+  IM4P stream with another hash than `PATCHED_KERNEL`; verify by decompressing and comparing
+  `PATCHED_RAW` (same rule as `kernel.build()`), in `package()`, read-back and `check_archive()`.
+- `tools/hardware.py`: `video_decoder()` accepts `RETROST0RM_H264_DECODER=<path>` on Windows to
+  reuse a previously built `H264H2.videodecoder` (FFmpeg's build takes ~25 min).
+- `tools/roots.py`, `tools/firmware.py`: removed the last host-macOS-only call path.
+- Whole pipeline pieces run on Windows: winplat mount/unmount, keystone ARM64 asm/wasm patcher
+  (175 patches + 3428 cave bytes), lzfse IM4P, HFS+ writer + UDZO dmg, ZipFile packaging, and
+  every component `build.sh` including `ondevice/d10` (start/Level/Gain/h9stream/FairPlay/
+  HDISP.mediacapture/heartbeat/radio/sleepwatch/skeuse_homebtn + haptics/siri/compat dylibs).
+
+Still to do: a clean from-scratch `build.py build` end-to-end re-run (the successful IPSW was
+finished by resuming the last three steps from a leftover work dir), and the device side
+(`install`/`boot` via the Windows checkm8/turdus chain instead of the macOS tools).

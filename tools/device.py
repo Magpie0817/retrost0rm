@@ -4,7 +4,10 @@ import hashlib
 import os
 from pathlib import Path
 import plistlib
-import pty
+try:
+    import pty
+except ImportError:  # Windows
+    pty = None
 import re
 import select
 import shutil
@@ -219,6 +222,9 @@ def finder_waits():
     """Finder looks at every iPhone that appears, also at one in DFU mode while something else talks to it. It stands still
     until this is over, and always goes on then: without that, it sees no iPhone until its user logs out."""
     global _finder_waits
+    if sys.platform != "darwin":  # no Finder watching USB devices on Windows or Linux
+        yield
+        return
     _finder_waits += 1
     helper = None
     try:

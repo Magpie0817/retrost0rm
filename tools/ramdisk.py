@@ -16,6 +16,7 @@ import signal
 import stat
 import struct
 import subprocess
+import sys
 import tarfile
 import tempfile
 import threading
@@ -36,6 +37,160 @@ SSH_PORT = 6414
 HFS_EPOCH = 2082844800
 IDENTIFIER = re.compile(r"\b(?:0x)?[0-9A-Fa-f]{12,}\b")
 RESTART = "hold Power + Volume Down until the Apple logo shows"
+WINDOWS = sys.platform == "win32"
+
+def _win_kit_dir(cache):
+    folder = Path(cache) / "ramdisk-win"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+def _win_ramdisk_paths(cache):
+    """The SSH ramdisk image and the signed IPSW its tether boot uses (Windows has no Legacy-iOS-Kit)."""
+    cache = Path(cache)
+    img4 = Path(os.environ["RETROST0RM_SSHRD"]) if os.environ.get("RETROST0RM_SSHRD") else cache / "sshramdisk" / "rd1588_ssh.img4"
+    ipsw = None
+    if os.environ.get("RETROST0RM_RAMDISK_IPSW"):
+        ipsw = Path(os.environ["RETROST0RM_RAMDISK_IPSW"])
+    else:
+        found = sorted(cache.glob("*15.8.8*Restore.ipsw")) + sorted(cache.glob("*15.8.8*.ipsw"))
+        if found:
+            ipsw = found[0]
+    if not img4.is_file():
+        raise ValueError("the SSH ramdisk image is missing. Set RETROST0RM_SSHRD to rd1588_ssh.img4, or put it at\n"
+                         f"{cache / 'sshramdisk' / 'rd1588_ssh.img4'}")
+    if ipsw is None or not ipsw.is_file():
+        raise ValueError("the signed 15.8.8 IPSW for the SSH ramdisk is missing. Set RETROST0RM_RAMDISK_IPSW to it, or put\n"
+                         f"iPhone_4.7_P3_15.8.8_19H422_Restore.ipsw into {cache}")
+    return img4.resolve(), ipsw.resolve()
+
+class _WinSSH:
+    """Runs shell commands in the SSH ramdisk over usbmux (paramiko).  Returns subprocess.CompletedProcess-like results."""
+    def __init__(self, transport):
+        self.transport = transport
+
+    def run(self, command, timeout=120, stdin=subprocess.DEVNULL):
+        if self.transport is None or not self.transport.is_active():
+            raise ValueError("the phone stopped answering")
+        try:
+            channel = self.transport.open_session(timeout=15)
+        except Exception as exc:
+            raise ValueError(f"the phone stopped answering ({exc})") from None
+        full = "export PATH=/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:$PATH; " + command
+        channel.exec_command(full)
+        if stdin is not None and stdin is not subprocess.DEVNULL:
+            try:
+                data = stdin.read() if hasattr(stdin, "read") else bytes(stdin)
+            except Exception:
+                data = b""
+            if data:
+                try:
+                    channel.sendall(data)
+                except Exception:
+                    pass
+        try:
+            channel.shutdown_write()
+        except Exception:
+            pass
+        out, err = bytearray(), bytearray()
+        started = time.monotonic()
+        try:
+            while True:
+                if time.monotonic() - started > timeout:
+                    raise ValueError("the phone stopped answering")
+                moved = False
+                if channel.recv_ready():
+                    chunk = channel.recv(65536)
+                    if chunk:
+                        out += chunk
+                        moved = True
+                if channel.recv_stderr_ready():
+                    chunk = channel.recv_stderr(65536)
+                    if chunk:
+                        err += chunk
+                        moved = True
+                if channel.exit_status_ready() and not channel.recv_ready() and not channel.recv_stderr_ready():
+                    break
+                if not moved:
+                    time.sleep(0.01)
+            returncode = channel.recv_exit_status()
+        finally:
+            try:
+                channel.close()
+            except Exception:
+                pass
+        return subprocess.CompletedProcess(args=full, returncode=returncode, stdout=bytes(out), stderr=bytes(err))
+
+@contextmanager
+def _windows_session(kit, ecid, log):
+    """Starts our SSH ramdisk on the phone (checkm8 + tether boot with TURDUS_RAMDISK_FILE) and yields the SSH runner."""
+    import paramiko
+    cache = Path(kit).resolve().parent
+    img4, ipsw = _win_ramdisk_paths(cache)
+    turdus = device.prepare_turdus(cache, offline=True)
+    log("Starting the SSH ramdisk (the phone must be in DFU mode)...")
+    device.ask_for_dfu(log)
+    info = device.wait_for_dfu(log)
+    if ecid is not None and info["ecid"] != ecid:
+        raise ValueError("this is a different phone than before, nothing on it was changed")
+    device._win_ensure_usbmuxd(turdus)
+    blobs = device._boot_blobs(turdus)
+    tmpdir = tempfile.mkdtemp(prefix="retrora1n-")
+    transport = None
+    try:
+        pongo = Path(tmpdir) / "pongo.bin"
+        pongo.write_bytes(blobs["pongo_guard"])
+        env = device._turdus_env() or dict(os.environ)
+        env["TURDUS_RAMDISK_FILE"] = str(img4)
+        env["TURDUS_NO_AUTO_PWN"] = "1"
+        rc, _ = device.run_pty([device._turdus_bin(turdus, "turdusra1n"), "-D"], turdus, timeout=240, on_line=log, env=env)
+        if rc != 0:
+            raise ValueError("pwned DFU failed; re-enter DFU mode and try again")
+        log("Booting the SSH ramdisk...")
+        def boot_log(line):
+            log("[ramdisk] " + line)
+        def booter():
+            try:
+                device.run_pty([device._turdus_bin(turdus, "turdus_merula"), "-o", "-y", "-P", "-d",
+                                "--override-pongo", str(pongo), str(ipsw)],
+                               turdus, timeout=600, on_line=boot_log, env=env)
+            except Exception:
+                pass
+        threading.Thread(target=booter, daemon=True).start()
+        runner = None
+        deadline = time.monotonic() + 240
+        while time.monotonic() < deadline and runner is None:
+            sock = device.win_mux_connect(22)
+            if sock is not None:
+                candidate = None
+                try:
+                    candidate = paramiko.Transport(sock)
+                    candidate.banner_timeout = 30
+                    candidate.handshake_timeout = 40
+                    candidate.connect(username="root", password="alpine")
+                    probe = _WinSSH(candidate)
+                    if probe.run("[ -x /usr/bin/mount_filesystems ] && echo ready", timeout=15).returncode == 0:
+                        transport, runner = candidate, probe
+                        break
+                    candidate.close()
+                except Exception:
+                    if candidate is not None:
+                        try:
+                            candidate.close()
+                        except Exception:
+                            pass
+            time.sleep(1.5)
+        if runner is None:
+            raise ValueError("the SSH ramdisk did not answer in time")
+        log("Ramdisk up.")
+        try:
+            yield runner.run
+        finally:
+            try:
+                transport.close()
+            except Exception:
+                pass
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
 
 KIT_PATCHES = (
     (
@@ -123,6 +278,8 @@ def _make_runnable(kit):
 
 def prepare_kit(cache, offline=False, log=None):
     cache = Path(cache).resolve()
+    if WINDOWS:  # no Legacy-iOS-Kit on Windows: the SSH ramdisk is started by our own tools
+        return _win_kit_dir(cache)
     kit = _kit_dir(cache)
     if kit is not None:
         _patch_kit(kit)
@@ -172,6 +329,9 @@ def prepare_kit(cache, offline=False, log=None):
 def check_parts(kit, offline=False, product="iPhone9,*"):
     """The kit fetches the parts of its helper system when it starts it for the first time. When installing, the phone is already
     erased by then, so this looks beforehand whether that will work."""
+    if WINDOWS:
+        _win_ramdisk_paths(Path(kit).resolve().parent)
+        return
     if any(kit.glob(f"saved/{product}/ramdisk_{RD_BUILD}/*.trustcache")):  # the last part
         return
     if offline:
@@ -381,6 +541,10 @@ def _clean(raw):
 @contextmanager
 def session(kit, ecid, log):
     """Start the kit's helper system on this phone, gives a function that runs commands in it."""
+    if WINDOWS:
+        with _windows_session(kit, ecid, log) as run:
+            yield run
+        return
     sshpass = kit / "bin" / "macos" / "sshpass"
     if not sshpass.is_file():
         raise ValueError(f"missing sshpass: {sshpass}")

@@ -157,3 +157,50 @@ Goal: build / install / boot **iOS 6.1.4 on iPhone 7 (A10)** on Windows 10/11 x6
   `decompress()` / `compress()`; `tools/sources.py` appends `lzfse` to `requirements-win.txt`.
 - `tools/firmware.py`: `Download.download()` locates curl with `shutil.which("curl")` when
   `/usr/bin/curl` is missing (Windows' built-in curl works).
+
+### 2027-01-01 (night): toolchain (clang + Apple ld64 + SDK) and `xcrun`
+
+- **Compiler**: LLVM/Clang taken from `llvm-mingw` (Windows x64, clang 23, includes `ld.lld` for
+  64-bit Mach-O + `llvm-ar`/`llvm-nm`).  `clang -target armv7s-apple-ios6.0 -isysroot <SDK>`
+  produces correct Mach-O ARM objects (the only warning is `-Wincompatible-sysroot`, already
+  suppressed by the build scripts).
+- **32-bit ARM linker**: LLVM lld-macho dropped 32-bit ARM (LLVM 18, D150544), so Apple `ld64`
+  is built natively for Windows from <https://github.com/touchHLE/cctools-port> (CMake +
+  llvm-mingw clang; needs dlfcn-win32 for `dlfcn.h`/`libdl.a`, `<algorithm>` forced for C++ with
+  a newer libc++, Windows `--defsym` replaced by a tiny `blocks_alias.c`, `pthread` linked via
+  winpthreads).  Output: `tools/winbin/ld64.exe`.  64-bit links still go through
+  `ld.lld -flavor darwin`.
+- **SDK headers**: macOS 15.5 SDK headers (does not link anything; only headers/`.tbd` stubs are
+  used).  Layout expected by the shims in `tools/winbin/`:
+  - `llvm.txt` -> llvm bin dir (clang.exe, ld.lld.exe, llvm-ar.exe ...)
+  - `sdk.txt`  -> `.../MacOSX15.5.sdk`
+  - `ld64.exe` (or `ld64.txt` -> path of the cctools-port Windows `ld.exe`)
+- `tools/macshim.py` `xcrun` command:
+  - `--show-sdk-path` prints the SDK; `-f <tool>` maps to the llvm bin;
+  - `clang`/`clang++`: darwin targets get `-isysroot` (when missing) + `-Wno-incompatible-sysroot`;
+    host-only compiles/tests (no Apple target) produce a no-op `#!/bin/sh` script instead of a
+    macOS executable (the build's host tests cannot run on Windows);
+  - `ld`: arm64 -> local `ld.lld -flavor darwin`; armv7s/armv7 -> `ld64.exe` with
+    `-platform_version ios 6.0 6.0` rewritten to `-ios_version_min 6.0` and `.tbd` inputs
+    converted from tbd v4 to the old `archs:`/`platform:` text stub syntax ld64-253 parses
+    (objc-classes prefixed with `_` because that ld64 writes `_OBJC_CLASS_$` + name);
+  - `nm -u` implemented in Python (Mach-O symbol table); `ar` -> `llvm-ar`; `python3` forwards
+    to the current interpreter.
+  - MSYS/Git-Bash path conversion turns `-install_name /usr/lib/x.dylib` into
+    `C:/Program Files/.../usr/lib/x.dylib`; `_macho_arg_fixes()` uses `cygpath -u` to restore
+    arguments of `-install_name`/`-rpath`.
+- `tools/launcher.c` rewritten: assembles the command line with MSVCRT quoting rules and starts
+  it with `CreateProcessW` (`_wspawnv` did not quote arguments, splitting paths with spaces).
+- `tools/ld64_remote.py`: optional fallback that sends 32-bit links to a Linux box over SSH
+  (only used when `ld64.exe` is missing and `ld64_remote.json` is configured).
+- `tools/kernel.py`: rebuilt kernelcache IM4P is verified by decompressing it again when the
+  byte-for-byte hash differs (the portable `lzfse` encoder stream is equivalent, not identical
+  to Apple `libcompression`); the stock/patch raw hashes stay exact.
+- `tools/winasm.py`: literal `.inst 0x........` words are emitted as `.word` (keystone ignores
+  `.inst`), which made the patched kernel hash match upstream exactly.
+- Verified on real inputs: 6.1.4 stock + 10.2.1 donor mounts, overlay staging (`staging.assemble`
+  58,425 owners), patched 10.2.1 kernelcache (raw SHA-256 equals upstream `PATCHED_RAW`), and
+  every component `build.sh` (compat, dark, haptics, identity, lockscreen, poweroff, profiles,
+  signin, siri, swipeback, videoencoder, messages, heat) builds + signs on Windows.
+  `switcher/build.sh` fails only on `/usr/bin/tar --uid` (GNU tar vs bsdtar; optional
+  "brightness" extra).

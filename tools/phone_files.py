@@ -1,9 +1,11 @@
 import io
+import os
 from pathlib import Path
 import plistlib
 import shutil
 import ssl
 import subprocess
+import sys
 import tarfile
 import tempfile
 import textwrap
@@ -72,10 +74,32 @@ def certificate(save):
     path = save / CERTIFICATE
     return path.read_bytes() if path.is_file() else None
 
+def _openssl_exe():
+    if sys.platform != "win32":
+        return "/usr/bin/openssl"
+    found = shutil.which("openssl")
+    if found:
+        return found
+    git = shutil.which("git")
+    if git:
+        root = Path(os.path.realpath(git))
+        for _ in range(3):
+            root = root.parent
+            for rel in ("usr/bin/openssl.exe", "mingw64/bin/openssl.exe", "bin/openssl.exe"):
+                candidate = root / rel
+                if candidate.is_file():
+                    return str(candidate)
+    for base in (r"C:\Program Files\Git", r"D:\Program Files\Git"):
+        candidate = Path(base) / "usr/bin/openssl.exe"
+        if candidate.is_file():
+            return str(candidate)
+    raise ValueError("openssl was not found (needed to check the saved device key)")
+
 def valid_until(pair):
     """Checks that the device key and its certificate belong together and returns when the certificate runs out."""
+    openssl_exe = _openssl_exe()
     def openssl(kind, data, what):
-        result = subprocess.run(["/usr/bin/openssl", kind, "-inform", "DER", "-noout", what],
+        result = subprocess.run([openssl_exe, kind, "-inform", "DER", "-noout", what],
                                 input=data, capture_output=True)
         return result.stdout.decode("ascii", "replace").strip() if result.returncode == 0 else ""
     try:

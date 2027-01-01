@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import zlib
 
@@ -80,6 +81,206 @@ USB_HINT_SECONDS = 30  # a start that works shows up after 10 to 17 seconds
 # What Finder uses to look at every iPhone
 FINDER = ("AMPDevicesAgent", "AMPDeviceDiscoveryAgent", "MobileDeviceUpdater")
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+WINDOWS = sys.platform == "win32"
+WINTURDUS_BINARIES = ("turdusra1n.exe", "turdus_merula.exe", "usbmuxd_lite.exe", "irecovery.exe")
+_WIN_TOOLS = None
+_win_mux_proc = None
+
+def _win_turduswin(cache=None):
+    """The folder that holds our Windows turdus tools (turduswin release folder)."""
+    seen = []
+    for var in ("RETROST0RM_TURDUSWIN", "TURDUSWIN_DIR"):
+        if os.environ.get(var):
+            seen.append(Path(os.environ[var]))
+    if cache is not None:
+        seen.append(Path(cache) / "turduswin")
+    seen.append(Path(__file__).resolve().parents[1] / "inputs" / "turduswin")
+    for folder in seen:
+        if all((folder / name).is_file() for name in WINTURDUS_BINARIES):
+            return folder.resolve()
+    raise ValueError("Windows needs the turduswin tools (turdusra1n.exe / turdus_merula.exe / "
+                     "usbmuxd_lite.exe / irecovery.exe): set RETROST0RM_TURDUSWIN to that folder")
+
+def _turdus_bin(turdus, name):
+    """The path of a turdus helper: inside the turdus folder on macOS, from the turduswin folder on Windows."""
+    turdus = Path(turdus)
+    if WINDOWS:
+        folder = Path(turdus / "win_tools.txt").read_text(encoding="utf-8").strip() if (turdus / "win_tools.txt").is_file() else None
+        if not folder:
+            folder = _win_turduswin(turdus.parent)
+        return Path(folder) / (name + ".exe")
+    return turdus / "bin" / name
+
+def _turdus_env():
+    """Environment for the turdus programs: on Windows they reach usbmuxd_lite on port 27016."""
+    if not WINDOWS:
+        return None
+    env = dict(os.environ)
+    env.setdefault("USBMUXD_SOCKET_ADDRESS", "127.0.0.1:27016")
+    env.setdefault("USBMUXD_LITE_PORT", "27016")
+    return env
+
+def _win_tool(name):
+    folder = _WIN_TOOLS
+    if folder is None:
+        try:
+            folder = _win_turduswin()
+        except ValueError:
+            return None
+    exe = Path(folder) / (name + ".exe")
+    return str(exe) if exe.is_file() else None
+
+def _win_mux_request(message):
+    """One usbmuxd_lite request on 127.0.0.1:27016; None if the daemon isn't there."""
+    import socket
+    port = int(os.environ.get("USBMUXD_LITE_PORT", "27016"))
+    try:
+        sock = socket.create_connection(("127.0.0.1", port), timeout=0.6)
+    except OSError:
+        return None
+    try:
+        xml = plistlib.dumps(message)
+        sock.sendall(struct.pack("<IIII", 16 + len(xml), 1, 8, 1) + xml)
+        def read_exact(size):
+            data = b""
+            while len(data) < size:
+                chunk = sock.recv(size - len(data))
+                if not chunk:
+                    raise EOFError
+                data += chunk
+            return data
+        length = struct.unpack("<IIII", read_exact(16))[0]
+        return plistlib.loads(read_exact(length - 16))
+    except Exception:
+        return None
+    finally:
+        sock.close()
+
+def _win_mux_devices():
+    reply = _win_mux_request({"MessageType": "ListDevices"})
+    return (reply or {}).get("DeviceList") or []
+
+def _recv_exact(sock, size):
+    data = b""
+    while len(data) < size:
+        chunk = sock.recv(size - len(data))
+        if not chunk:
+            raise EOFError
+        data += chunk
+    return data
+
+def win_mux_connect(port, devid=None, timeout=10.0):
+    """Open a TCP-like usbmux channel to a port on the phone through usbmuxd_lite (127.0.0.1:27016)."""
+    import socket
+    if not WINDOWS:
+        raise ValueError("Windows only")
+    if devid is None:
+        devices = _win_mux_devices()
+        if not devices:
+            return None
+        devid = int(devices[0]["DeviceID"])
+    mux_port = int(os.environ.get("USBMUXD_LITE_PORT", "27016"))
+    sock = None
+    try:
+        sock = socket.create_connection(("127.0.0.1", mux_port), timeout=5)
+        sock.settimeout(timeout)
+        xml = plistlib.dumps({"MessageType": "Connect", "DeviceID": devid, "PortNumber": socket.htons(port)})
+        sock.sendall(struct.pack("<IIII", 16 + len(xml), 1, 8, 1) + xml)
+        length = struct.unpack("<IIII", _recv_exact(sock, 16))[0]
+        reply = plistlib.loads(_recv_exact(sock, length - 16))
+        if reply.get("Number") != 0:
+            sock.close()
+            return None
+        return sock
+    except Exception:
+        if sock is not None:
+            try:
+                sock.close()
+            except OSError:
+                pass
+        return None
+
+def _win_ensure_usbmuxd(turdus):
+    """Start usbmuxd_lite (port 27016, uploads limited to 3.5 MB/s) if nothing listens there yet."""
+    global _win_mux_proc
+    if not WINDOWS:
+        return None
+    if _win_mux_request({"MessageType": "ListDevices"}) is not None:
+        return None
+    env = dict(os.environ, USBMUXD_LITE_PORT="27016", USBMUXD_LITE_RATE_KBPS="3500")
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    _win_mux_proc = subprocess.Popen([str(_turdus_bin(turdus, "usbmuxd_lite")), "27016"], cwd=str(turdus), env=env,
+                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                     creationflags=flags)
+    for _ in range(30):
+        time.sleep(0.25)
+        if _win_mux_request({"MessageType": "ListDevices"}) is not None:
+            break
+    return _win_mux_proc
+
+def _win_irecovery_devices():
+    """DFU / Recovery / PongoOS devices as libirecovery (on our imagxhci driver) sees them."""
+    exe = _win_tool("irecovery")
+    if not exe:
+        return []
+    env = dict(os.environ)
+    env["PATH"] = os.path.dirname(exe) + os.pathsep + env.get("PATH", "")
+    try:
+        result = subprocess.run([exe, "-q"], capture_output=True, timeout=8, env=env)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    text = result.stdout.decode("utf-8", "replace").replace("\x00", "")
+    fields = {}
+    for line in text.splitlines():
+        match = re.match(r"^\s*([A-Z0-9_]+):\s*(.*?)\s*$", line)
+        if match:
+            fields[match.group(1)] = match.group(2)
+    if "MODE" not in fields and "ECID" not in fields and "PID" not in fields:
+        return []
+    mode = fields.get("MODE", "")
+    pid = None
+    if "PID" in fields:
+        try:
+            pid = int(fields["PID"], 0)
+        except ValueError:
+            pid = None
+    if pid is None or pid == 0:
+        if "DFU" in mode:
+            pid = DFU_PID
+        elif "Recovery" in mode:
+            pid = 0x1281
+        elif "pongo" in mode.lower():
+            pid = PONGO_PID
+    serial = fields.get("SERIAL", "")
+    if not re.search(r"\bECID:[0-9A-Fa-f]+\b", serial):
+        parts = []
+        if "CPID" in fields:
+            parts.append("CPID:" + fields["CPID"].replace("0x", ""))
+        if "BDID" in fields:
+            parts.append("BDID:" + fields["BDID"].replace("0x", ""))
+        if "ECID" in fields:
+            parts.append("ECID:" + fields["ECID"].replace("0x", "").upper())
+        if "PWND" in fields:
+            parts.append("PWND:[" + fields["PWND"] + "]")
+        serial = " ".join(parts)
+    return [{"idVendor": DFU_VID, "idProduct": pid, "USB Serial Number": serial,
+             "USB Product Name": fields.get("NAME", ""), "locationID": "irecovery"}]
+
+class _Terminal:
+    """Where a watch callback writes its answers: the pty master on macOS, the child's stdin on Windows."""
+    def __init__(self, master=None, process=None):
+        self._master = master
+        self._process = process
+
+    def write(self, data):
+        try:
+            if self._master is not None:
+                os.write(self._master, data)
+            elif self._process is not None and self._process.stdin is not None:
+                self._process.stdin.write(data)
+                self._process.stdin.flush()
+        except (OSError, ValueError):
+            pass
 
 def _digest(path, algorithm):
     h = hashlib.new(algorithm)
@@ -106,7 +307,16 @@ def _valid_turdus(folder):
     return (folder / "image4").is_dir() and (folder / "block").is_dir()
 
 def prepare_turdus(cache, offline=False):
+    global _WIN_TOOLS
     cache = Path(cache).resolve()
+    if WINDOWS:
+        tools = _win_turduswin(cache)
+        _WIN_TOOLS = str(tools)
+        target = turdus_dir(cache)
+        for sub in ("image4", "block", "blobs"):
+            (target / sub).mkdir(parents=True, exist_ok=True)
+        (target / "win_tools.txt").write_text(str(tools), encoding="utf-8")
+        return target
     target = turdus_dir(cache)
     if _valid_turdus(target):
         for name in BINARIES:
@@ -183,11 +393,32 @@ def build_pongo(turdusra1n, guard=True):
         raise ValueError("PongoOS SHA-256 mismatch")
     return result
 
-def _write_pongo(folder, turdusra1n):
+def _boot_blobs(turdus):
+    """KPF and the two PongoOS images (with and without the start guard).  On Windows they are made
+    once from the upstream macOS turdusra1n file (only used as the source of the embedded modules)
+    and cached in the turdus folder, so no macOS binary is needed at run time."""
+    turdus = Path(turdus)
+    if not WINDOWS:
+        source = turdus / "bin" / "turdusra1n"
+        return {"kpf": build_kpf(source), "pongo_guard": build_pongo(source, True), "pongo_plain": build_pongo(source, False)}
+    folder = turdus / "blobs"
+    files = {"kpf": folder / "kpf.bin", "pongo_guard": folder / "pongo-guard.bin", "pongo_plain": folder / "pongo-plain.bin"}
+    if not all(path.is_file() for path in files.values()):
+        source = folder / "turdusra1n"
+        if not source.is_file():
+            raise ValueError("the boot blobs are missing: put the upstream macOS turdusra1n file at\n"
+                             f"{source}\n(the modules inside it are extracted once and cached)")
+        folder.mkdir(parents=True, exist_ok=True)
+        files["kpf"].write_bytes(build_kpf(source))
+        files["pongo_guard"].write_bytes(build_pongo(source, True))
+        files["pongo_plain"].write_bytes(build_pongo(source, False))
+    return {name: path.read_bytes() for name, path in files.items()}
+
+def _write_pongo(folder, blobs):
     """PongoOS with the start guard and without it. Returns a function that picks one by the number of starts that hung."""
     files = [Path(folder) / name for name in ("pongo.bin", "pongo-plain.bin")]
-    for path, guard in zip(files, (True, False)):
-        path.write_bytes(build_pongo(turdusra1n, guard))
+    files[0].write_bytes(blobs["pongo_guard"])
+    files[1].write_bytes(blobs["pongo_plain"])
     return lambda hung: files[hung >= GUARD_TRIES]
 
 # A program of its own, so that Finder goes on even if this one crashes or gets killed: its input ends with this one, and nothing
@@ -239,8 +470,22 @@ def finder_waits():
             helper.communicate()
 
 def _usb_devices():
+    if WINDOWS:
+        devices = []
+        # normal-mode iPhones / iPods come from usbmuxd_lite (mux protocol over the imagxhci driver)
+        for item in _win_mux_devices():
+            props = item.get("Properties") or {}
+            try:
+                pid = int(props.get("ProductID", item.get("ProductID", 0)))
+            except (TypeError, ValueError):
+                pid = 0
+            devices.append({"idVendor": DFU_VID, "idProduct": pid,
+                            "USB Serial Number": str(props.get("SerialNumber", "")),
+                            "USB Product Name": "iPhone", "locationID": f"mux:{item.get('DeviceID')}"})
+        devices += _win_irecovery_devices()
+        return devices
     if sys.platform != "darwin":
-        raise ValueError("macOS required")
+        raise ValueError("macOS or Windows required")
     devices = {}
     for classname in ("IOUSBHostDevice", "IOUSBDevice"):
         for _ in range(3):
@@ -355,7 +600,72 @@ def dfu_instructions(title="Enter DFU mode on iPhone 7:"):
             "  1. Hold Power + Volume Down for 8s\n"
             "  2. Release Power, keep holding Volume Down ~5s (black screen)")
 
+def _run_pipe(command, cwd, timeout=300, watch=None, on_line=None, abort_if=None, env=None):
+    """Windows stand-in for run_pty: pipes + reader thread (no pty).  Answers go to the child's stdin."""
+    process = subprocess.Popen(
+        [str(p) for p in command], cwd=str(cwd), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT, bufsize=0, env=env,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    lines, state = [], {"buf": b""}
+
+    def emit(raw, notify=True):
+        line = ANSI.sub("", raw.decode("utf-8", "replace")).strip()
+        if line:
+            lines.append(line)
+            if on_line:
+                on_line(line)
+            if watch and notify and process.poll() is None:
+                watch(line, _Terminal(None, process), process)
+
+    def reader():
+        buf = b""
+        while True:
+            try:
+                data = process.stdout.read(65536)
+            except (OSError, ValueError):
+                break
+            if not data:
+                break
+            buf += data
+            parts = re.split(rb"[\r\n]+", buf)
+            buf = parts.pop()
+            for raw in parts:
+                emit(raw)
+        if buf.strip():
+            emit(buf, False)
+        state["buf"] = buf
+
+    started = time.monotonic()
+    thread = threading.Thread(target=reader, daemon=True)
+    thread.start()
+    try:
+        while True:
+            if time.monotonic() - started > timeout:
+                raise TimeoutError(f"{Path(command[0]).name} timed out after {int(timeout)}s")
+            if abort_if and abort_if():
+                raise TimeoutError("PongoOS stalled (A10 SEP race). Re-enter DFU and retry.")
+            if process.poll() is not None:
+                break
+            time.sleep(0.05)
+        thread.join(timeout=3)
+        return process.wait(), lines
+    finally:
+        if process.poll() is None:
+            try:
+                process.kill()
+            except OSError:
+                pass
+        try:
+            process.wait(timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+
 def run_pty(command, cwd, timeout=300, watch=None, on_line=None, abort_if=None, env=None):
+    if WINDOWS:
+        return _run_pipe(command, cwd, timeout, watch, on_line, abort_if, env)
+    if pty is None:
+        raise ValueError("pty is not available on this system")
     master, slave = pty.openpty()
     try:
         process = subprocess.Popen(
@@ -382,7 +692,7 @@ def run_pty(command, cwd, timeout=300, watch=None, on_line=None, abort_if=None, 
             if on_line:
                 on_line(line)
             if watch and notify and process.poll() is None:
-                watch(line, master, process)
+                watch(line, _Terminal(master, process), process)
 
     try:
         while True:
@@ -478,7 +788,10 @@ def restore(cache, archive, log=None, offline=False, attempts=4, check=None):
     log(f"IPSW: {archive.name} ({archive.stat().st_size} bytes, sha256={_sha256(archive)[:16]})")
     ask_for_dfu(log)
     with tempfile.TemporaryDirectory(prefix="retrora1n-") as tmpdir:
-        pongo, hung = _write_pongo(tmpdir, turdus / "bin" / "turdusra1n"), 0
+        blobs = _boot_blobs(turdus)
+        pongo, hung = _write_pongo(tmpdir, blobs), 0
+        if WINDOWS:
+            _win_ensure_usbmuxd(turdus)
         for attempt in range(1, attempts + 1):
             info = wait_for_dfu(log)
             if check:
@@ -486,7 +799,7 @@ def restore(cache, archive, log=None, offline=False, attempts=4, check=None):
             if not info["pwned"]:
                 log("Entering pwned DFU...")
                 try:
-                    rc, _ = run_pty([turdus / "bin" / "turdusra1n", "-D"], turdus, timeout=240, on_line=log)
+                    rc, _ = run_pty([_turdus_bin(turdus, "turdusra1n"), "-D"], turdus, timeout=240, on_line=log, env=_turdus_env())
                 except TimeoutError as exc:
                     log(str(exc))
                     rc = 1
@@ -498,10 +811,10 @@ def restore(cache, archive, log=None, offline=False, attempts=4, check=None):
             def watch(line, master, process):
                 if not state["pick"] and re.match(r"\s*\[1\]\s", line):
                     state["pick"] = True
-                    os.write(master, b"1\n")
+                    master.write(b"1\n")
                 if state["yes"] < 2 and "YES" in line and re.search(r"type|enter|confirm|continue", line, re.I):
                     state["yes"] += 1
-                    os.write(master, b"YES\n")
+                    master.write(b"YES\n")
                 if line == "Booting":
                     state["stall_at"], state["limit"] = time.monotonic(), 35
                 elif line == "Waiting for device to enter restore mode...":
@@ -513,10 +826,13 @@ def restore(cache, archive, log=None, offline=False, attempts=4, check=None):
                 return state["stall_at"] is not None and (time.monotonic() - state["stall_at"] > state["limit"])
 
             log(f"Restoring iOS 6.1.4 (attempt {attempt}/{attempts})...")
+            command = [_turdus_bin(turdus, "turdus_merula"), "-o", "-P", "-d"]
+            if WINDOWS:
+                command.append("-y")  # our fork: no interactive questions, the answers are sent by the watch() above on macOS
+            command += ["--override-pongo", pongo(hung), str(archive.resolve())]
             try:
-                rc, _ = run_pty([turdus / "bin" / "turdus_merula", "-o", "-P", "-d",
-                                 "--override-pongo", pongo(hung), str(archive.resolve())],
-                                turdus, timeout=7200, watch=watch, on_line=log, abort_if=stalled)
+                rc, _ = run_pty(command, turdus, timeout=7200, watch=watch, on_line=log, abort_if=stalled,
+                                env=_turdus_env())
             except TimeoutError as exc:
                 log(str(exc))
                 hung += 1
@@ -628,9 +944,10 @@ def boot(cache, log=None, offline=False, attempts=5):
     log(f"Log: {log_path}")
     ask_for_dfu(log)
     with tempfile.TemporaryDirectory(prefix="retrora1n-") as tmpdir:
+        blobs = _boot_blobs(turdus)
         kpf = Path(tmpdir) / "kpf.bin"
-        kpf.write_bytes(build_kpf(turdus / "bin" / "turdusra1n"))
-        pongo, hung = _write_pongo(tmpdir, turdus / "bin" / "turdusra1n"), 0
+        kpf.write_bytes(blobs["kpf"])
+        pongo, hung = _write_pongo(tmpdir, blobs), 0
         original_ecid = None
         for attempt in range(1, attempts + 1):
             info = wait_for_dfu(log)
@@ -642,10 +959,12 @@ def boot(cache, log=None, offline=False, attempts=5):
             before = _normal_iphones(_usb_devices())
             log(f"Booting (attempt {attempt}/{attempts}{'' if hung < GUARD_TRIES else ', without the start guard'})...")
             command = [
-                turdus / "bin" / "turdusra1n",
+                _turdus_bin(turdus, "turdusra1n"),
                 "-t", files["iboot"], "-i", files["sep_img4"], "-p", files["sep_im4p"],
                 "-k", pongo(hung), "-K", kpf, "-V", "-e", BOOTARGS,
             ]
+            if WINDOWS:
+                _win_ensure_usbmuxd(turdus)
             pwn_at = [None]
 
             def watch(line, _master, _proc):
@@ -658,7 +977,8 @@ def boot(cache, log=None, offline=False, attempts=5):
                 return pwn_at[0] is not None and (time.monotonic() - pwn_at[0] > 65)
 
             try:
-                _, lines = run_pty(command, turdus, timeout=180, watch=watch, on_line=log, abort_if=stalled)
+                _, lines = run_pty(command, turdus, timeout=180, watch=watch, on_line=log, abort_if=stalled,
+                                   env=_turdus_env())
             except TimeoutError as exc:
                 lines = []
                 log(str(exc))

@@ -1,10 +1,15 @@
-/* Tiny launcher used as codesign.exe / lipo.exe / otool.exe / install_name_tool.exe / sips.exe on
- * Windows.  It forwards its arguments to `python -X utf8 <this dir>\..\macshim.py <tool> ...`,
- * where <tool> is its own file name without ".exe".
+/* Tiny launcher used as codesign.exe / lipo.exe / otool.exe / install_name_tool.exe / sips.exe /
+ * xcrun.exe / python3.exe on Windows.  It forwards its arguments to
+ * `python -X utf8 <this dir>\..\macshim.py <tool> ...`, where <tool> is its own file name
+ * without ".exe".
  *
  * Build (MSYS2 mingw64):
  *   gcc -O2 -municode -o macshim_launcher.exe launcher.c
- * and copy macshim_launcher.exe to the five tool names in tools/winbin/ (macshim.ensure_shims()).
+ * and copy macshim_launcher.exe to the tool names in tools/winbin/ (macshim.ensure_shims()).
+ *
+ * The command line is assembled with MSVCRT quoting rules and started through
+ * CreateProcessW: _wspawnv does not quote arguments, so paths with spaces
+ * (e.g. "C:/Program Files/...") used to be split into several arguments.
  */
 #include <windows.h>
 #include <process.h>
@@ -15,6 +20,7 @@
 
 #define MAX_ARGS 512
 #define WMAX 1024
+#define CMDMAX 32768
 
 static void wcopy(wchar_t *dst, const wchar_t *src)
 {
@@ -45,6 +51,46 @@ static int read_python_path(const wchar_t *dir, wchar_t *out, size_t cap)
     while (n && (out[n - 1] == L'\n' || out[n - 1] == L'\r' || out[n - 1] == L' ' || out[n - 1] == L'\t'))
         out[--n] = 0;
     return n > 0;
+}
+
+/* Append one argument to the command line following MSVCRT parsing rules. */
+static int append_quoted(wchar_t *cmd, size_t cap, const wchar_t *arg)
+{
+    size_t len = wcslen(cmd);
+    if (len + 1 >= cap) return 0;
+    if (len) cmd[len++] = L' ';
+    int need = 0;
+    for (const wchar_t *p = arg; *p; ++p)
+        if (*p == L' ' || *p == L'\t' || *p == L'"') { need = 1; break; }
+    if (!*arg) need = 1;
+    if (!need) {
+        size_t n = wcslen(arg);
+        if (len + n + 1 >= cap) return 0;
+        memcpy(cmd + len, arg, (n + 1) * sizeof(wchar_t));
+        return 1;
+    }
+    if (len + 1 >= cap) return 0;
+    cmd[len++] = L'"';
+    size_t bs = 0;
+    for (const wchar_t *p = arg; *p; ++p) {
+        if (*p == L'\\') { bs++; continue; }
+        if (*p == L'"') {
+            size_t k;
+            for (k = 0; k < 2 * bs + 1 && len + 1 < cap; ++k) cmd[len++] = L'\\';
+            if (len + 1 >= cap) return 0;
+            cmd[len++] = L'"';
+            bs = 0;
+            continue;
+        }
+        while (bs && len + 1 < cap) { cmd[len++] = L'\\'; bs--; }
+        if (len + 1 >= cap) return 0;
+        cmd[len++] = *p;
+    }
+    while (bs && len + 1 < cap) { cmd[len++] = L'\\'; bs--; }
+    if (len + 2 >= cap) return 0;
+    cmd[len++] = L'"';
+    cmd[len] = 0;
+    return 1;
 }
 
 int wmain(int argc, wchar_t **argv)
@@ -80,22 +126,30 @@ int wmain(int argc, wchar_t **argv)
         else wcopy(python, L"python.exe");
     }
 
-    static wchar_t *argv2[MAX_ARGS + 8];
-    int k = 0;
-    argv2[k++] = python;
-    argv2[k++] = L"-X";
-    argv2[k++] = L"utf8";
-    argv2[k++] = shim;
-    argv2[k++] = tool;
-    for (int i = 1; i < argc && k < MAX_ARGS + 7; ++i)
-        argv2[k++] = argv[i];
-    argv2[k] = NULL;
+    static wchar_t cmd[CMDMAX];
+    cmd[0] = 0;
+    if (!append_quoted(cmd, CMDMAX, python)) return 127;
+    append_quoted(cmd, CMDMAX, L"-X");
+    append_quoted(cmd, CMDMAX, L"utf8");
+    append_quoted(cmd, CMDMAX, shim);
+    append_quoted(cmd, CMDMAX, tool);
+    for (int i = 1; i < argc && i < MAX_ARGS; ++i)
+        append_quoted(cmd, CMDMAX, argv[i]);
 
-    intptr_t rc = _wspawnv(_P_WAIT, python, (const wchar_t *const *)argv2);
-    if (rc == -1) {
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    ZeroMemory(&si, sizeof(si));
+    si.cb = sizeof(si);
+    ZeroMemory(&pi, sizeof(pi));
+    if (!CreateProcessW(python, cmd, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi)) {
         DWORD e = GetLastError();
         fwprintf(stderr, L"%ls.exe: cannot start [%ls] (errno=%d, last error=%lu)\n", tool, python, errno, (unsigned long)e);
         return 127;
     }
-    return (int)rc;
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+    return (int)code;
 }

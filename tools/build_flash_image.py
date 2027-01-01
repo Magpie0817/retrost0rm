@@ -7,6 +7,17 @@ import stat
 import sys
 import tarfile
 
+if sys.platform == "win32":  # tool shims for the component build scripts (macOS host tools)
+    try:
+        import macshim
+        _shim_bin = os.path.join(os.path.dirname(os.path.abspath(__file__)), "winbin")
+        macshim.ensure_shims(_shim_bin)
+        macshim.install_bash_shim()
+        macshim.tolerate_cleanup_errors()
+        os.environ["PATH"] = _shim_bin + os.pathsep + os.environ.get("PATH", "")
+    except Exception as _exc:  # pragma: no cover - only on Windows
+        print(f"warning: could not install the Mach-O tool shims: {_exc}", file=sys.stderr)
+
 FSTAB = b"/dev/disk0s1s1 / hfs rw 0 1\n/dev/disk0s1s2 /private/var hfs rw,nosuid,nodev 0 2\n"
 SKIP_NAMES = {".DS_Store", ".fseventsd", ".Trashes", ".Spotlight-V100", ".TemporaryItems"}
 PARK = ["System/Library/LaunchDaemons/com.apple.ubd.plist"]
@@ -56,17 +67,17 @@ def add_tree(tf, src, stock_prefix, owners, skip_prefixes=(), overlay=None):
     inodes = {}
     for dirpath, dirnames, filenames in os.walk(src):
         dirnames[:] = sorted(d for d in dirnames if d not in SKIP_NAMES)
-        rel_dir = os.path.relpath(dirpath, src)
+        rel_dir = os.path.relpath(dirpath, src).replace(os.sep, "/")
         rel_dir = "" if rel_dir == "." else rel_dir
         dirlinks = [d for d in dirnames if os.path.islink(os.path.join(dirpath, d))]
         names = [None] + sorted([f for f in filenames if f not in SKIP_NAMES] + dirlinks)
         for name in names:
-            rel = rel_dir if name is None else os.path.join(rel_dir, name)
+            rel = rel_dir if name is None else (rel_dir + "/" + name if rel_dir else name)
             if any(rel == s or rel.startswith(s + "/") for s in skip_prefixes):
                 if name is None:
                     dirnames[:] = []
                 continue
-            full = os.path.join(src, rel) if rel else src
+            full = os.path.join(src, *rel.split("/")) if rel else src
             st = os.lstat(full)
             dest = device_path(rel) if not stock_prefix and rel in owners.override else rel
             arc = ("./" + dest).rstrip("/") if dest else "."
@@ -92,7 +103,7 @@ def add_tree(tf, src, stock_prefix, owners, skip_prefixes=(), overlay=None):
                 ti.linkname = os.readlink(full)
             else:
                 continue
-            srel = os.path.join(stock_prefix, rel) if stock_prefix or rel else ""
+            srel = (stock_prefix + "/" + rel if rel else stock_prefix) if stock_prefix or rel else ""
             uid, gid, sm = owners.lookup(srel.rstrip("/"))
             mode = sm[0] if (sm is not None and sm[1] == fmt) else stat.S_IMODE(st.st_mode)
             if rel.startswith("System/Library/LaunchDaemons/") and fmt == stat.S_IFREG:

@@ -514,7 +514,21 @@ def video_decoder(stage, ffmpeg):
     for old in "VCH263", "Slim":
         target.with_name(old + ".videodecoder").unlink()
     with tempfile.TemporaryDirectory() as work:
-        subprocess.run(["bash", str(Path(__file__).with_name("h264") / "build.sh"), str(ffmpeg.resolve())], cwd=work, check=True)
+        cached = os.environ.get("RETROST0RM_H264_DECODER") if sys.platform == "win32" else None
+        if cached and os.path.isfile(cached):
+            # Development shortcut on Windows: FFmpeg's build takes ~25 minutes, reuse a decoder built by this same script.
+            shutil.copyfile(cached, Path(work) / target.name)
+        else:
+            source = ffmpeg.resolve()
+            if sys.platform == "win32":
+                # Windows' tar has no xz program behind it; unpack the tarball here and hand the script the folder.
+                import tarfile
+                unpacked = Path(work) / "ffmpeg-src"
+                unpacked.mkdir()
+                with tarfile.open(source, "r:xz") as tar:
+                    tar.extractall(unpacked, filter="data")
+                source = next(iter(unpacked.iterdir()))
+            subprocess.run(["bash", str(Path(__file__).with_name("h264") / "build.sh"), str(source)], cwd=work, check=True)
         shutil.copyfile(Path(work) / target.name, target)
     target.chmod(0o755)
 

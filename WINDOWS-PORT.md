@@ -134,3 +134,13 @@ Goal: build / install / boot **iOS 6.1.4 on iPhone 7 (A10)** on Windows 10/11 x6
    `cydia.preloading.dev`) unreachable from this network (use `--extras none` for local tests).
 5. Device side: pty-free driving of turdus on Windows, ramdisk/jailbreak via our
    `usbmuxd_lite` + `sshx.py` instead of Legacy-iOS-Kit/palera1n macOS binaries.
+
+- Small Windows fixes while smoke-testing the real pipeline:
+  - `tools/sources.py`: `requirements.txt` only carries hashes for upstream's macOS/Linux wheels;
+    on Windows the inline `--hash=` options are stripped into `<cache>/requirements-win.txt`
+    before `pip download` (same pinned versions, no hash check).
+  - `tools/staging.py`: `relative()` now validates with `PurePosixPath` (release paths are always
+    POSIX-style; `Path` turned them into backslashes on Windows).
+  - Smoke test reached `staging.assemble()` (overlay manifest parsed, stock/donor lookups working)
+    and stopped only because `D:/Dev/tmp/wptest_donor3` was being deleted at the same time (the
+    test trees are scratch; winplat re-extracts them in ~9 min).

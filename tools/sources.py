@@ -29,20 +29,42 @@ def _pip():
     return [sys.executable, "-I", "-m", "pip", "--isolated",
             "--disable-pip-version-check", "--quiet"]
 
+def _wheel_flags(cache=None):
+    # requirements.txt only lists hashes for upstream's macOS/Linux wheels; the Windows wheels have
+    # different hashes, so the inline --hash options are stripped there (versions stay pinned).
+    if sys.platform != "win32":
+        return WHEEL_FLAGS
+    stripped = None
+    if cache is not None:
+        stripped = Path(cache) / "requirements-win.txt"
+        if not stripped.is_file():
+            cache.mkdir(parents=True, exist_ok=True)
+            lines = []
+            for line in REQUIREMENTS.read_text(encoding="utf-8").splitlines():
+                head = line.split(" --hash=", 1)[0].rstrip()
+                if head.strip():
+                    lines.append(head)
+            stripped.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    if stripped is None:
+        return ("--only-binary=:all:", "--no-deps", "-r", str(REQUIREMENTS))
+    return ("--only-binary=:all:", "--no-deps", "-r", str(stripped))
+
+
 def _install_wheels(cache, offline, destination):
     wheels = Path(cache) / "wheels"
     destination = Path(destination)
     destination.mkdir(parents=True, exist_ok=True)
     pip = _pip()
+    flags = _wheel_flags(cache)
     install_cmd = [*pip, "install", "--no-index", "--find-links", str(wheels),
-                   "--target", str(destination), *WHEEL_FLAGS]
+                   "--target", str(destination), *flags]
     if wheels.is_dir() and any(wheels.glob("*.whl")):
         if subprocess.run(install_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
             return
     if offline:
         raise FileNotFoundError(f"missing wheels in {wheels}; run fetch online first")
     wheels.mkdir(parents=True, exist_ok=True)
-    subprocess.run([*pip, "download", "--dest", str(wheels), *WHEEL_FLAGS], check=True)
+    subprocess.run([*pip, "download", "--dest", str(wheels), *flags], check=True)
     subprocess.run(install_cmd, check=True)
 
 def ensure_runtime(cache, offline=False, destination=None):

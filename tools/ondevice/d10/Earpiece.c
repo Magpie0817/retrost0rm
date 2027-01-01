@@ -26,7 +26,7 @@ static struct {
 static Bridge bridge;
 static State *state;
 static P queue, proc;
-static U speaker, stream, group, was_active, running;
+static U speaker, stream, group, running;
 static volatile float goal;
 static volatile int loud, fresh_start;
 static int watching;
@@ -100,8 +100,6 @@ static int prepare(void) {
 }
 static void stop(void) {
     stopDevice(group, proc);
-    if (!was_active)
-        write32(stream, 'sact', 0);
     running = 0;
 }
 static void start(void) {
@@ -109,10 +107,7 @@ static void start(void) {
     if (!prepare())
         return;
     own(speaker);
-    if (!read32(stream, 'sact', 'glob', &was_active))
-        was_active = 1;
-    if (!was_active)
-        write32(stream, 'sact', 1);
+    write32(stream, 'sact', 1); // off until something has played since the phone started, whatever iOS 6 says
     // The amplifier refuses to start while the codec's own output runs. That goes nowhere, so it can stop.
     if ((codec = find_device("Codec")) && read32(codec, 'stm#', 'outp', &unused))
         write32(unused, 'sact', 0), usleep(150000); // it takes a moment

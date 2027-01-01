@@ -89,6 +89,7 @@ static Voice voices[VOICES];
 static Plan plans[PLANS];
 static volatile int plan = -1; // the vibration to play, taken over by the audio thread
 static volatile int humming;
+static volatile U rounds; // of the audio thread
 static P queue, proc;
 static U actuator, stream, group;
 static int running;
@@ -111,6 +112,7 @@ static int render_engine(U device, const void *t, const List *in, const void *it
     static Plan *current;
     static int step, left;
     static float level, slope, x, y = 1;
+    rounds++;
     if (!out || !out->count || !out->b[0].data)
         return 0;
     int16_t *d = out->b[0].data;
@@ -181,7 +183,6 @@ static void load(void) {
 }
 
 static int prepare(void) {
-    U active;
     if (!actuator) {
         U found = open_audio() ? find_device("Actuator") : 0;
         if (!found || !read32(found, 'stm#', 'outp', &stream))
@@ -197,8 +198,9 @@ static int prepare(void) {
         actuator = found;
     }
     own(actuator);
-    if (read32(stream, 'sact', 'glob', &active) && !active)
-        write32(stream, 'sact', 1);
+    // After a start of the phone the engine's stream is off, and then the kernel refuses to run the engine. It's no use to
+    // ask first: iOS 6 always says that the stream is on.
+    write32(stream, 'sact', 1);
     return 1;
 }
 
@@ -214,6 +216,14 @@ static void rest(void) {
     stopDevice(group, proc);
     running = 0;
 }
+// Starting reports success even if the kernel said no. What waits for the engine would then block everything after it.
+static void forget(void) {
+    stopDevice(group, proc);
+    running = humming = 0;
+    plan = -1;
+    for (Voice *p = voices; p < voices + VOICES; p++)
+        p->live = 0;
+}
 // Keeps the engine awake for this long and a little more: starting takes 70 ms
 static int wake(U ms) {
     if (!prepare())
@@ -226,6 +236,11 @@ static int wake(U ms) {
     if (startDevice(group, proc))
         return 0;
     running = 1;
+    U before = rounds;
+    later(1000, ^{
+        if (running && rounds == before)
+            forget();
+    });
     rest();
     return 1;
 }

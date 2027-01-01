@@ -28,7 +28,7 @@ static uint64_t now = 1000000000;
 static struct {
     uint64_t when;
     void (^work)(void);
-} waits[16];
+} waits[64];
 static struct {
     const char *name;
     void (^work)(int);
@@ -64,7 +64,14 @@ static P preference(P key, P domain) {
 static int refresh_preferences(P domain) { return 1; }
 static int core_media(U sound, float seconds, P pattern) { return vibrate(0, pattern); }
 static int get_property(U o, const U *a, U n, const void *q, U *size, P v) { return *(U *)v = a[0] == 'oink' ? (U)getpid() : 1, 0; }
-static int start_engine(U g, P p) { return starts++, 0; }
+// The kernel: after a start of the phone the stream is off, and iOS 6 says that it's on. Starting always reports success.
+static int stream_on, refuses, moves;
+static int set_property(U o, const U *a, U n, const void *q, U size, const void *v) {
+    if (a[0] == 'sact' && o == stream)
+        stream_on = *(const U *)v;
+    return 0;
+}
+static int start_engine(U g, P p) { return starts++, moves = stream_on && !refuses, 0; }
 static int stop_engine(U g, P p) { return stops++, 0; }
 P found(P where, const char *name) {
     const struct {
@@ -95,12 +102,12 @@ static int at;
 static void run(int ms) {
     for (int end = at + ms * (RATE / 1000); at < end; at += BUFFER) {
         List l = {1, {{1, BUFFER * 2, out + at}}};
-        if (running)
+        if (running && moves)
             render_engine(0, 0, 0, 0, &l, 0, 0);
         else
             memset(out + at, 0, BUFFER * 2);
         now += BUFFER * (MS / (RATE / 1000));
-        for (int i = 0; i < 16; i++)
+        for (int i = 0; i < 64; i++)
             if (waits[i].work && waits[i].when <= now) {
                 void (^work)(void) = waits[i].work;
                 waits[i].work = 0;
@@ -370,6 +377,26 @@ static void engine(void) {
     run(3500), at = 0;
     check("started and stopped twice", (starts - before) * 10 + stops - ended, 22, 22);
 }
+static void refused(void) {
+    settle();
+    run(3000), at = 0;
+    refuses = 1;
+    for (int i = 0; i < 2 * VOICES; i++)
+        post(feels[1 + i % (FEELS - 1)].name, -1);
+    vibrate(0, pattern(1, 1, 2, ring));
+    run(1100), at = 0;
+    int live = 0;
+    for (int i = 0; i < VOICES; i++)
+        live += voices[i].live;
+    check("the kernel refuses: nothing is left waiting", live + running + humming, 0, 0);
+    refuses = 0;
+    post("light", -1);
+    check("the next tap comes, and only that one", taps(), 1, 1);
+    run(3000), at = 0;
+    stream_on = 0;
+    post("light", -1);
+    check("the stream is off again: a tap switches it on", taps(), 1, 1);
+}
 
 int main(void) {
     static int16_t data[3][8][WAVE * RATE / 1000];
@@ -382,7 +409,7 @@ int main(void) {
         }
     for (int i = 0; i < 2; i++)
         news[i] = text(i ? "call" : "recording"), fields[i] = text(i ? "active" : "state");
-    get = get_property, startDevice = start_engine, stopDevice = stop_engine;
+    get = get_property, set = set_property, startDevice = start_engine, stopDevice = stop_engine;
     actuator = 1, stream = 2, group = 3;
     keys_wanted = 1;
     called = "mediaserverd";
@@ -398,6 +425,7 @@ int main(void) {
     ringing();
     quiet_times();
     engine();
+    refused();
     puts(bad ? "FAILED" : "all good");
     return bad;
 }

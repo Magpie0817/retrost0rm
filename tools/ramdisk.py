@@ -5,7 +5,10 @@ import io
 import os
 from pathlib import Path
 import plistlib
-import pty
+try:
+    import pty
+except ImportError:  # Windows
+    pty = None
 import re
 import select
 import shutil

@@ -59,7 +59,7 @@ def after_saving(folder, complete):
 
 def text():
     return "\n\n".join((
-        "retrora1n: iOS 6.1.4 for the iPhone 7",
+        "retrost0rm: iOS 6.1.4 for the iPhone 7",
         "Installing erases the iPhone, and iOS 6 only starts with help from this Mac.\n"
         "The first time, take the steps in this order: 4, 1, 2, 3, and 5 for cellular.",
         _part("4) Save this phone's files, while it still runs iOS 15",

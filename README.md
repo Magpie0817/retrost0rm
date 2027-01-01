@@ -1,8 +1,10 @@
-# retrora1n
+**Built on [retrora1n](https://github.com/epf78tv/retrora1n) by epf78tv, which laid the foundation for this project.**
+
+# retrost0rm
 
 **iOS 6.1.4 on the iPhone 7.** This guide takes you from a stock iPhone 7 to a working iOS 6, step by step. The script downloads Apple's original firmware and Skeuse's ready-made files, puts iOS 6 together on your own Mac, installs it and starts it.
 
-This is a fork of [epf78tv/retrora1n](https://github.com/epf78tv/retrora1n), which brought [Skeuse](https://github.com/KiwiOnGit/Skeuse) from the iPhone SE to the iPhone 7. The fork adds:
+retrora1n brought [Skeuse](https://github.com/KiwiOnGit/Skeuse) from the iPhone SE to the iPhone 7. This fork of it adds:
 - Skeuse's cellular support (by KiwiOnGit and erhoof), working mobile data and APN settings
 - WPA2/WPA3 mixed Wi-Fi
 - taps from the Taptic Engine all over the system, vibration, and a repaired Home button click

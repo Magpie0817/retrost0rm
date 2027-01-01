@@ -106,7 +106,7 @@ fi
 
 while true; do
     echo
-    echo "retrora1n installer"
+    echo "retrost0rm installer"
     echo "Default build output: $DEFAULT_OUT"
     echo "For the first time, take 4, 1, 2, 3 in this order. h explains every step."
     echo "  1) Build and verify the IPSW"

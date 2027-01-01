@@ -1,6 +1,6 @@
 import hashlib
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import shutil
 import stat
 import tarfile
@@ -39,10 +39,11 @@ def device_path(name):
     return name
 
 def relative(name):
-    path = Path(name)
+    # release paths are always POSIX-style, also when the host is Windows
+    path = PurePosixPath(name)
     if path.is_absolute() or ".." in path.parts or str(path) != name.removesuffix("/."):
         raise ValueError(f"Invalid release path {name}")
-    return path
+    return Path(*path.parts) if path.parts else Path()
 
 def materialize(entry, target, stock, donor, blobs):
     how = entry["how"]

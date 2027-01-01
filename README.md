@@ -65,7 +65,7 @@ Tested on an iPhone 7 A1660 (`iPhone9,1`), unless it says otherwise. ✅ works, 
 | 🧪 Siri | Apple's own Siri signs in and answers, with your phone's activation certificate from step 1. It knows the time, dates and jokes, and looks up most other questions in Safari. Apple's server doesn't answer questions about stocks for iOS 6 anymore. The sound of the answers was distorted. Two causes are fixed and measured, but nobody has listened to the result yet. |
 | 🧪 Push notifications | With the device key from step 1, the phone connects to Apple's push service, over Wi-Fi and over mobile data. A bug in the kernel of iOS 10 was in the way. The script now repairs it at every start, which works on a real phone, too. |
 | 🧪 Protection | A firewall, a stricter lock screen and more, see [Security](#security). Each part has been tested on its own on a real phone, except for the question before a new computer may connect: that has only been seen to refuse while the phone is locked. |
-| ✅ Passcode | Opens the phone, which then stays open until you lock it or it locks itself. It doesn't encrypt your data, see [Security](#security). |
+| ❌ Passcode | **Don't set one yet.** It works until you restart the phone. After that, no code opened the one iPhone where it was tried, most likely not even the right one. If you're locked out, see [Problems](#problems). |
 | 🧪 iMessage and FaceTime | Both activate with your phone number, within a few seconds after you turn them on, and iMessage also with your Apple ID. For each of the two, the phone sends a text message to Apple, and another one about once a day to renew it. Your carrier may charge for them, so check that first, especially outside the US. Nobody has written a message or made a FaceTime call with it yet. |
 | ❌ Bluetooth headphones | [Reported](https://github.com/epf78tv/retrora1n/issues/9) to disconnect right after connecting. One known fault with AirPods is repaired: they went silent after a pause. That has only been tested in an emulator. Calls don't work over Bluetooth on this iPhone. Bluetooth is off at first, you can turn it on in **Settings > Bluetooth**. |
 
@@ -238,7 +238,7 @@ You can repeat this at any time, only what is new gets copied then. But copied m
 - **Haptics:** **Settings > Sounds**, at the end. *System Haptics* is for everything except the keyboard. *Keyboard Haptics* is off at first. While something records sound, nothing taps, so that you don't hear it in the recording.
 - **Go back:** swipe from the left edge to the right, in apps with a back button at the top. Switch it off in **Settings > Skeuse** if an app doesn't get along with it. Safari's pages aren't part of it.
 - **More options** are in **Settings > Skeuse**.
-- **Passcode:** set one in **Settings > General > Passcode Lock**. It keeps other people out of the phone, but it doesn't encrypt your data, see [Security](#security).
+- **Passcode:** don't set one yet, [it doesn't survive a restart](#what-works).
 - **Keep the project folder.** `inputs` holds the files that start *your* phone, your activation files, and the key that opens the phone over the cable. Without it you have to install again.
 
 ### A newer version
@@ -254,7 +254,7 @@ iOS 6 is from 2013. This build closes many of its known holes, but it can't make
 **If someone has your phone**
 - **They can read everything on it.** iOS 6 doesn't encrypt your data here, not even saved passwords, with or without a passcode. It takes a computer and some knowledge. Don't keep anything on the phone that has to stay secret. Encryption is [planned](#plans).
 - **Over the cable,** a new computer only gets in after you tap **Trust** on the phone, and never while the phone is locked. SSH only opens with the key in the folder `inputs/ssh`. Whoever has that folder and your phone can read everything too, so never pass it on.
-- **On the lock screen,** wrong codes always count, and the lock comes back by itself if a call from there fails. In **Settings > General > Passcode Lock**, choose *Immediately*, and turn off *Siri*, *Passbook* and *Reply with Message* for the lock screen. Two things always work without the code: the camera, which only shows the pictures just taken, and calling back a missed call.
+- **Anyone who picks it up can use it,** because [a passcode doesn't survive a restart yet](#what-works). If you set one anyway: wrong codes always count, and the lock comes back by itself if a call from there fails. In **Settings > General > Passcode Lock**, choose *Immediately*, and turn off *Siri*, *Passbook* and *Reply with Message* for the lock screen. Two things always work without the code: the camera, which only shows the pictures just taken, and calling back a missed call.
 - **Never use *Erase Data* or *Erase All Content and Settings*.** They would also wipe what iOS 6 needs on this iPhone, and you'd have to install it again.
 
 **Over the air**
@@ -285,6 +285,7 @@ iOS 6 is from 2013. This build closes many of its known holes, but it can't make
 - **The activation certificate or the modem ticket is missing when you save:** the phone wasn't fully activated, or it has a passcode. Start iOS 15, check that the SIM works, wait a few minutes and save again.
 - **Only the device key is missing, or "iOS 15 isn't activated":** restart the phone, which ends the jailbreak. Check that iOS 15 is activated and save again.
 - **"could not open the phone's storage":** the phone needs iOS 15 without a passcode.
+- **The phone refuses your passcode after a restart:** that's a bug, so don't keep trying. Your data is still there: the key in `inputs/ssh` opens the phone over the cable, see [Command line](#command-line).
 - **"iPhone is disabled", also after a restart:** iOS 6 does that after 11 wrong passcodes, for good. Your data is still there: the key in `inputs/ssh` opens the phone over the cable, see [Command line](#command-line).
 - **The phone is slow, or the screen is darker than usual:** maybe it protects itself because it's hot, or because its battery is cold. The file `/private/var/log/skeuse_heat.log` on the phone says since when, and what it limits. If the protection is wrong, you can switch it off for good. [Open the phone over the cable](#command-line) and type `launchctl unload -w /System/Library/LaunchDaemons/com.skeuse.heat.plist`.
 - **An app or tweak crashes the home screen:** remove it in Cydia. Install tweaks one at a time, so you know which one it was.

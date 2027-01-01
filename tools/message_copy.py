@@ -4,7 +4,10 @@ iOS 6 can't get it from iCloud: Messages in iCloud needs iOS 11.4. So mac_messag
 own SQLite the scripts in the folder messages add it to the iPhone's messages. The phone keeps working during that."""
 from concurrent.futures import ThreadPoolExecutor
 import contextlib
-import fcntl
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
 import os
 from pathlib import Path
 import re

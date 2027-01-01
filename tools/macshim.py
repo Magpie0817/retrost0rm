@@ -780,7 +780,134 @@ def _xcrun_clang(tool, args):
             cmd += ["-isysroot", sdk]
     if not any(a.startswith("-Wno-incompatible-sysroot") for a in args):
         cmd += ["-Wno-incompatible-sysroot"]
+    link_only = not any(a in ("-c", "-S", "-E", "-M", "-MM", "-fsyntax-only", "-###", "--version", "-dumpmachine",
+                              "-dumpversion") for a in args)
+    if link_only and any(a in ("-o",) or not a.startswith("-") for a in args):
+        return _xcrun_clang_link(exe, list(args), target, sdk)
     return _run(cmd)
+
+
+# Options that consume the next argument and only matter while compiling.
+_CLANG_COMPILE_VALUE = {"-target", "-isysroot", "-I", "-D", "-U", "-include", "-imacros", "-isystem", "-iquote",
+                        "-idirafter", "-MF", "-MT", "-MQ", "-mllvm", "-Xclang", "-Xpreprocessor", "-resource-dir",
+                        "-B", "-x", "-serialize-diagnostics", "-include-pch", "-fmodule-map-file", "-ivfsoverlay",
+                        "-iframework", "-cxx-isystem", "-c-isystem", "-objc-isystem", "-internal-isystem",
+                        "-internal-externc-isystem"}
+# Options whose next argument belongs to the linker (passed through to ld64/lld).
+_CLANG_LINK_VALUE = {"-arch", "-o", "-L", "-l", "-e", "-u", "-undefined", "-framework", "-F", "-weak_framework",
+                     "-weak_library", "-install_name", "-rpath", "-current_version", "-compatibility_version",
+                     "-dylib_file", "-exported_symbol", "-exported_symbols_list", "-unexported_symbols_list",
+                     "-sectcreate", "-sectalign", "-force_load", "-reexport_library", "-lazy_framework",
+                     "-lazy_library", "-upward_framework", "-upward_library", "-order_file", "-map", "-syslibroot",
+                     "-headerpad", "-seg1addr", "-pagezero_size", "-stack_size", "-sub_library", "-sub_umbrella",
+                     "-umbrella", "-allowable_client", "-init", "-segprot", "-sectorder", "-reexport_framework",
+                     "-reexport_library", "-lto_library", "-object_path_lto"}
+_CLANG_LINK_FLAGS = {"-dynamiclib", "-dylib", "-shared", "-bundle", "-static", "-bind_at_load", "-dead_strip",
+                     "-dead_strip_dylibs", "-all_load", "-ObjC", "-single_module", "-flat_namespace",
+                     "-not_for_dyld_shared_cache", "-no_warn_inits", "-w", "-pie", "-no_pie", "-export_dynamic",
+                     "-mark_dead_strippable_dylib", "-no_implicit_dylibs", "-ios_version_min", "-macosx_version_min",
+                     "-tvos_version_min", "-watchos_version_min", "-platform_version", "-install_name",
+                     "-undefined", "-exported_symbol", "-exported_symbols_list", "-unexported_symbols_list",
+                     "-rpath", "-e", "-u", "-current_version", "-compatibility_version"}
+_SOURCE_SUFFIXES = (".c", ".m", ".mm", ".cpp", ".cc", ".cxx", ".i", ".ii", ".S", ".s")
+
+
+def _xcrun_clang_link(exe, args, target, sdk):
+    """Compile-and-link through the clang driver (ffmpeg's configure tests): compile the sources to
+    objects here, then link with our ld (ld64 for 32-bit ARM, lld for arm64)."""
+    compile_flags, ld_args, inputs, sources, output = [], [], [], [], None
+    arch_opt = None
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "-o" and i + 1 < len(args):
+            output = args[i + 1]
+            i += 2
+            continue
+        if a.startswith("-Wl,"):
+            ld_args += [x for x in a[4:].split(",") if x]
+            i += 1
+            continue
+        if a in ("-Xlinker",) and i + 1 < len(args):
+            ld_args.append(args[i + 1])
+            i += 2
+            continue
+        if a in _CLANG_COMPILE_VALUE:
+            if a in ("-target", "-isysroot"):
+                if i + 1 < len(args):
+                    compile_flags += [a, args[i + 1]]
+            i += 2
+            continue
+        if a in ("-Xclang", "-mllvm", "-Xpreprocessor", "-MF", "-MT", "-MQ"):
+            i += 2
+            continue
+        if a in ("-arch",) and i + 1 < len(args):
+            arch_opt = args[i + 1]
+            i += 2
+            continue
+        if a in _CLANG_LINK_VALUE and i + 1 < len(args):
+            ld_args += [a, args[i + 1]]
+            i += 2
+            continue
+        if a in ("-nostdlib", "-nostdinc", "-nostdinc++", "-nodefaultlibs", "-nostartfiles", "-fsyntax-only",
+                 "-c", "-S", "-E", "-pipe", "-fno-common", "-pthread"):
+            i += 1
+            continue
+        if a.startswith("-"):
+            if a in _CLANG_LINK_FLAGS or a.startswith(("-l", "-L", "-F", "-sect", "-seg")):
+                ld_args.append(a)
+            else:  # -O2, -fPIC, -marm, -mcpu=..., -D..., -I..., -W...: compile-only
+                compile_flags.append(a)
+            i += 1
+            continue
+        if a.lower().endswith(_SOURCE_SUFFIXES):
+            sources.append(a)
+        else:
+            inputs.append(a)
+        i += 1
+    objects = list(inputs)
+    for src in sources:
+        obj = src + ".o"
+        cmd = [exe] + compile_flags + ["-c", "-o", obj, src]
+        if sdk and not any(x in ("-isysroot", "-sysroot") for x in compile_flags):
+            cmd += ["-isysroot", sdk]
+        if not any(x.startswith("-Wno-incompatible-sysroot") for x in compile_flags):
+            cmd += ["-Wno-incompatible-sysroot"]
+        rc = _run(cmd)
+        if rc:
+            return rc
+        objects.append(obj)
+    arch, platform, minimum = "armv7", "ios", "6.0"
+    if target:
+        parts = target.split("-")
+        arch = arch_opt or parts[0]
+        if "apple-ios" in target:
+            platform = "ios"
+        elif "apple-tvos" in target:
+            platform = "tvos"
+        elif "apple-watchos" in target:
+            platform = "watchos"
+        elif "apple-macos" in target or "apple-darwin" in target:
+            platform = "macos"
+        last = parts[-1]
+        if re.match(r"^\d+(\.\d+)*$", last):
+            minimum = last if last.count(".") >= 1 else last + ".0"
+    if arch_opt:
+        arch = arch_opt
+    link = []
+    if not any(x == "-arch" for x in ld_args):
+        link += ["-arch", arch]
+    if platform == "macos":
+        if not any(x in ("-macosx_version_min", "-platform_version") for x in ld_args):
+            link += ["-macosx_version_min", minimum]
+    elif not any(x in ("-platform_version", "-ios_version_min", "-tvos_version_min", "-watchos_version_min")
+                 for x in ld_args):
+        link += ["-platform_version", platform, minimum, minimum]
+    link += ld_args
+    if output:
+        link += ["-o", output]
+    link += objects
+    return _xcrun_ld(link)
 
 
 def _posix_back(value):
@@ -1020,6 +1147,119 @@ def _symbols(data):
             return
 
 
+def _bind_stream(stream, libs):
+    """Walk a Mach-O bind / lazy_bind opcode stream: yield (symbol, dylib_install_name)."""
+    i = 0
+    ordinal = 0
+    symbol = None
+
+    def uleb(i):
+        result = shift = 0
+        while i < len(stream):
+            byte = stream[i]
+            i += 1
+            result |= (byte & 0x7F) << shift
+            if not byte & 0x80:
+                break
+            shift += 7
+        return result, i
+
+    def sleb(i):
+        result = shift = 0
+        while i < len(stream):
+            byte = stream[i]
+            i += 1
+            result |= (byte & 0x7F) << shift
+            shift += 7
+            if not byte & 0x80:
+                if byte & 0x40:
+                    result -= 1 << shift
+                break
+        return result, i
+
+    while i < len(stream):
+        opcode = stream[i]
+        i += 1
+        immediate = opcode & 0x0F
+        kind = opcode & 0xF0
+        if kind == 0x00:  # DONE
+            continue
+        if kind == 0x10:  # SET_DYLIB_ORDINAL_IMM
+            ordinal = immediate
+        elif kind == 0x20:  # SET_DYLIB_ORDINAL_ULEB
+            ordinal, i = uleb(i)
+        elif kind == 0x30:  # SET_DYLIB_SPECIAL_IMM (0 self, -1 main, -2 flat, -3 weak)
+            ordinal = immediate - 16 if immediate & 8 else immediate
+        elif kind == 0x40:  # SET_SYMBOL_TRAILING_FLAGS_IMM
+            end = stream.find(b"\0", i)
+            if end < 0:
+                break
+            symbol = stream[i:end].decode("latin-1")
+            i = end + 1
+        elif kind == 0x50:  # SET_TYPE_IMM
+            pass
+        elif kind == 0x60:  # SET_ADDEND_SLEB
+            _, i = sleb(i)
+        elif kind == 0x70:  # SET_SEGMENT_AND_OFFSET_ULEB
+            _, i = uleb(i)
+        elif kind == 0x80:  # ADD_ADDR_ULEB
+            _, i = uleb(i)
+        elif kind == 0x90:  # DO_BIND
+            if symbol and 1 <= ordinal <= len(libs):
+                yield symbol, libs[ordinal - 1]
+        elif kind == 0xA0:  # DO_BIND_ADD_ADDR_ULEB
+            if symbol and 1 <= ordinal <= len(libs):
+                yield symbol, libs[ordinal - 1]
+            _, i = uleb(i)
+        elif kind == 0xB0:  # DO_BIND_ADD_ADDR_IMM_SCALED
+            if symbol and 1 <= ordinal <= len(libs):
+                yield symbol, libs[ordinal - 1]
+        elif kind == 0xC0:  # DO_BIND_ULEB_TIMES_SKIPPING_ULEB
+            count, i = uleb(i)
+            _, i = uleb(i)
+            if symbol and 1 <= ordinal <= len(libs):
+                for _ in range(min(count, 1024)):
+                    yield symbol, libs[ordinal - 1]
+        else:  # THREADED or unknown: not emitted for 32-bit ARM / iOS 10 targets
+            break
+
+
+def cmd_dyld_info(args):
+    """Minimal `dyld_info`: `-imports <macho>` prints '  _symbol from <dylib>' lines."""
+    paths = [a for a in args if not a.startswith("-")]
+    if not paths:
+        print("usage: dyld_info -imports <macho>", file=sys.stderr)
+        return 1
+    with open(paths[-1], "rb") as fh:
+        data = fh.read()
+    seen = set()
+    for _, image in _thin_slices(data):
+        info = thin_header(image)
+        if not info:
+            continue
+        hdr, ncmds, sizeofcmds, _is64 = info
+        libs, streams = [], []
+        for off, cmd, cmdsize in iter_lcs(image, hdr, ncmds, sizeofcmds):
+            if cmd in (0xC, 0x20, 0x80000018, 0x8000001F, 0x80000023) and cmdsize >= 24:
+                name_off = struct.unpack_from("<I", image, off + 8)[0]
+                if name_off < cmdsize:
+                    libs.append(image[off + name_off:off + cmdsize].split(b"\0", 1)[0].decode("utf-8", "replace"))
+            elif cmd in (0x22, 0x80000022) and cmdsize >= 48:
+                fields = struct.unpack_from("<8I", image, off + 8)
+                bind_off, bind_size, lazy_off, lazy_size = fields[2], fields[3], fields[6], fields[7]
+                if bind_size:
+                    streams.append(image[bind_off:bind_off + bind_size])
+                if lazy_size:
+                    streams.append(image[lazy_off:lazy_off + lazy_size])
+        for stream in streams:
+            for symbol, lib in _bind_stream(stream, libs):
+                key = (symbol, lib)
+                if key not in seen:
+                    seen.add(key)
+                    print(f"  {symbol} from {os.path.basename(lib)}")
+    return 0
+
+
 def cmd_xcrun(args):
     if not args:
         print("usage: xcrun [--show-sdk-path] <tool> [args...]", file=sys.stderr)
@@ -1053,6 +1293,8 @@ def cmd_xcrun(args):
         return _xcrun_clang(tool, targs)
     if tool in ("ld", "ld64"):
         return _xcrun_ld(targs)
+    if tool in ("dyld_info", "dyldinfo"):
+        return cmd_dyld_info(targs)
     if tool == "nm":
         return cmd_nm(targs)
     if tool == "ar":
@@ -1075,7 +1317,127 @@ def cmd_xcrun(args):
     return 1
 
 
-SHIM_TOOLS = ("codesign", "lipo", "otool", "install_name_tool", "sips", "xcrun", "python3")
+SHIM_TOOLS = ("codesign", "lipo", "otool", "install_name_tool", "sips", "xcrun", "python3",
+              "ar", "ranlib", "strip", "nm")
+
+
+def find_git_bash():
+    """Path of a real POSIX shell on Windows. ``bash`` on PATH is C:\\Windows\\System32\\bash.exe
+    (the WSL launcher), which CreateProcess picks before anything on PATH, so the build's
+    ``subprocess.run(["bash", ...])`` calls have to be pointed at Git Bash explicitly."""
+    import shutil
+    seen = []
+    git = shutil.which("git")
+    if git:
+        base = os.path.dirname(os.path.realpath(git))
+        root = base
+        for _ in range(3):  # ...\cmd, ...\mingw64\bin -> Git root / PortableGit root
+            root = os.path.dirname(root)
+            seen += [os.path.join(root, "bin", "bash.exe"), os.path.join(root, "usr", "bin", "bash.exe")]
+    for var in ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"):
+        base = os.environ.get(var)
+        if base:
+            seen.append(os.path.join(base, "Git", "bin", "bash.exe"))
+    seen += [r"C:\Program Files\Git\bin\bash.exe", r"D:\Program Files\Git\bin\bash.exe"]
+    system32 = os.path.normcase(os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32"))
+    for path in seen:
+        # %SystemRoot%\System32\bash.exe is the WSL launcher; WSL is not a POSIX build host here.
+        if os.path.isfile(path) and os.path.normcase(os.path.dirname(os.path.abspath(path))) != system32:
+            return path
+    # MSYS2 last: its runtime mangles some arguments (sed scripts with '#') the build scripts rely on.
+    for path in (r"C:\msys64\usr\bin\bash.exe", r"C:\msys64\mingw64\bin\bash.exe"):
+        if os.path.isfile(path):
+            return path
+    return None
+
+
+def install_bash_shim():
+    """Make subprocess.run(["bash", ...]) / Popen use Git Bash instead of the WSL launcher."""
+    path = find_git_bash()
+    if not path:
+        return None
+    if os.environ.get("RETROST0RM_BASH") == path:
+        return path
+    os.environ["RETROST0RM_BASH"] = path
+    run, popen = subprocess.run, subprocess.Popen
+
+    def _fix(args):
+        if isinstance(args, (list, tuple)) and args and str(args[0]).lower() in ("bash", "bash.exe", "sh", "sh.exe"):
+            return [path, *args[1:]]
+        if isinstance(args, str) and args.split() and args.split()[0].lower() in ("bash", "bash.exe", "sh", "sh.exe"):
+            return '"%s" %s' % (path, args.partition(" ")[2]) if " " in args else path
+        return args
+
+    def run_shim(args, *a, **k):
+        return run(_fix(args), *a, **k)
+
+    def popen_shim(args, *a, **k):
+        return popen(_fix(args), *a, **k)
+
+    subprocess.run, subprocess.Popen = run_shim, popen_shim
+    return path
+
+
+def tolerate_cleanup_errors():
+    """Deleting a directory tree on Windows can fail as a whole (files open in another program, the
+    Windows deletion guards).  A failed cleanup must not take a finished build down: leave the tree
+    behind under a visible name and carry on."""
+    import shutil
+    import tempfile
+    if getattr(tempfile.TemporaryDirectory, "_retrostorm_patched", False):
+        return
+    td = tempfile.TemporaryDirectory
+    original_cleanup = td.__dict__["_cleanup"].__func__
+    original_rmtree_cls = td.__dict__["_rmtree"].__func__
+    original_rmtree = shutil.rmtree
+
+    def leave(name, exc):
+        target = name + ".leftover"
+        n = 1
+        while os.path.exists(target):
+            n += 1
+            target = "%s.leftover%d" % (name, n)
+        try:
+            if os.path.exists(name):
+                os.replace(name, target)
+                print(f"warning: could not remove {name} ({exc}); left it as {target} for manual cleanup", file=sys.stderr)
+        except OSError:
+            print(f"warning: could not remove {name} ({exc}); left it for manual cleanup", file=sys.stderr)
+
+    def cleanup(cls, name, *args, **kwargs):
+        try:
+            return original_cleanup(cls, name, *args, **kwargs)
+        except KeyboardInterrupt:
+            raise
+        except BaseException as exc:  # noqa: BLE001 - includes SystemExit raised by deletion guards
+            leave(name, exc)
+
+    def rmtree_cls(cls, name, ignore_errors=False, repeated=False):
+        try:
+            return original_rmtree_cls(cls, name, ignore_errors=ignore_errors, repeated=repeated)
+        except KeyboardInterrupt:
+            raise
+        except BaseException as exc:  # noqa: BLE001 - includes SystemExit raised by deletion guards
+            if ignore_errors:
+                return None
+            leave(name, exc)
+
+    def rmtree(path, ignore_errors=False, onerror=None, *, onexc=None, dir_fd=None):
+        try:
+            if onexc is not None:
+                return original_rmtree(path, ignore_errors=ignore_errors, onerror=onerror, onexc=onexc, dir_fd=dir_fd)
+            return original_rmtree(path, ignore_errors=ignore_errors, onerror=onerror, dir_fd=dir_fd)
+        except KeyboardInterrupt:
+            raise
+        except BaseException:  # noqa: BLE001 - includes SystemExit raised by deletion guards
+            if ignore_errors:
+                return None
+            raise
+
+    td._cleanup = classmethod(cleanup)
+    td._rmtree = classmethod(rmtree_cls)
+    td._retrostorm_patched = True
+    shutil.rmtree = rmtree
 
 
 def ensure_shims(folder, python=None):
@@ -1137,6 +1499,12 @@ def main(argv):
         return cmd_xcrun(args)
     if tool == "python3":
         return _run([sys.executable] + list(args))
+    if tool in ("ar", "ranlib", "strip", "nm"):
+        exe = _find_exe(_cfg_text("llvm"), "llvm-" + tool)
+        if not exe:
+            print(f"{tool}: llvm-{tool} not found", file=sys.stderr)
+            return 1
+        return _run([exe] + list(args))
     if tool == "shims":
         print(ensure_shims(args[0]))
         return 0

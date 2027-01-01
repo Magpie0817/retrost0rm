@@ -23,6 +23,21 @@ except ImportError:
 
 CHUNK = 4 * 1024**2
 
+
+def _patched_kernel_ok(kernel):
+    """The rebuilt kernelcache: byte-exact when Apple's LZFSE encoder made it.  On hosts without
+    libcompression the portable encoder emits an equivalent stream with another hash, so compare
+    the decompressed payload instead (same check as tools/kernel.py build())."""
+    if hashlib.sha256(kernel).hexdigest() == PATCHED_KERNEL:
+        return True
+    try:
+        parsed = im4p.parse(bytes(kernel))
+        raw = parsed.decompress()
+    except Exception:
+        return False
+    return (parsed.fourcc == FOURCC and parsed.description == DESCRIPTION
+            and len(raw) == parsed.uncompressed_size and hashlib.sha256(raw).hexdigest() == PATCHED_RAW)
+
 def digest(stream, algorithm="sha256"):
     result = hashlib.new(algorithm)
     for block in iter(lambda: stream.read(CHUNK), b""):
@@ -143,7 +158,7 @@ def contents(path):
 
 def package(stock, member, image, kernel, output, notes):
     kernel = bytes(kernel)
-    if hashlib.sha256(kernel).hexdigest() != PATCHED_KERNEL:
+    if not _patched_kernel_ok(kernel):
         raise ValueError("patched kernel SHA-256 mismatch")
     with image.open("rb") as src:
         volume_check.validate(src, image.stat().st_size)
@@ -181,7 +196,7 @@ def package(stock, member, image, kernel, output, notes):
         with result.open(member) as src:
             if digest(src, "sha1") != expected:
                 raise ValueError("OS DMG digest mismatch")
-        if hashlib.sha256(result.read(PATCHED_KERNEL_NAME)).hexdigest() != PATCHED_KERNEL:
+        if not _patched_kernel_ok(result.read(PATCHED_KERNEL_NAME)):
             raise ValueError("kernelcache verification failed")
 
 def _digest_alg(expected):
@@ -228,7 +243,7 @@ def check_archive(path):
             kernel = archive.read(kernel_path)
             if hashlib.new(_digest_alg(expected_kernel), kernel).digest() != expected_kernel:
                 raise ValueError("kernel digest mismatch")
-            if kernel_path != PATCHED_KERNEL_NAME or hashlib.sha256(kernel).hexdigest() != PATCHED_KERNEL:
+            if kernel_path != PATCHED_KERNEL_NAME or not _patched_kernel_ok(kernel):
                 raise ValueError("this file was built by another version of this script.\nBuild it again (option 1)")
             parsed = im4p.parse(kernel)
             if parsed.fourcc != FOURCC or parsed.description != DESCRIPTION:

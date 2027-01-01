@@ -147,6 +147,12 @@ def adrp_add(pc: int, reg: int, target: int):
 
 def asm(base: int, src: str, ext=None):
     ext = ext or {}
+    try:
+        import winasm
+    except ImportError:
+        winasm = None
+    if winasm is not None and winasm.available():
+        return winasm.assemble_words(src, base, ext)
     lines, fix = [], {}
     src = re.sub(r"(?m)^(\s*\d+:)[ \t]+", r"\1\n", src)
     for line in src.strip().splitlines():

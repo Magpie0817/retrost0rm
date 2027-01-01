@@ -4,8 +4,9 @@ Upstream: <https://github.com/channelramble/retrost0rm> (fork: `Magpie0817/retro
 Goal: build / install / boot **iOS 6.1.4 on iPhone 7 (A10)** on Windows 10/11 x64 natively
 (no macOS, no WSL), reusing our existing Windows checkm8/turdus toolchain where possible.
 
-> Status: **work in progress**. `build.py` now imports and runs `help` far enough to hit
-> the next platform import (`device.py` -> `pty/termios`). Nothing can build yet.
+> Status: **work in progress**. Host-side disk-image layer (`winplat`) is done and tested
+> against both real images of a 6.1.4 build (see "Progress log"). Next: Mach-O / codesign
+> tool replacements and the device side. Nothing can build end-to-end yet.
 
 ## Already done (scaffolding)
 
@@ -55,3 +56,41 @@ Goal: build / install / boot **iOS 6.1.4 on iPhone 7 (A10)** on Windows 10/11 x6
 3. `build` from `iPhone5,1 6.1.4` + `iPhone7 10.2.1` IPSWs on Windows (bit-exact check vs upstream?).
 4. `install` / `boot` via Windows turdus chain.
 5. Optional: `save` (activation/device key), cellular extras.
+
+
+## Progress log
+
+- 2027-01-01: `tools/winplat.py` added and wired into `build.py` (`mounted()`) and
+  `build_flash_image.py` (`Owners.lookup`). It is a from-scratch
+  reader for Apple UDIF disk images (koly trailer, blkx/mish tables, raw/zlib/bzip2 chunks,
+  sparse zero chunks) and HFS+/HFSX volumes (catalog B-tree, extents overflow, symlinks,
+  HFS+ compression `decmpfs` types 3 and 4 including multi-chunk streams and 0xFF raw chunks,
+  10.5-style iNode hard links).
+  - Tested on the decrypted iPhone5,1 6.1.4 rootfs (`stock.dmg`, 1.34 GB volume): 36,909 files,
+    15,937 directories, 544 symlinks, 30,265 compressed files, 1.70 GB unpacked, 0 problems.
+  - Tested on the iPhone7 10.2.1 donor (`058-66323-028.dmg`, 3.53 GB volume): 94,793 files,
+    42,695 directories, 1,350 symlinks, 89,750 compressed files, 315 hard links (iNode).
+  - All 30,265 + 89,750 decmpfs attributes decode to their exact declared size.
+  - Metadata sidecar `<mount>.winplat.json` keeps uid/gid/mode/nlink/size; `winplat.lookup()`
+    returns `os.stat_result`-compatible objects. Sample: `private/var/mobile` -> uid 501,
+    gid 501, mode 0711; `/` -> 0:80, mode 01775.
+  - Known gaps: `hdiutil`-style cleanup of a mount (rmtree) can be slow on Windows (many small
+    files); extraction takes ~4.5 min for stock and ~8 min for donor due to per-file writes
+    and zlib decoding; no caching of decompressed UDIF chunks between runs.
+
+## Next steps (in order)
+
+1. `codesign` replacement (`winplat`-style pure Python or a small compiled helper): ad-hoc
+   Mach-O signature generation with entitlements + identifier, `-d --entitlements :-`,
+   `--remove-signature`, `--verify` no-op. Needed by `hardware.py` (~20 calls),
+   `skeuse-tools` modules and `webkit6_fix.py`.
+2. Mach-O helpers: `lipo -thin arm64`, `otool -L`, `install_name_tool`
+   (`hardware.runtime()` / `profiles()`), and `kernel_patch._assemble` (keystone-engine) +
+   `start_guard.py`.
+3. Download layer for Windows: `firmware.Download` (`/usr/bin/curl` hardcoded) -> curl.exe or
+   urllib with resume; FFmpeg 4.4.9 mirror (GitHub accelerator / `gh api`).
+4. Device side: replace `pty`-driven `turdusra1n`/`turdus_merula`/`turdus` (macOS tarball) with
+   our Windows `tetherpongo`/`turdus_merula` chain; `ramdisk.py`/`jailbreak.py` ->
+   `usbmuxd_lite` + `sshx.py`.
+5. Build an IPSW with `build.py build` and diff against the upstream macOS result (same hash if
+   tool replacements are faithful), then install/boot on the iPhone 7.

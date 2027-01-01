@@ -101,8 +101,10 @@ def assemble_words(src, base, ext=None):
                 next_id += 1
                 callbacks[sentinel] = ext[value]
                 lines.append(f".word 0x{sentinel:08x}")
+            elif value.lower().startswith("0x") or value.isdigit():
+                lines.append(".word " + value)  # literal .inst 0x........ word
             else:
-                lines.append(f".inst {value}")
+                lines.append(f".inst {value}")  # let the backend complain like clang would
         elif kind == "dir":
             lines.append(value)
         else:

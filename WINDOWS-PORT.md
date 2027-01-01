@@ -94,3 +94,43 @@ Goal: build / install / boot **iOS 6.1.4 on iPhone 7 (A10)** on Windows 10/11 x6
    `usbmuxd_lite` + `sshx.py`.
 5. Build an IPSW with `build.py build` and diff against the upstream macOS result (same hash if
    tool replacements are faithful), then install/boot on the iPhone 7.
+
+
+### 2027-01-01 (later): Mach-O tool shims (codesign / lipo / otool / install_name_tool / sips)
+
+- `tools/macshim.py` + `tools/launcher.c` added.  The ad-hoc signature mirrors Apple's own iOS
+  images (CodeDirectory version 0x20100, flags 0x02, SHA-1, 4 KiB pages, 5 special slots, empty
+  requirements blob, entitlements blob when given, empty wrapper blob).  Supported codesign
+  options: `-f -s -`, `--identifier`, `--entitlements`, `--preserve-metadata=identifier[,entitlements]`,
+  `--remove-signature`, `-d --entitlements :-`, `--verify`.  lipo: `-archs`, `-thin <arch>
+  -output <file>`.  otool -L.  install_name_tool `-change`/`-id` (grows load commands if needed).
+  sips `-s format png` (Pillow).
+- Windows CreateProcess does not resolve `.cmd` on PATH, so the tools are tiny mingw launchers
+  (`macshim_launcher.exe`, built from `launcher.c`, copied to `tools/winbin/codesign.exe`,
+  `lipo.exe`, ... by `macshim.ensure_shims()`), reading `tools/winbin/python.txt` and forwarding
+  to `python -X utf8 tools/macshim.py <tool> ...`.  `build.py` calls `ensure_shims()` and
+  prepends `tools/winbin` to PATH on Windows.
+- Tested on real files: stock lockdownd round-trip (entitlements dumped, signature rebuilt,
+  all page hashes and special-slot hashes verified, identifier preserved, entitlements equal),
+  re-sign / `--preserve-metadata=identifier,entitlements`, donor fat `ThermalMonitor` thinned to
+  armv7s, `otool -L` (16 dylibs), `install_name_tool -change` rewriting all 16 names to
+  `/usr/lib/libSkeuHeat.dylib`, thin binary remove-signature + re-sign.
+- `device.py` / `ramdisk.py` / `message_copy.py`: `pty` / `fcntl` imports optional;
+  `finder_waits()` is a no-op outside macOS; `ssh_key.py` locates `ssh-keygen` on Windows.
+  `python build.py help` now runs on Windows (every host-side module imports).
+
+### Still missing
+
+1. `xcrun clang` + `xcrun ld` cross compilation for the build.sh scripts (armv7s-apple-ios6.0 and
+   arm64-apple-ios10 targets, tbd stubs, blocks/objc runtime).  Needs clang + ld64.lld; cannot be
+   replaced by keystone alone.  Best route: MSYS2 clang64 toolchain (`clang`, `lld`) and a thin
+   `xcrun` shim that maps `xcrun clang`/`xcrun ld` to them.  Host-only tests (`test_heat.m`,
+   `test_pictures.c`, ...) also call xcrun clang without a target.
+2. `kernel_patch._assemble` / `start_guard.py` still call `xcrun clang`.
+3. FFmpeg 4.4.9 source: ffmpeg.org and codeload.github.com unreachable here; GitHub API tarball
+   (`gh api repos/FFmpeg/FFmpeg/tarball/n4.4.9`) works but is slow.  On Windows `sources.FFMPEG`
+   needs that mirror; `h264/build.sh` also calls xcrun clang/ld.
+4. `firmware.Download` still hardcodes `/usr/bin/curl`; tweak deb hosts (`repo.victorlobe.me`,
+   `cydia.preloading.dev`) unreachable from this network (use `--extras none` for local tests).
+5. Device side: pty-free driving of turdus on Windows, ramdisk/jailbreak via our
+   `usbmuxd_lite` + `sshx.py` instead of Legacy-iOS-Kit/palera1n macOS binaries.

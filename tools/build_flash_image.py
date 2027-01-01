@@ -16,6 +16,14 @@ class Owners:
         self.stock = stock
         self.override = override
         self.cache = {}
+        self.winplat = None
+        if os.name == "nt":
+            try:
+                import winplat
+                if winplat.is_winplat_mount(stock):
+                    self.winplat = winplat
+            except Exception:
+                self.winplat = None
 
     def lookup(self, rel):
         o = self.override.get(rel)
@@ -26,10 +34,13 @@ class Owners:
             if p in self.cache:
                 st = self.cache[p]
             else:
-                try:
-                    st = os.lstat(os.path.join(self.stock, p) if p else self.stock)
-                except FileNotFoundError:
-                    st = None
+                if self.winplat is not None:
+                    st = self.winplat.lookup(self.stock, p)
+                else:
+                    try:
+                        st = os.lstat(os.path.join(self.stock, p) if p else self.stock)
+                    except FileNotFoundError:
+                        st = None
                 self.cache[p] = st
             if st is not None:
                 if st.st_uid == 99 or st.st_gid == 99:

@@ -412,7 +412,10 @@ def fetch(cache, offline=False, chosen=frozenset(extras.KEYS)):
     sources.ensure_runtime(cache, offline)
     device.prepare_turdus(cache, offline)
     ramdisk.prepare_kit(cache, offline, print)
-    jailbreak.prepare(cache, offline)
+    if sys.platform == "win32":
+        print("Windows: not downloading palera1n (saving the device key stays on macOS for now).")
+    else:
+        jailbreak.prepare(cache, offline)
     tweaks.fetch(cache, offline, extras.packages(chosen))
     print("Cache ready.")
 

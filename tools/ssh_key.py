@@ -1,6 +1,10 @@
 """The way into iOS 6 over the cable. With the release, everybody gets in who knows its password, alpine: a cable is enough
 to read the whole phone. Here only the key in inputs/ssh opens it, and no password makes a program root anymore."""
+import os
+import shutil
 import subprocess
+
+SSH_KEYGEN = "/usr/bin/ssh-keygen" if os.name != "nt" else (shutil.which("ssh-keygen") or r"C:\Windows\System32\OpenSSH\ssh-keygen.exe")
 
 KEYS = "private/etc/ssh/authorized_keys"
 PASSWORDS = "private/etc/master.passwd"
@@ -10,9 +14,9 @@ def public(key):
     if not key.exists():
         key.parent.mkdir(parents=True, exist_ok=True)
         key.parent.chmod(0o700)
-        subprocess.run(["/usr/bin/ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "iPhone with iOS 6", "-f", str(key)], check=True)
+        subprocess.run([SSH_KEYGEN, "-q", "-t", "ed25519", "-N", "", "-C", "iPhone with iOS 6", "-f", str(key)], check=True)
     key.chmod(0o600)  # ssh refuses a key that others could read, for example one from a backup
-    result = subprocess.run(["/usr/bin/ssh-keygen", "-y", "-P", "", "-f", str(key)], capture_output=True, text=True)
+    result = subprocess.run([SSH_KEYGEN, "-y", "-P", "", "-f", str(key)], capture_output=True, text=True)
     if result.returncode or not result.stdout.startswith("ssh-ed25519 "):
         raise ValueError(f"the key for the iPhone can't be read: {key}")
     return result.stdout
